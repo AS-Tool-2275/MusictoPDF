@@ -1,0 +1,7 @@
+ScoreFlow Streamlit Community Cloud 1.6.0
+Hosting: Streamlit Community Cloud (GitHub repository required)
+Runtime: choose Python 3.11 in Streamlit Advanced settings
+OMR: Score Reader 0.2.5 + Java 17+ (packages.txt)
+Engraving: Verovio 6.5.0 -> SVG -> PDF vector; Python Vector fallback for Format 2027/Standard
+No Audiveris, MuseScore CLI or LilyPond required by the Cloud UI.
+Input limits: 50 MB total upload and 12 OMR pages per run by default.

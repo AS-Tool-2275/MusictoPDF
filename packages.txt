@@ -1,0 +1,6 @@
+# Required by Score Reader OMR and the SVG -> PDF conversion stack.
+openjdk-17-jre-headless
+fontconfig
+fonts-noto-core
+fonts-liberation
+libcairo2

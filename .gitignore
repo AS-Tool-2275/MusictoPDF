@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.streamlit/secrets.toml
+.DS_Store
+*.pdf
+*.mxl
+*.omr
+work/
+scoreflow_*_work/
