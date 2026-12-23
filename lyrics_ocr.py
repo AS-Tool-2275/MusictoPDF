@@ -22,6 +22,8 @@ import fitz
 from lxml import etree
 from PIL import Image
 
+from source_preprocessor import detect_staff_bands
+
 _STEP = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
 _CHORD = re.compile(r"^[A-G](?:#|b|♯|♭)?(?:maj|min|m|M|dim|aug|sus|add|\d|\+|-)*(?:/[A-G](?:#|b)?)?$", re.I)
 _SECTION_MARKER = re.compile(r"^\s*(?:ĐK|D\.?K\.?|ĐIỆP\s*KHÚC)\s*[:.)-]?\s*", re.I)
@@ -122,7 +124,10 @@ def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, 
             "text": word,
             "confidence": confidence,
             "x": (left + width / 2) / image.width,
+            "y": (top + height / 2) / image.height,
             "left": left,
+            "top": top,
+            "height": height,
         })
     output = []
     for words in grouped.values():
@@ -133,8 +138,11 @@ def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, 
                 "text": text,
                 "words": words,
                 "confidence": sum(item["confidence"] for item in words) / len(words),
+                "y": sum(item["y"] for item in words) / len(words),
             })
-    return sorted(output, key=lambda item: item["words"][0]["left"] if item["words"] else 0)
+    # Lyric rows are ordered vertically (verse 1, verse 2, verse 3), not by
+    # the x-coordinate of each row's first word.
+    return sorted(output, key=lambda item: (item["y"], item["words"][0]["left"] if item["words"] else 0))
 
 
 def _is_chord_line(line: dict[str, Any]) -> bool:
@@ -178,6 +186,61 @@ def _systems(measures: list[dict[str, Any]], tolerance: float = 0.012) -> list[d
     ]
 
 
+def _lyric_lanes_for_systems(
+    image: Image.Image,
+    systems: list[dict[str, Any]],
+) -> list[dict[str, float]]:
+    """Find only the lyric band below each source staff system.
+
+    The previous crop extended almost to the next staff top, so it included
+    chord symbols above that next staff. Those symbols were then misread as
+    extra lyric rows. Staff bands are detected on the untouched source page;
+    grand-staff bands are grouped with their nearest OMR system.
+    """
+    bands = detect_staff_bands(image)
+    if not bands or not systems:
+        return []
+
+    grouped: dict[int, list[Any]] = {index: [] for index in range(len(systems))}
+    centers = [
+        (float(system.get("top", 0)) + float(system.get("bottom", 1))) / 2
+        for system in systems
+    ]
+    for band in bands:
+        center = ((band.top + band.bottom) / 2) / max(1, image.height)
+        target = min(range(len(systems)), key=lambda index: abs(center - centers[index]))
+        grouped[target].append(band)
+
+    lanes: list[dict[str, float]] = []
+    for index in range(len(systems)):
+        current = grouped[index]
+        if not current:
+            lanes.append({})
+            continue
+        staff_bottom = max(float(band.bottom) for band in current)
+        spacing = float(sorted(band.spacing for band in current)[len(current) // 2])
+        next_bands = [
+            band.top
+            for next_index in range(index + 1, len(systems))
+            for band in grouped[next_index]
+        ]
+        crop_top = int(round(staff_bottom + 2.75 * spacing))
+        if next_bands:
+            next_staff_top = min(next_bands)
+            crop_bottom = int(round(next_staff_top - 4.0 * spacing))
+        else:
+            crop_bottom = int(round(staff_bottom + 8.0 * spacing))
+        crop_top = max(0, min(image.height, crop_top))
+        crop_bottom = max(0, min(image.height, crop_bottom))
+        lanes.append({
+            "top": float(crop_top),
+            "bottom": float(crop_bottom),
+            "staff_bottom": staff_bottom,
+            "spacing": spacing,
+        })
+    return lanes
+
+
 def _match_notes(
     score: dict[str, Any],
     offset: int,
@@ -217,37 +280,43 @@ def _match_notes(
             continue
 
         n, m = len(omr_notes), len(xml_notes)
-        inf = 1e9
-        dp = [[inf] * (m + 1) for _ in range(n + 1)]
-        back: list[list[tuple[int, int, str] | None]] = [[None] * (m + 1) for _ in range(n + 1)]
-        dp[0][0] = 0.0
-        for i in range(n + 1):
-            for j in range(m + 1):
-                base = dp[i][j]
-                if base >= inf:
-                    continue
-                if i < n and base + 1.4 < dp[i + 1][j]:
-                    dp[i + 1][j], back[i + 1][j] = base + 1.4, (i, j, "skip_omr")
-                if j < m and base + 1.4 < dp[i][j + 1]:
-                    dp[i][j + 1], back[i][j + 1] = base + 1.4, (i, j, "skip_xml")
-                if i < n and j < m:
-                    expected = int(omr_notes[i].get("clefBottomDiatonic", 0)) + int(omr_notes[i].get("staffStep", 0))
-                    actual = _pitch_index(xml_notes[j])
-                    if actual is not None:
-                        cost = min(3.5, abs(expected - actual))
-                        if base + cost < dp[i + 1][j + 1]:
-                            dp[i + 1][j + 1], back[i + 1][j + 1] = base + cost, (i, j, "match")
-        pairs = []
-        i, j = n, m
-        while i or j:
-            step = back[i][j]
-            if step is None:
-                break
-            pi, pj, op = step
-            if op == "match":
-                pairs.append((pi, pj))
-            i, j = pi, pj
-        pairs.reverse()
+        if n == m:
+            # Score Reader writes the recognized pitch events in source order.
+            # Preserve this one-to-one sequence; pitch is a validation signal,
+            # not a reason to shift a repeated-note passage sideways.
+            pairs = [(index, index) for index in range(n)]
+        else:
+            inf = 1e9
+            dp = [[inf] * (m + 1) for _ in range(n + 1)]
+            back: list[list[tuple[int, int, str] | None]] = [[None] * (m + 1) for _ in range(n + 1)]
+            dp[0][0] = 0.0
+            for i in range(n + 1):
+                for j in range(m + 1):
+                    base = dp[i][j]
+                    if base >= inf:
+                        continue
+                    if i < n and base + 1.4 < dp[i + 1][j]:
+                        dp[i + 1][j], back[i + 1][j] = base + 1.4, (i, j, "skip_omr")
+                    if j < m and base + 1.4 < dp[i][j + 1]:
+                        dp[i][j + 1], back[i][j + 1] = base + 1.4, (i, j, "skip_xml")
+                    if i < n and j < m:
+                        expected = int(omr_notes[i].get("clefBottomDiatonic", 0)) + int(omr_notes[i].get("staffStep", 0))
+                        actual = _pitch_index(xml_notes[j])
+                        if actual is not None:
+                            pitch_cost = min(3.5, abs(expected - actual))
+                            if base + pitch_cost < dp[i + 1][j + 1]:
+                                dp[i + 1][j + 1], back[i + 1][j + 1] = base + pitch_cost, (i, j, "match")
+            pairs = []
+            i, j = n, m
+            while i or j:
+                step = back[i][j]
+                if step is None:
+                    break
+                pi, pj, op = step
+                if op == "match":
+                    pairs.append((pi, pj))
+                i, j = pi, pj
+            pairs.reverse()
         region_left = float(region.get("left", 0))
         region_width = float(region.get("right", 1)) - region_left
         mapped = []
@@ -265,6 +334,70 @@ def _match_notes(
             mapped.append({"x": x, "note": xml_note, "measure": global_index + 1, "tie_continuation": tie})
         anchors[global_index] = sorted(mapped, key=lambda item: item["x"])
     return anchors, issues
+
+
+def _align_words_to_anchors(
+    words: list[dict[str, Any]],
+    anchors: list[dict[str, Any]],
+    max_distance: float,
+) -> tuple[list[tuple[int, int]], list[int]]:
+    """Monotonic sequence alignment using both reading order and x-position.
+
+    Each OCR word and each note anchor can be skipped. A match is allowed only
+    inside the spatial gate. This avoids greedy nearest-note jumps and keeps
+    syllables in the same left-to-right order as the noteheads.
+    """
+    n, m = len(words), len(anchors)
+    if not n or not m:
+        return [], list(range(n))
+
+    infinity = float("inf")
+    cost = [[infinity] * (m + 1) for _ in range(n + 1)]
+    back: list[list[tuple[int, int, str] | None]] = [
+        [None] * (m + 1) for _ in range(n + 1)
+    ]
+    cost[0][0] = 0.0
+
+    def update(ni: int, nj: int, value: float, previous: tuple[int, int, str]) -> None:
+        if value < cost[ni][nj]:
+            cost[ni][nj] = value
+            back[ni][nj] = previous
+
+    for i in range(n + 1):
+        for j in range(m + 1):
+            base = cost[i][j]
+            if base == infinity:
+                continue
+            if i < n:
+                confidence = float(words[i].get("confidence", 50.0))
+                skip_word = 0.80 + 0.003 * max(0.0, confidence - 50.0)
+                update(i + 1, j, base + skip_word, (i, j, "skip_word"))
+            if j < m:
+                update(i, j + 1, base + 0.20, (i, j, "skip_anchor"))
+            if i < n and j < m:
+                distance = abs(float(words[i]["x"]) - float(anchors[j]["x"]))
+                if distance <= max_distance:
+                    confidence = max(0.0, min(100.0, float(words[i].get("confidence", 50.0))))
+                    match_cost = (
+                        0.55 * distance / max(max_distance, 1e-6)
+                        + 0.20 * (100.0 - confidence) / 100.0
+                    )
+                    update(i + 1, j + 1, base + match_cost, (i, j, "match"))
+
+    pairs: list[tuple[int, int]] = []
+    i, j = n, m
+    while i or j:
+        previous = back[i][j]
+        if previous is None:
+            break
+        pi, pj, operation = previous
+        if operation == "match":
+            pairs.append((pi, pj))
+        i, j = pi, pj
+    pairs.reverse()
+    matched_words = {word_index for word_index, _ in pairs}
+    skipped_words = [index for index in range(n) if index not in matched_words]
+    return pairs, skipped_words
 
 
 def _source_metadata(source_paths: list[Path]) -> tuple[str | None, str | None]:
@@ -477,7 +610,7 @@ def recover_lyrics_from_source(
     language: str = "vie+eng",
     dpi: int = 300,
     min_confidence: float = 42.0,
-    max_alignment_distance: float = 0.060,
+    max_alignment_distance: float = 0.040,
 ) -> dict[str, Any]:
     sources = [Path(value) for value in source_paths]
     omr = json.loads(Path(omr_json_path).read_text(encoding="utf-8"))
@@ -531,28 +664,52 @@ def recover_lyrics_from_source(
             offset += len(regions)
             continue
         systems = _systems(regions)
+        lyric_lanes = _lyric_lanes_for_systems(image, systems)
         anchors_by_measure, anchor_issues = _match_notes(score, offset, measures)
         page_systems = []
         page_unresolved = 0
+        verse_row_offsets: dict[int, float] = {}
         for system_index, system in enumerate(systems):
-            next_top = systems[system_index + 1]["top"] if system_index + 1 < len(systems) else 0.985
-            crop_top = int(max(0, system["bottom"] * height + 4))
-            crop_bottom = int(min(image.height, next_top * height - 4))
-            if crop_bottom <= crop_top + 10:
+            lane = lyric_lanes[system_index] if system_index < len(lyric_lanes) else {}
+            if not lane or lane.get("bottom", 0) <= lane.get("top", 0) + 10:
+                page_systems.append({
+                    "system": system_index + 1,
+                    "status": "REVIEW",
+                    "reason": "lyric_lane_not_detected",
+                    "measures": [offset + index + 1 for index in system["measure_indices"]],
+                    "lines": [],
+                })
                 continue
+            crop_top = int(lane["top"])
+            crop_bottom = int(lane["bottom"])
+            crop_height = crop_bottom - crop_top
             lines = _ocr_lines(image.crop((0, crop_top, image.width, crop_bottom)), language)
             # The section marker may be printed alone on its own line and fail
             # the lyric-line word-count filter. Preserve it as section metadata.
             if any(_SECTION_MARKER.match(line["text"].strip()) for line in lines):
                 chorus_active = True
-            lyric_lines = [line for line in lines if _is_lyric_line(line)]
-            # Restore page-relative y coordinates from crop-relative OCR.
+            lyric_lines = sorted(
+                (line for line in lines if _is_lyric_line(line)),
+                key=lambda line: line.get("y", 0.0),
+            )
+            # Convert OCR y-centres to source-page coordinates. The y-offset
+            # from the staff baseline lets the same lyric row keep its verse
+            # number in later systems even when the printed 1./2./3. marker
+            # appears only at the beginning of the stanza.
             for line in lyric_lines:
+                line["y_page"] = (crop_top + line.get("y", 0.0) * crop_height) / image.height
+                line["row_offset_spaces"] = (
+                    line["y_page"] * image.height - lane["staff_bottom"]
+                ) / max(1.0, lane["spacing"])
                 line["words"] = [
-                    {**word, "y": (crop_top + 0.0) / image.height}
+                    {
+                        **word,
+                        "x": word["x"],
+                        "y": (crop_top + word.get("y", 0.0) * crop_height) / image.height,
+                    }
                     for word in line["words"]
                 ]
-            anchors = []
+            anchors = [];
             measure_numbers = [offset + index + 1 for index in system["measure_indices"]]
             for local_index in system["measure_indices"]:
                 anchors.extend(
@@ -567,33 +724,63 @@ def recover_lyrics_from_source(
                 if chorus_marker:
                     chorus_active = True
                 verse_match = _VERSE_MARKER.match(raw)
+                row_offset = float(line.get("row_offset_spaces", 0.0))
                 if verse_match:
                     verse = int(verse_match.group(1))
+                    if verse <= 3:
+                        verse_row_offsets[verse] = row_offset
                 elif chorus_active:
                     verse = 4
+                elif verse_row_offsets:
+                    nearest_verse, nearest_distance = min(
+                        (
+                            (candidate, abs(row_offset - expected_offset))
+                            for candidate, expected_offset in verse_row_offsets.items()
+                        ),
+                        key=lambda value: value[1],
+                    )
+                    if nearest_distance <= 1.75:
+                        verse = nearest_verse
+                    else:
+                        verse = min(3, line_index + 1)
+                        verse_row_offsets.setdefault(verse, row_offset)
                 elif len(lyric_lines) >= 2:
                     verse = min(3, line_index + 1)
+                    verse_row_offsets[verse] = row_offset
                 else:
                     verse = 1
+                    verse_row_offsets.setdefault(verse, row_offset)
+
                 words = list(line["words"])
                 if words and re.fullmatch(r"\d{1,2}[.)]?", words[0]["text"]):
                     words.pop(0)
                 if chorus_marker and words and re.match(r"^(?:ĐK|D\.?K\.?)", words[0]["text"], re.I):
                     words.pop(0)
-                words = [word for word in words if word["confidence"] >= min_confidence]
-                cursor = 0
+                words = sorted(words, key=lambda item: item["x"])
+                alignable_words = [
+                    word for word in words
+                    if float(word.get("confidence", 0.0)) >= min_confidence
+                ]
+                pairs, skipped_indices = _align_words_to_anchors(
+                    alignable_words,
+                    anchors,
+                    max_alignment_distance,
+                )
+                matched_word_indices = {word_index for word_index, _ in pairs}
+                unaligned = [
+                    word["text"] for word in words
+                    if float(word.get("confidence", 0.0)) < min_confidence
+                ]
+                unaligned.extend(
+                    alignable_words[index]["text"]
+                    for index in skipped_indices
+                )
                 matches = []
                 matched_anchors = []
-                unaligned = []
-                for word in sorted(words, key=lambda item: item["x"]):
-                    if cursor >= len(anchors):
-                        unaligned.append(word["text"])
-                        continue
-                    choices = [(abs(item["x"] - word["x"]), index, item) for index, item in enumerate(anchors[cursor:], cursor)]
-                    distance, index, anchor = min(choices, key=lambda value: value[0])
-                    if distance > max_alignment_distance:
-                        unaligned.append(word["text"])
-                        continue
+                for word_index, anchor_index in pairs:
+                    word = alignable_words[word_index]
+                    anchor = anchors[anchor_index]
+                    distance = abs(float(anchor["x"]) - float(word["x"]))
                     existing_lyric = next(
                         (
                             node for node in anchor["note"]
@@ -605,8 +792,6 @@ def recover_lyrics_from_source(
                     if existing_lyric is not None:
                         existing_text = _text(_child(existing_lyric, "text"))
                         if unicodedata.normalize("NFC", existing_text) != unicodedata.normalize("NFC", word["text"]):
-                            # A different syllable already occupies this note.
-                            # Do not overwrite it or shift the remaining mapping.
                             unaligned.append(word["text"])
                             continue
                     else:
@@ -622,14 +807,14 @@ def recover_lyrics_from_source(
                         })
                     matches.append(word["text"])
                     matched_anchors.append({
-                        "anchor_index": index,
+                        "anchor_index": anchor_index,
                         "anchor": anchor,
                         "word": word["text"],
                     })
-                    # Associate the section with the measure containing the
-                    # actual matched note, not every bar in the full system.
+                    # Each verse row is aligned independently to the same
+                    # ordered note anchors; this produces stacked MusicXML
+                    # lyric numbers instead of interleaving lyric lines.
                     section_measures[verse].add(anchor["measure"])
-                    cursor = index + 1
                 # If two recognized syllables are separated by one or more
                 # unmatched noteheads in the same source system, treat those
                 # intervening pitched notes as a melisma for the preceding
@@ -655,8 +840,8 @@ def recover_lyrics_from_source(
                 total_detected += len(line["words"])
                 unresolved.extend({"page": page_number, "system": system_index + 1, "verse": verse, "word": value} for value in unaligned)
                 system_result["lines"].append({
-                    "verse": verse, "text": raw, "words_detected": len(line["words"]),
-                    "words_aligned": len(matches), "words_unaligned": unaligned,
+                    "verse": verse, "text": raw, "row_offset_staff_spaces": round(row_offset, 2),
+                    "words_detected": len(line["words"]), "words_aligned": len(matches), "words_unaligned": unaligned,
                     "confidence": round(line["confidence"], 1),
                 })
             page_systems.append(system_result)
@@ -714,5 +899,7 @@ def recover_lyrics_from_source(
         "allowed_incomplete_measures": sorted(allowed),
         "pages": page_reports,
         "review_required": status != "PASS",
-        "note": "Không sinh lyric nếu không căn được với notehead. Lyric extender tự động chỉ áp dụng khi MusicXML có tie start/stop rõ ràng; slur không tự coi là tie.",
+        "alignment_method": "monotonic_word_note_sequence_with_horizontal_geometry",
+        "lyric_lane_policy": "staff-relative lyric band; next-system chord lane excluded",
+        "note": "Mỗi hàng lời được căn độc lập theo thứ tự chữ/nốt và tọa độ ngang; số phiên khúc được giữ theo số in trên dòng hoặc vị trí hàng lời. Không sinh lyric nếu không đủ bằng chứng.",
     }
