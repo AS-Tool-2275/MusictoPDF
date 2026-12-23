@@ -18,6 +18,7 @@ class SourceMetadataTests(unittest.TestCase):
             {"page": 2, "text": "Chanel Beginner Piano Sheet PDF: https://Youtube.com/@PianoPDF"},
             {"page": 2, "text": "Chanel on X: https://x.com/PianoSnap"},
             {"page": 2, "text": "My personal channel: https://www.youtube.com/@SnapPiano"},
+            {"page": 2, "text": "Ask a sheet: https://truongca.com/ask.php"},
             {"page": 2, "text": "Copyright Disclaimers - No Rights Reserved"},
             {"page": 2, "text": "This work is shared for educational purposes."},
         ]
@@ -27,6 +28,8 @@ class SourceMetadataTests(unittest.TestCase):
         self.assertEqual(report["source_url"], "https://truongca.com/nhac/26140-hong-an-chua")
         self.assertEqual(report["email"], "info@truongca.com")
         self.assertEqual(len(report["channels"]), 4)
+        self.assertEqual(len(report["links"]), 1)
+        self.assertEqual(report["links"][0]["url"], "https://truongca.com/ask.php")
         self.assertIn("No Rights Reserved", report["copyright_disclaimer"])
         self.assertIn("educational purposes", report["copyright_disclaimer"])
 
@@ -44,6 +47,7 @@ class SourceMetadataTests(unittest.TestCase):
             "source_url": "https://truongca.com/nhac/26140-hong-an-chua",
             "email": "info@truongca.com",
             "channels": [{"label": "Piano Tutorial Channel", "url": "https://youtube.com/@PianoTutorialSheetMusic"}],
+            "links": [{"label": "Ask a sheet", "url": "https://truongca.com/ask.php"}],
             "copyright_disclaimer": "No Rights Reserved",
         }
         with tempfile.TemporaryDirectory() as temp:
@@ -60,6 +64,8 @@ class SourceMetadataTests(unittest.TestCase):
             }
             self.assertEqual(fields["source_url"], metadata["source_url"])
             self.assertEqual(fields["contact_email"], metadata["email"])
+            self.assertIn("source_link_ask_a_sheet", fields)
+            self.assertEqual(fields["source_link_ask_a_sheet"], "https://truongca.com/ask.php")
             self.assertEqual(fields["copyright_disclaimer"], metadata["copyright_disclaimer"])
             self.assertEqual(len(tree.xpath("//*[local-name()='lyric']")), 0)
             self.assertTrue(report["metadata_is_separate_from_lyrics"])
