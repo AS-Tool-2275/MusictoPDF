@@ -1,8 +1,7 @@
 # Streamlit Community Cloud runtime: Python 3.11
 # Score Reader 0.2.5 -> TensorFlow 2.15.1 requires protobuf <5 and NumPy <2.
-# Streamlit 1.68 requires protobuf >=5.26.1, so use 1.60.0 with protobuf 4.x.
-# RapidOCR 3.9.2 allows newer OpenCV releases, but OpenCV 4.12+ requires NumPy >=2.
-# Keep the ML/OCR dependency constraints aligned for a satisfiable resolver graph.
+# Streamlit 1.60.0 + protobuf 4.25.8 are compatible with that ML stack.
+# OpenCV 4.11.0.86 avoids the NumPy 2.x requirement in newer OpenCV wheels.
 streamlit==1.60.0
 score-reader[pdf]==0.2.5
 numpy==1.26.4
@@ -13,3 +12,8 @@ Pillow>=10,<13
 CairoSVG>=2.7,<3
 pypdf>=5,<7
 reportlab>=4,<5
+
+# MusicXML validation and independent symbolic-music parsers.
+lxml==6.2.1
+partitura==1.9.0
+music21==10.5.3
