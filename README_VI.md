@@ -1,4 +1,4 @@
-# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.3.0
+# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.4.0
 
 Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source Analyzer, Lyrics OCR, MusicXML QA và PDF Visual QA; OMR/engraving runtime tiếp tục dùng Score Reader + Verovio trong runtime bundle đã ghim.
 
@@ -17,12 +17,13 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
    - UI cho chọn nhịp nguồn và hóa biểu. Với benchmark Hồng Ân Chúa – Fa lê, chọn 2/4 và 1 flat; Auto giữ mặc định của OMR và không được xem là đã xác nhận nhịp.
    - Override chỉ ghi time/key signature metadata, không kéo giãn duration hoặc tự sửa pitch.
 
-3. **Vietnamese Lyrics OCR / Note Alignment** (lyrics_ocr.py)
-   - Tesseract vie+eng đọc source gốc; chord row như Dm, Bb, F, Am7 được lọc khỏi lyric candidates.
-   - Căn từ theo tọa độ note event và pitch order; chỉ ghi âm tiết khi note mapping đủ chắc.
-   - Đọc title/composer từ embedded PDF metadata nếu source cung cấp; không tự đoán tên/tác giả bằng OCR.
-   - Có báo cáo từ chưa căn được, confidence, section và alignment ratio.
-   - Hỗ trợ lyric extender start/continue/stop cho nốt ngân qua tie rõ ràng hoặc các notehead trung gian được căn như melisma. Không coi slur là tie và không kéo lời qua rest.
+3. **Vietnamese Lyrics OCR / Multi-verse Note Alignment** (lyrics_ocr.py)
+   - Tesseract vie+eng đọc riêng các lyric lanes dưới từng staff; crop dừng trước vùng chord lane của system tiếp theo.
+   - Giữ tọa độ X/Y của từng từ và từng hàng lời. Số phiên khúc được nhận từ marker 1./2./3. rồi giữ theo vị trí hàng lời qua các system và page breaks.
+   - Căn theo dynamic programming đơn điệu: thứ tự từ trái sang phải phải khớp thứ tự note anchors; mỗi hàng phiên khúc được căn độc lập vào cùng chuỗi nốt.
+   - Khi OMR và MusicXML có số pitched notes bằng nhau, giữ mapping one-to-one theo thứ tự nốt nguồn; pitch dùng làm tín hiệu xác minh, không tự đẩy chữ sang nốt kế tiếp.
+   - Báo cáo từ chưa căn, confidence, vị trí hàng lời, section và alignment ratio. Từ không đủ bằng chứng sẽ được để REVIEW, không đoán.
+   - Lyric number 1/2/3/4 được giữ riêng để Verovio xếp các hàng lời như source PDF. Hỗ trợ melisma và tie start/continue/stop; không coi slur là tie và không kéo lời qua rest.
 
 4. **MusicXML QA 2.1** (musicxml_qa.py)
    - lxml + Partitura + music21; kiểm tra XML, MusicXML 3.1 XSD được Partitura đóng gói, parser cross-check, note type/duration, dots, tuplet ratio, tie, accidental và bar duration.
@@ -30,15 +31,26 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
    - Dấu hóa lặp lại key signature và accidental glyph không khớp pitch alter được flag để review, không tự xóa/sửa.
 
 5. **Measure timing and section rules**
-   - Không bao giờ tự thêm rest để lấp ô thiếu.
-   - Ô đầu/cuối phiên khúc hoặc điệp khúc có thể được allowlist từ lyric alignment hoặc nhập thủ công; ô thiếu được đánh dấu implicit, không được padding.
+   - MusicXML QA không chèn rest để lấp ô thiếu. Với các ô biên được người dùng allowlist, Boundary Rest Reconciliation loại bỏ rest hiển thị ở đầu/cuối ô nếu OMR không phát hiện rest trong vùng tương ứng.
+   - Rest nội bộ, rest ẩn, và rest biên có bằng chứng OMR được giữ. Khi số note OMR và MusicXML không khớp, hoặc có nhiều voice/cursor phức tạp, module không tự sửa và trả REVIEW.
+   - Các ô đầu/cuối phiên khúc hoặc điệp khúc được đánh dấu implicit khi duration còn thiếu; không làm tròn hoặc tạo pitched note/rest để bù nhịp.
    - Hai fragment chỉ tự gộp khi liền kề, thuộc hai system nguồn liền kề trên cùng trang theo OMR geometry, cùng một voice, tổng duration hiển thị khớp chính xác một bar, và không có hidden spacer, backup/forward, explicit barline hoặc section boundary.
    - Nếu không đủ bằng chứng hai system nguồn liền kề thì chỉ báo REVIEW, không merge.
 
-6. **PDF Visual QA** (pdf_visual_qa.py)
+6. **Source Metadata / Credits OCR** (source_metadata.py)
+   - Quét toàn bộ trang PDF, kể cả trang không có khuông. Ưu tiên PDF text layer; ảnh scan dùng Tesseract ở vùng header/footer hoặc toàn trang nếu staffless.
+   - Tách title, composer, source URL, email, channel links, các link khác, copyright/disclaimer và text ngoài khuông khỏi lyric layer.
+   - Gắn metadata vào MusicXML `work-title`, `creator` và `miscellaneous-field`; không chèn credits hoặc link thành lyric syllables. Các dòng chưa phân loại được lưu trong report và `source_note_*`.
+
+7. **Source System Layout Preservation** (omr_layout_preserve.py)
+   - Đọc thứ tự measure và top/left geometry từ OMR để tái tạo ranh giới system gốc.
+   - Ghi MusicXML `print new-system="yes"` tại đầu mỗi system và `new-page="yes"` theo source page hoặc giới hạn systems/page.
+   - Không thay đổi pitched events, durations, lyrics hoặc measure order. Nếu mapping geometry không đầy đủ, báo REVIEW thay vì đoán.
+
+8. **PDF Visual QA** (pdf_visual_qa.py)
    - Rasterize PDF đầu ra và tự đếm staff systems bằng OpenCV, độc lập với Verovio SVG/layout report.
    - So sánh source staff-system inventory với PDF; flag orphan last system và sai phân bổ systems/page.
-   - PDF có thể được tạo ở chế độ preview nhưng không được đánh dấu release-ready nếu lyric/QA/PDF visual QA còn REVIEW.
+   - PDF có thể được tạo ở chế độ preview nhưng không được đánh dấu release-ready nếu lyric/QA/layout/PDF visual QA còn REVIEW.
 
 ## Renderer và định dạng
 
@@ -78,4 +90,5 @@ streamlit run app.py
 - Lyrics OCR/Note Alignment hiện dùng Tesseract và chỉ hỗ trợ căn lyric cho single-part score; multi-part/multi-staff phức tạp được đánh REVIEW.
 - Chữ mờ, font nhạc viết tay, nhiều bè, tuplet lồng, slur phức tạp và tie/voice chéo hệ thống cần kiểm tra thủ công.
 - Nếu không căn được lyric, ScoreFlow không bịa lời. Nếu duration không thể quy về note type, không làm tròn.
+- CI xác nhận unit tests, không chứng minh OMR đúng pitch/duration hay PDF thực tế khớp source; cần chạy acceptance trên từng bản nhạc.
 - PDF Visual QA đếm khuông raster và phát hiện bố cục bất thường; vẫn cần nghe/soát bản nhạc với source trước khi in/phát hành.
