@@ -160,7 +160,7 @@ def _event_signature(root: etree._Element) -> str:
                 )
                 events.append(
                     (
-                        part_id, measure_no, pitch_value, rest is not None, duration,
+                        part_id, pitch_value, rest is not None, duration,
                         voice, _first(note, "chord") is not None, ties, lyrics,
                     )
                 )
@@ -725,7 +725,7 @@ def _validate_measure_cursors(
 
     candidates = _find_split_measure_candidates(
         records,
-        section_start_measures=section_start_measures,
+        section_starts=section_start_measures,
         allowed_partial_measures=allowed_partial_measures,
     )
     for candidate in candidates:
