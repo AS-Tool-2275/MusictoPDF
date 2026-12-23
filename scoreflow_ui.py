@@ -930,7 +930,7 @@ if run and uploaded:
                         "--systems-per-page", str(target_systems_per_page),
                     ]
                     if lyric_font.strip():
-                        cmd += ["--text-font-family", Path(lyric_font.strip()).stem]
+                        st.caption("Direct Verovio đang dùng font text từ cấu hình font family trong MusicXML; đường dẫn font tùy chỉnh chưa được đăng ký riêng ở renderer này.")
                 else:
                     cmd = [
                         sys.executable, str(ENGINE), str(source_for_render),
