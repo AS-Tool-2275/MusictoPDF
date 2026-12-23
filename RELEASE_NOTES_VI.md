@@ -38,7 +38,7 @@
 ## Verified CI
 - Python 3.11 / Java 21 / Ubuntu 22.04.
 - pip check, native OpenCV/libGL import, PyMuPDF imports, Tesseract language data, Python compile and unit tests.
-- Earlier full pipeline unit suite: 15/15 passed for source masking, lyric/chord classification, same-system split merge, partial bars, accidental QA and PDF visual QA.
+- Earlier full pipeline unit suite: 15/15 passed for source masking, lyric/chord classification, adjacent-source-system split merge, partial bars, accidental QA and PDF visual QA.
 - New title/composer and melisma tests are added; re-run latest HEAD CI before considering this release fully verified.
 
 ## Remaining live acceptance
