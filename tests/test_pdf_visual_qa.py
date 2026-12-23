@@ -58,6 +58,34 @@ class PdfVisualQaTests(unittest.TestCase):
             )
             self.assertEqual(report["status"], "REVIEW")
 
+    def test_detects_overlapping_text_boxes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "score.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((80, 250), "Hong", fontsize=14)
+            page.insert_text((82, 250), "an", fontsize=14)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(path)
+            self.assertGreater(report["text_collision_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+
+    def test_stacked_verse_rows_are_not_mistaken_for_collisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "score.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((80, 250), "Con", fontsize=10)
+            page.insert_text((80, 239), "bao", fontsize=10)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(path)
+            self.assertEqual(report["text_collision_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()
