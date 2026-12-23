@@ -116,6 +116,118 @@ class MusicXmlQaTests(unittest.TestCase):
             self.assertEqual(hidden[0].xpath("string(*[local-name()='duration'])"), "2075")
             self.assertEqual(report["summary"]["hidden_rests_missing_type"], 1)
 
+    def test_intentional_partial_measure_is_preserved_without_padding_rest(self):
+        partial = """
+        <note>
+          <pitch><step>G</step><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+        </note>
+        """
+        score = _score(partial).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>2</beats><beat-type>4</beat-type>",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(score, encoding="utf-8")
+
+            report = validate_and_repair_musicxml(
+                source,
+                output,
+                allowed_partial_measures=["1"],
+            )
+            tree = etree.parse(str(output))
+            measure = tree.xpath("//*[local-name()='measure']")[0]
+            notes = measure.xpath("./*[local-name()='note']")
+            rests = measure.xpath("./*[local-name()='note'][*[local-name()='rest']]")
+
+            self.assertEqual(measure.get("implicit"), "yes")
+            self.assertEqual(measure.get("non-controlling"), "yes")
+            self.assertEqual(len(notes), 1)
+            self.assertEqual(len(rests), 0)
+            self.assertEqual(report["summary"]["intentional_partial_measures"], 1)
+            self.assertTrue(
+                any(
+                    item.get("code") == "intentional-partial-measure"
+                    for item in report["warnings"]
+                )
+            )
+
+    def test_adjacent_exact_fragments_merge_without_adding_rests(self):
+        one_quarter = """
+        <note>
+          <pitch><step>C</step><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+        </note>
+        """
+        score = _score(one_quarter).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>2</beats><beat-type>4</beat-type>",
+        )
+        score = score.replace(
+            "</measure>",
+            "</measure><measure number='2'>" + one_quarter + "</measure>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(score, encoding="utf-8")
+
+            report = validate_and_repair_musicxml(
+                source,
+                output,
+                auto_merge_split_measures=True,
+            )
+            tree = etree.parse(str(output))
+            measures = tree.xpath("//*[local-name()='measure']")
+            notes = tree.xpath("//*[local-name()='measure']/*[local-name()='note']")
+            rests = tree.xpath("//*[local-name()='measure']/*[local-name()='note'][*[local-name()='rest']]")
+
+            self.assertEqual(len(measures), 1)
+            self.assertEqual(len(notes), 2)
+            self.assertEqual(len(rests), 0)
+            self.assertEqual(report["summary"]["split_measure_merges"], 1)
+            self.assertTrue(report["summary"]["core_music_hash_preserved"])
+            self.assertEqual(report["status"], "PASS")
+
+    def test_section_boundary_blocks_split_merge_and_keeps_partial_bars(self):
+        one_quarter = """
+        <note>
+          <pitch><step>C</step><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+        </note>
+        """
+        score = _score(one_quarter).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>2</beats><beat-type>4</beat-type>",
+        )
+        score = score.replace(
+            "</measure>",
+            "</measure><measure number='2'>" + one_quarter + "</measure>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(score, encoding="utf-8")
+
+            report = validate_and_repair_musicxml(
+                source,
+                output,
+                allowed_partial_measures=["1", "2"],
+                section_start_measures=["2"],
+                auto_merge_split_measures=True,
+            )
+            tree = etree.parse(str(output))
+            measures = tree.xpath("//*[local-name()='measure']")
+
+            self.assertEqual(len(measures), 2)
+            self.assertTrue(all(m.get("implicit") == "yes" for m in measures))
+            self.assertEqual(report["summary"]["split_measure_merges"], 0)
+            self.assertEqual(report["summary"]["intentional_partial_measures"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
