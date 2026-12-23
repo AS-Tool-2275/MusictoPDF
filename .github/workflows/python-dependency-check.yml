@@ -99,5 +99,41 @@ jobs:
                   print(source[max(0, pos-700):min(len(source), pos+1200)])
           PY
 
+
+      - name: Dump pinned runtime measure and accidental logic
+        run: |
+          python - <<'PY'
+          import ast
+          import base64
+          import io
+          import zipfile
+          from pathlib import Path
+
+          parts = [Path(f".runtime_bundle/part{i:02d}.txt").read_text().strip() for i in range(12)]
+          archive = zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(parts), validate=True)))
+          for filename in archive.namelist():
+              if not filename.endswith(".py") or "/core/" not in filename.replace("\\", "/"):
+                  continue
+              source = archive.read(filename).decode("utf-8", errors="replace")
+              try:
+                  tree = ast.parse(source)
+              except SyntaxError:
+                  continue
+              funcs = []
+              for node in ast.walk(tree):
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                      name = node.name.lower()
+                      if any(key in name for key in ("recogn", "measure", "duration", "accident", "meter", "rest", "note", "time", "musicxml")):
+                          funcs.append(node.name)
+              if funcs:
+                  print(f"\\n===== {filename} =====")
+                  print("SYMBOLS:", ", ".join(sorted(set(funcs))))
+              if filename.endswith("score_reader_omr.py"):
+                  for node in ast.walk(tree):
+                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "recognize_to_musicxml":
+                          print("\\n--- FULL recognize_to_musicxml ---")
+                          print(ast.get_source_segment(source, node))
+          PY
+
       - name: Run MusicXML QA tests
         run: python -m unittest discover -s tests -v
