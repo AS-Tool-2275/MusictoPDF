@@ -204,7 +204,7 @@ def apply_manual_measure_merges(
             second_attributes = _child(second, "attributes")
             if second_attributes is not None:
                 attr_names = {_local(x) for x in second_attributes}
-                if attr_names - {"divisions", "time"}:
+                if attr_names - {"divisions"}:
                     pair_ok = False
                     pair_reasons.append(f"part_{p_index + 1}:second_fragment_has_non_layout_attributes")
                     continue
