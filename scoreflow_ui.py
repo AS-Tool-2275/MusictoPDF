@@ -352,13 +352,18 @@ if run and uploaded:
             render_json = work / f"{output_stem}.render_report.json"
             omr_json = work / f"{output_stem}.omr.json"
             omr_report = None
+            source_preprocess_report = None
+            lyrics_report = None
             source_for_render: Path
+            source_system_count: int | None = None
+            source_systems_per_page: list[int] | None = None
 
             if is_musicxml:
                 source_for_render = input_paths[0]
             else:
                 try:
                     selected_pages = parse_page_selection(pages_text if is_pdf else None)
+                    pages_to_process = None
                     if is_pdf:
                         total_pdf_pages = len(PdfReader(str(input_paths[0])).pages)
                         pages_to_process = selected_pages if selected_pages is not None else list(range(1, total_pdf_pages + 1))
@@ -369,53 +374,130 @@ if run and uploaded:
                             )
                         if any(page > total_pdf_pages for page in pages_to_process):
                             raise ValueError(f"Số trang chọn vượt tổng số {total_pdf_pages} trang của PDF.")
+
+                    preprocess_dir = work / "source_preprocessed"
+                    with st.spinner("Đang phân tích khuông và làm sạch riêng bản sao OMR; bản gốc được giữ nguyên..."):
+                        source_preprocess_report = preprocess_inputs_for_omr(
+                            input_paths,
+                            preprocess_dir,
+                            selected_pdf_pages=pages_to_process,
+                            dpi=300,
+                            language="vie+eng",
+                        )
+                    source_systems_per_page = [
+                        int(page.get("staff_systems", 0))
+                        for page in source_preprocess_report.get("pages", [])
+                        if page.get("status") != "SKIPPED"
+                    ]
+                    source_system_count = sum(source_systems_per_page)
+                    if source_system_count <= 0:
+                        raise ValueError("Không phát hiện được hệ thống khuông nhạc trong file nguồn.")
+                    st.info(
+                        f"Source Analyzer: {source_system_count} hệ thống khuông trên "
+                        f"{len(source_systems_per_page)} trang có nhạc. "
+                        f"Đã tạo {source_preprocess_report.get('pages_sent_to_omr', 0)} ảnh sạch để OMR; "
+                        "lời ca và hợp âm được giữ nguyên trên source gốc."
+                    )
+                    with st.expander("Chi tiết Source Analyzer", expanded=False):
+                        st.json({
+                            "status": source_preprocess_report.get("status"),
+                            "source_staff_systems": source_system_count,
+                            "source_systems_per_page": source_systems_per_page,
+                            "pages": source_preprocess_report.get("pages"),
+                            "principle": source_preprocess_report.get("principle"),
+                        })
+
                     progress_bar = st.progress(0.0, text="Đang khởi tạo Score Reader OMR...")
 
                     def update_progress(done: int, total: int, page_number: int) -> None:
                         ratio = min(1.0, done / max(1, total))
-                        progress_bar.progress(ratio, text=f"Đang nhận diện trang {page_number} ({done}/{total})...")
+                        progress_bar.progress(
+                            ratio,
+                            text=f"Đang nhận diện trang sạch {page_number} ({done}/{total})...",
+                        )
 
-                    with st.spinner("Score Reader đang nhận diện nốt, nhịp, khuông và ký hiệu nhạc..."):
+                    omr_inputs = [Path(value) for value in source_preprocess_report["omr_input_paths"]]
+                    with st.spinner("Score Reader đang nhận diện nốt trên bản sao đã tách chữ lời/hợp âm..."):
                         omr_report = _recognize_with_source_notation(
-                            input_paths,
+                            omr_inputs,
                             musicxml_out,
                             page_layout=page_layout,
-                            pages=selected_pages,
+                            pages=None,
                             json_output=omr_json,
-                            progress_callback=update_progress if is_pdf else None,
+                            progress_callback=update_progress,
                             source_meter=source_meter,
                             source_key_fifths=source_key_fifths,
                         )
-                        omr_report["source_meter_override"] = (
-                            list(source_meter) if source_meter is not None else "Score Reader default 4/4"
-                        )
-                        omr_report["source_key_fifths"] = source_key_fifths
-                        omr_report["source_key_label"] = source_key_label
-                    progress_bar.progress(1.0, text="Đã nhận diện xong. Đang kiểm tra MusicXML...")
-                    source_for_render = musicxml_out
-                    st.success("OMR hoàn tất – đã tạo MusicXML. Vui lòng kiểm tra cảnh báo trước khi phát hành.")
+                    omr_report["source_meter_override"] = (
+                        list(source_meter) if source_meter is not None else "Score Reader default 4/4"
+                    )
+                    omr_report["source_key_fifths"] = source_key_fifths
+                    omr_report["source_key_label"] = source_key_label
+                    omr_report["source_staff_systems"] = source_system_count
+                    omr_report["source_systems_per_page"] = source_systems_per_page
+                    omr_report["source_preprocessor_status"] = source_preprocess_report.get("status")
+                    progress_bar.progress(1.0, text="OMR hoàn tất. Đang OCR lời trên source gốc...")
+
+                    lyrics_musicxml = work / f"{output_stem}.lyrics.musicxml"
+                    lyric_sources = source_preprocess_report.get("lyric_source_paths", [])
+                    try:
+                        with st.spinner("Đang nhận diện lời tiếng Việt từ source gốc và căn âm tiết theo note..."):
+                            lyrics_report = recover_lyrics_from_source(
+                                lyric_sources,
+                                omr_json,
+                                musicxml_out,
+                                lyrics_musicxml,
+                                selected_pdf_pages=source_preprocess_report.get("lyric_source_pdf_pages"),
+                                language="vie+eng",
+                                dpi=300,
+                            )
+                        if lyrics_musicxml.is_file():
+                            source_for_render = lyrics_musicxml
+                        else:
+                            source_for_render = musicxml_out
+                        st.write("**Lyrics OCR / Note Alignment**")
+                        st.json({
+                            "status": lyrics_report.get("status"),
+                            "lyric_words_detected": lyrics_report.get("lyric_words_detected"),
+                            "lyric_words_inserted": lyrics_report.get("lyric_words_inserted"),
+                            "alignment_ratio": lyrics_report.get("alignment_ratio"),
+                            "melisma_extenders_added": lyrics_report.get("melisma_extenders_added"),
+                            "sections": lyrics_report.get("sections"),
+                            "unresolved_words": lyrics_report.get("unresolved_words"),
+                            "error": lyrics_report.get("error"),
+                        })
+                        if lyrics_report.get("status") != "PASS":
+                            st.warning(
+                                "Lyrics OCR/Alignment còn vị trí cần soát. Chỉ những âm tiết căn được vào note mới được ghi vào MusicXML; "
+                                "không tự sinh lời cho phần chưa chắc chắn."
+                            )
+                    except Exception as lyric_exc:
+                        lyrics_report = {
+                            "engine": "ScoreFlow Vietnamese Lyrics OCR",
+                            "status": "REVIEW",
+                            "error": f"{type(lyric_exc).__name__}: {lyric_exc}",
+                            "lyric_words_inserted": 0,
+                            "allowed_incomplete_measures": [],
+                            "sections": [],
+                        }
+                        source_for_render = musicxml_out
+                        st.warning(f"Lyrics OCR chưa hoàn tất: {type(lyric_exc).__name__}: {lyric_exc}")
+
+                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer và Lyrics OCR đã chạy.")
                     st.json({k: omr_report.get(k) for k in [
                         "engine", "engine_version", "pages", "measures", "events",
                         "lyric_elements", "lyric_text_count", "lyrics_detected",
                         "timing_review_count", "clef_inferred_count", "duration_fallback_count", "warning_count",
+                        "source_meter_override", "source_key_fifths", "source_staff_systems",
                     ]})
-                    if not omr_report.get("lyrics_detected"):
-                        st.warning(
-                            "MusicXML hiện không có lời ca được nhận diện. Score Reader không công bố cam kết OCR lời ca; "
-                            "ScoreFlow không tự bịa lời. Hãy bổ sung lyric và căn từng âm tiết với nốt trước khi dùng PDF chính thức."
-                        )
-                    else:
-                        st.info(omr_report.get("lyrics_review_note", "Vui lòng soát lời ca với source."))
                     if omr_report.get("timing_review_measures") or omr_report.get("warnings") or omr_report.get("clef_inferred_count") or omr_report.get("duration_fallback_count"):
                         st.warning("Score Reader phát hiện các vị trí cần soát lại. Đừng xem MusicXML OMR là bản cuối khi chưa đối chiếu source.")
                         with st.expander("Chi tiết OMR cần review", expanded=True):
                             st.json({k: omr_report.get(k) for k in [
-                                "timing_review_measures", "warnings", "lyrics_review_note", "review_note"
+                                "timing_review_measures", "warnings", "review_note"
                             ]})
-                    else:
-                        st.info("Không có cảnh báo cấu trúc được Score Reader trả về. Vẫn nên soát lại bản nhạc với source.")
                 except Exception as exc:
-                    st.error(f"OMR thất bại: {type(exc).__name__}: {exc}")
+                    st.error(f"Source preprocessing / OMR thất bại: {type(exc).__name__}: {exc}")
                     source_for_render = None
 
             qa_report = None
