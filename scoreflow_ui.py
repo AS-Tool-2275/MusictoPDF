@@ -104,12 +104,19 @@ with st.sidebar:
         help="Auto tự tìm trang đôi/lật ngang. Chọn Single khi mỗi file là một trang riêng.",
     )
 
-    st.header("3. Tuỳ chọn engraving")
+    st.header("3. MusicXML QA")
+    st.success("MusicXML QA Engine 2.1 · lxml + Partitura + music21")
+    st.caption(
+        "Kiểm tra schema, duration/type, dots, tuplets, ties và measure cursor. "
+        "Safe repair chỉ bổ sung note type khi suy ra chính xác; không thay đổi pitch hoặc duration."
+    )
+
+    st.header("4. Tuỳ chọn engraving")
     lyric_font = os.environ.get("SCOREFLOW_LYRIC_FONT", "")
     music_font = os.environ.get("NOTOMUSIC_FONT", "")
     st.caption("Cloud tự dò font hệ thống. Có thể cấu hình SCOREFLOW_LYRIC_FONT qua Secrets nếu server có font riêng được cấp phép.")
 
-    st.header("4. Trạng thái renderer")
+    st.header("5. Trạng thái renderer")
     if VEROVIO_STATUS.get("available"):
         st.success(f"Verovio {VEROVIO_STATUS.get('version')} available")
     else:
