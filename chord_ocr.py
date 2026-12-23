@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Conservative chord-symbol OCR and MusicXML harmony reconstruction.
+
+Reads chord labels from the narrow area above each staff on the untouched
+source page, maps them to OMR measure regions, and writes standard MusicXML
+<harmony> elements. Unsupported/ambiguous symbols are reported, never guessed.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any, Iterable
+
+import fitz
+from lxml import etree
+from PIL import Image
+
+from source_preprocessor import _tesseract_boxes, detect_staff_bands
+
+
+_CHORD_PATTERN = re.compile(
+    r"^(?P<root>[A-G])(?P<alter>[#b♯♭]?)"
+    r"(?P<quality>maj7|M7|Δ7|m7b5|ø7|dim7|dim|°|aug|sus2|sus4|"
+    r"min7|m7|min|m|7|6|maj|M|\+)?"
+    r"(?:/(?P<bass>[A-G])(?P<bass_alter>[#b♭♯]?))?$"
+)
+_QUALITY_MAP = {
+    "": ("major", "major"),
+    "maj": ("major", "major"),
+    "M": ("major", "major"),
+    "m": ("minor", "minor"),
+    "min": ("minor", "minor"),
+    "m7": ("minor-seventh", "minor seventh"),
+    "min7": ("minor-seventh", "minor seventh"),
+    "7": ("dominant", "dominant seventh"),
+    "maj7": ("major-seventh", "major seventh"),
+    "M7": ("major-seventh", "major seventh"),
+    "Δ7": ("major-seventh", "major seventh"),
+    "m7b5": ("half-diminished", "half-diminished seventh"),
+    "ø7": ("half-diminished", "half-diminished seventh"),
+    "dim": ("diminished", "diminished"),
+    "°": ("diminished", "diminished"),
+    "dim7": ("diminished-seventh", "diminished seventh"),
+    "aug": ("augmented", "augmented"),
+    "+": ("augmented", "augmented"),
+    "sus2": ("suspended-second", "suspended second"),
+    "sus4": ("suspended-fourth", "suspended fourth"),
+    "6": ("major-sixth", "major sixth"),
+}
+
+
+def parse_chord_symbol(raw: str) -> dict[str, Any] | None:
+    """Parse a common chord label without inferring missing quality/alterations."""
+    value = (raw or "").strip()
+    value = value.replace("♭", "b").replace("♯", "#").replace("−", "-")
+    value = re.sub(r"^[\[\(\{]+|[\]\)\},;:]+$", "", value)
+    match = _CHORD_PATTERN.fullmatch(value)
+    if not match:
+        return None
+
+    groups = match.groupdict()
+    quality = groups.get("quality") or ""
+    if quality not in _QUALITY_MAP:
+        return None
+    kind, kind_text = _QUALITY_MAP[quality]
+
+    def alteration(token: str | None) -> int:
+        if token in {"b", "♭"}:
+            return -1
+        if token in {"#", "♯"}:
+            return 1
+        return 0
+
+    result: dict[str, Any] = {
+        "symbol": value,
+        "root_step": groups["root"],
+        "root_alter": alteration(groups.get("alter")),
+        "kind": kind,
+        "kind_text": kind_text,
+    }
+    if groups.get("bass"):
+        result["bass_step"] = groups["bass"]
+        result["bass_alter"] = alteration(groups.get("bass_alter"))
+    return result
+
+
+def _local(node: etree._Element) -> str:
+    return etree.QName(node).localname
+
+
+def _child(node: etree._Element, name: str) -> etree._Element | None:
+    return next((item for item in node if _local(item) == name), None)
+
+
+def _append_text(parent: etree._Element, name: str, text: str) -> etree._Element:
+    namespace = etree.QName(parent).namespace
+    tag = f"{{{namespace}}}{name}" if namespace else name
+    child = etree.Element(tag)
+    child.text = text
+    parent.append(child)
+    return child
+
+
+def add_harmony_to_measure(
+    measure: etree._Element,
+    chord: dict[str, Any],
+    *,
+    staff: int = 1,
+) -> bool:
+    """Insert one harmony element before the first note, preserving existing harmony."""
+    if any(_local(node) == "harmony" for node in measure):
+        return False
+
+    namespace = etree.QName(measure).namespace
+    tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
+    harmony = etree.Element(tag("harmony"), placement="above", staff=str(staff))
+
+    root = etree.SubElement(harmony, tag("root"))
+    _append_text(root, "root-step", chord["root_step"])
+    if chord.get("root_alter"):
+        _append_text(root, "root-alter", str(chord["root_alter"]))
+
+    kind = etree.SubElement(harmony, tag("kind"))
+    kind.text = chord["kind"]
+    kind.set("text", chord["symbol"])
+
+    if chord.get("bass_step"):
+        bass = etree.SubElement(harmony, tag("bass"))
+        _append_text(bass, "bass-step", chord["bass_step"])
+        if chord.get("bass_alter"):
+            _append_text(bass, "bass-alter", str(chord["bass_alter"]))
+
+    # MusicXML harmony belongs before the note stream in the measure.
+    notes = [index for index, node in enumerate(measure) if _local(node) == "note"]
+    insert_at = notes[0] if notes else len(measure)
+    measure.insert(insert_at, harmony)
+    return True
+
+
+def _render_pages(
+    source_paths: list[Path],
+    selected_pdf_pages: list[int] | None,
+    dpi: int,
+) -> list[Image.Image]:
+    pages: list[Image.Image] = []
+    selected = set(selected_pdf_pages or [])
+    for source in source_paths:
+        if source.suffix.lower() == ".pdf":
+            with fitz.open(source) as document:
+                for page_number, page in enumerate(document, 1):
+                    if selected and page_number not in selected:
+                        continue
+                    pix = page.get_pixmap(
+                        matrix=fitz.Matrix(dpi / 72.0, dpi / 72.0),
+                        alpha=False,
+                        colorspace=fitz.csRGB,
+                    )
+                    pages.append(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
+        else:
+            with Image.open(source) as image:
+                pages.append(image.convert("RGB"))
+    return pages
+
+
+def _systems(measures: list[dict[str, Any]], tolerance: float = 0.012) -> list[dict[str, Any]]:
+    indexed = sorted(
+        enumerate(measures),
+        key=lambda item: (float(item[1].get("top", 0)), float(item[1].get("left", 0))),
+    )
+    groups: list[list[tuple[int, dict[str, Any]]]] = []
+    for item in indexed:
+        top = float(item[1].get("top", 0))
+        average = (
+            sum(float(entry[1].get("top", 0)) for entry in groups[-1]) / len(groups[-1])
+            if groups else 0
+        )
+        if not groups or abs(top - average) > tolerance:
+            groups.append([item])
+        else:
+            groups[-1].append(item)
+    return [
+        {
+            "measure_indices": [index for index, _ in group],
+            "top": min(float(measure.get("top", 0)) for _, measure in group),
+            "bottom": max(float(measure.get("bottom", 1)) for _, measure in group),
+            "left": min(float(measure.get("left", 0)) for _, measure in group),
+            "right": max(float(measure.get("right", 1)) for _, measure in group),
+        }
+        for group in groups
+    ]
+
+
+def _measure_for_x(
+    x: float,
+    measure_indices: list[int],
+    regions: list[dict[str, Any]],
+    max_distance: float = 0.025,
+) -> tuple[int | None, float]:
+    choices = []
+    for index in measure_indices:
+        region = regions[index]
+        left = float(region.get("left", 0))
+        right = float(region.get("right", 1))
+        if left <= x <= right:
+            distance = 0.0
+        else:
+            distance = min(abs(x - left), abs(x - right))
+        choices.append((distance, index))
+    if not choices:
+        return None, float("inf")
+    distance, index = min(choices)
+    if distance > max_distance:
+        return None, distance
+    return index, distance
+
+
+def recover_chords_from_source(
+    source_paths: Iterable[str | Path],
+    omr_json_path: str | Path,
+    musicxml_path: str | Path,
+    output_path: str | Path,
+    report_path: str | Path | None = None,
+    *,
+    selected_pdf_pages: list[int] | None = None,
+    language: str = "vie+eng",
+    dpi: int = 300,
+    min_confidence: float = 45.0,
+) -> dict[str, Any]:
+    """OCR chord labels above each staff and attach them to OMR measure regions."""
+    sources = [Path(value) for value in source_paths]
+    omr = json.loads(Path(omr_json_path).read_text(encoding="utf-8"))
+    pages = omr.get("pages", [])
+    images = _render_pages(sources, selected_pdf_pages, dpi)
+    base_report: dict[str, Any] = {
+        "engine": "ScoreFlow Chord OCR",
+        "version": "1.0.0",
+        "status": "REVIEW",
+        "source_pages": len(images),
+        "omr_pages": len(pages),
+        "chords_detected": 0,
+        "chords_inserted": 0,
+        "unresolved": [],
+        "insertions": [],
+        "pages": [],
+        "note": "Only recognized chord symbols are inserted; no harmony is inferred from melody notes.",
+    }
+    if len(images) != len(pages):
+        base_report["error"] = "source_omr_page_count_mismatch"
+        return base_report
+
+    tree = etree.parse(
+        str(musicxml_path),
+        etree.XMLParser(resolve_entities=False, no_network=True),
+    )
+    root = tree.getroot()
+    parts = [node for node in root if _local(node) == "part"]
+    if len(parts) != 1:
+        base_report["error"] = "multi_part_chord_alignment_requires_review"
+        return base_report
+    part = parts[0]
+    measures = [node for node in part if _local(node) == "measure"]
+    offset = 0
+
+    for page_number, (image, page) in enumerate(zip(images, pages), 1):
+        width = int(page.get("width", 0))
+        height = int(page.get("height", 0))
+        regions = page.get("score", {}).get("measures", [])
+        page_report: dict[str, Any] = {
+            "page": page_number,
+            "status": "REVIEW",
+            "systems": [],
+            "unresolved": [],
+        }
+        if (
+            not regions
+            or not width
+            or not height
+            or abs(image.width / image.height - width / height) > 0.025
+        ):
+            page_report["error"] = "source_omr_geometry_mismatch_or_no_regions"
+            base_report["pages"].append(page_report)
+            offset += len(regions)
+            continue
+
+        systems = _systems(regions)
+        staff_bands = detect_staff_bands(image)
+        if len(staff_bands) != len(systems):
+            page_report["error"] = "source_staff_system_count_mismatch"
+            page_report["source_staff_systems"] = len(staff_bands)
+            page_report["omr_systems"] = len(systems)
+            base_report["pages"].append(page_report)
+            offset += len(regions)
+            continue
+
+        page_inserted = 0
+        for system_index, (band, system) in enumerate(zip(staff_bands, systems), 1):
+            # Chord labels live just above the top staff line. Keep the crop
+            # narrow so title, previous-system lyrics and the next staff do
+            # not enter this chord row.
+            crop_top = max(0, int(band.top - 3.25 * band.spacing))
+            crop_bottom = max(crop_top + 1, int(band.top - 0.35 * band.spacing))
+            chord_crop = image.crop((0, crop_top, image.width, crop_bottom))
+            boxes = _tesseract_boxes(chord_crop, language)
+            system_result = {
+                "system": system_index,
+                "measures": [offset + index + 1 for index in system["measure_indices"]],
+                "chords": [],
+                "unresolved": [],
+            }
+
+            for box in boxes:
+                if float(box.get("confidence", 0)) < min_confidence:
+                    continue
+                raw = str(box.get("text", "")).strip()
+                chord = parse_chord_symbol(raw)
+                if chord is None:
+                    # Preserve unrecognized alphabetic/music-like tokens for
+                    # review, but ignore OCR punctuation and staff artifacts.
+                    if any(character.isalpha() for character in raw):
+                        system_result["unresolved"].append(
+                            {"text": raw, "confidence": box.get("confidence")}
+                        )
+                    continue
+
+                x = float(box["x_center"]) / max(1, image.width)
+                local_measure, distance = _measure_for_x(
+                    x, system["measure_indices"], regions
+                )
+                if local_measure is None:
+                    system_result["unresolved"].append(
+                        {
+                            "text": raw,
+                            "confidence": box.get("confidence"),
+                            "x": round(x, 5),
+                            "reason": "could_not_map_to_measure",
+                            "distance": round(distance, 5),
+                        }
+                    )
+                    continue
+                global_measure = offset + local_measure
+                if global_measure >= len(measures):
+                    system_result["unresolved"].append(
+                        {"text": raw, "reason": "measure_index_out_of_range"}
+                    )
+                    continue
+
+                measure = measures[global_measure]
+                existing = any(_local(node) == "harmony" for node in measure)
+                if existing:
+                    system_result["unresolved"].append(
+                        {
+                            "text": raw,
+                            "measure": str(measure.get("number", global_measure + 1)),
+                            "reason": "existing_harmony_not_overwritten",
+                        }
+                    )
+                    continue
+
+                if add_harmony_to_measure(measure, chord):
+                    page_inserted += 1
+                    system_result["chords"].append(
+                        {
+                            "symbol": chord["symbol"],
+                            "measure": str(measure.get("number", global_measure + 1)),
+                            "distance": round(distance, 5),
+                            "confidence": round(float(box.get("confidence", 0)), 1),
+                        }
+                    )
+
+            page_report["systems"].append(system_result)
+            page_report["unresolved"].extend(system_result["unresolved"])
+
+        page_report["chords_inserted"] = page_inserted
+        page_report["status"] = (
+            "PASS"
+            if page_inserted > 0 and not page_report["unresolved"]
+            else "REVIEW" if page_inserted or page_report["unresolved"]
+            else "SKIPPED"
+        )
+        base_report["chords_inserted"] += page_inserted
+        base_report["chords_detected"] += sum(
+            len(system["chords"]) + len(system["unresolved"])
+            for system in page_report["systems"]
+        )
+        base_report["unresolved"].extend(page_report["unresolved"])
+        base_report["pages"].append(page_report)
+        offset += len(regions)
+
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(output), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+
+    non_skipped = [page for page in base_report["pages"] if page["status"] != "SKIPPED"]
+    if not non_skipped:
+        base_report["status"] = "SKIPPED"
+    elif base_report["chords_inserted"] > 0 and not base_report["unresolved"] and all(
+        page["status"] == "PASS" for page in non_skipped
+    ):
+        base_report["status"] = "PASS"
+    else:
+        base_report["status"] = "REVIEW"
+    base_report["output_file"] = output.name
+    if report_path:
+        report = Path(report_path)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps(base_report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return base_report
