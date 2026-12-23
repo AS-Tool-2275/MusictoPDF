@@ -1283,12 +1283,19 @@ def validate_and_repair_musicxml(
                             }
                         )
 
-    # Mark explicitly selected boundary bars as implicit measures only when
-    # they are underfull. This tells the renderer that the short bar is
-    # intentional; it does not add rests or modify any duration.
-    for part in (node for node in root if _local(node) == "part"):
+    # Mark only genuinely underfull, explicitly allowed boundary bars as
+    # implicit. A full measure must never be reclassified just because it is
+    # listed in a section boundary configuration.
+    underfull_keys = {
+        (record["part"], str(record["measure"]))
+        for record in _measure_metrics(root)
+        if record["underfull"]
+    }
+    for part_index, part in enumerate(node for node in root if _local(node) == "part"):
+        part_id = part.get("id", str(part_index))
         for measure in (node for node in part if _local(node) == "measure"):
-            if measure.get("number") in allowed_partial_set:
+            measure_no = str(measure.get("number", ""))
+            if measure_no in allowed_partial_set and (part_id, measure_no) in underfull_keys:
                 measure.set("implicit", "yes")
                 measure.set("non-controlling", "yes")
 
