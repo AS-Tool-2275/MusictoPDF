@@ -149,8 +149,15 @@ def _lyric_lanes(
     lanes = []
     for index, band in enumerate(bands):
         top = band.bottom + staff_clearance * band.spacing
-        next_top = bands[index + 1].top if index + 1 < len(bands) else image_height
-        bottom = next_top - staff_clearance * band.spacing
+        if index + 1 < len(bands):
+            # Keep the next system's chord-label lane outside this system's
+            # lyric mask. Chord symbols sit above the next staff.
+            next_top = bands[index + 1].top
+            bottom = next_top - 4.0 * band.spacing
+        else:
+            # The final lyric lane ends a bounded distance below the staff;
+            # page credits/URLs/footer text are not lyrics.
+            bottom = min(float(image_height), band.bottom + 8.0 * band.spacing)
         if bottom > top:
             lanes.append(
                 {
