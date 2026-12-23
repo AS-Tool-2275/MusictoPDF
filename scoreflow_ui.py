@@ -395,8 +395,8 @@ if run and uploaded:
                     st.info(
                         f"Source Analyzer: {source_system_count} hệ thống khuông trên "
                         f"{len(source_systems_per_page)} trang có nhạc. "
-                        f"Đã tạo {source_preprocess_report.get('pages_sent_to_omr', 0)} ảnh sạch để OMR; "
-                        "lời ca và hợp âm được giữ nguyên trên source gốc."
+                        f"Đã tạo {source_preprocess_report.get('pages_sent_to_omr', 0)} ảnh OMR; "
+                        "lời ca được OCR riêng trên source gốc; hợp âm được giữ nguyên trong bản OMR và chưa tự suy diễn lại."
                     )
                     with st.expander("Chi tiết Source Analyzer", expanded=False):
                         st.json({
@@ -417,7 +417,7 @@ if run and uploaded:
                         )
 
                     omr_inputs = [Path(value) for value in source_preprocess_report["omr_input_paths"]]
-                    with st.spinner("Score Reader đang nhận diện nốt trên bản sao đã tách chữ lời/hợp âm..."):
+                    with st.spinner("Score Reader đang nhận diện nốt trên bản sao chỉ che lyric lane; chord labels và ký hiệu khuông được giữ..."):
                         omr_report = _recognize_with_source_notation(
                             omr_inputs,
                             musicxml_out,
