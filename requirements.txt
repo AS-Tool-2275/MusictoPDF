@@ -1,7 +1,11 @@
-# IMPORTANT: create/recreate the Streamlit Community Cloud app with Python 3.11 in Advanced settings.
-# This file installs packages; it does NOT select or change the app's Python interpreter.
+# Streamlit Community Cloud runtime: Python 3.11
+# Score Reader 0.2.5 pins NumPy <2 via TensorFlow 2.15.1.
+# RapidOCR 3.9.2 allows newer OpenCV releases, but OpenCV 4.12+ requires NumPy 2.x.
+# Keep these two packages aligned to avoid an unsatisfiable dependency graph.
 streamlit==1.68.0
 score-reader[pdf]==0.2.5
+numpy==1.26.4
+opencv-python==4.11.0.86
 verovio==6.5.0
 Pillow>=10,<13
 CairoSVG>=2.7,<3
