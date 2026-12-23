@@ -454,14 +454,19 @@ def optimize_musicxml_layout(
         if start == 0:
             continue
         system_breaks.append(start + 1)
-        print_node = _measure_start_print(measures[start])
-        if print_node is None:
-            ns = etree.QName(measures[start]).namespace
-            print_node = etree.Element(f"{{{ns}}}print" if ns else "print")
-            measures[start].insert(0, print_node)
-        print_node.set("new-system", "yes")
+        # Every part/staff must receive the same encoded break. Adding it only
+        # to the first part can create misaligned systems in piano or choir scores.
+        for part_measures in measures_by_part:
+            start_measure = part_measures[start]
+            print_node = _measure_start_print(start_measure)
+            if print_node is None:
+                ns = etree.QName(start_measure).namespace
+                print_node = etree.Element(f"{{{ns}}}print" if ns else "print")
+                start_measure.insert(0, print_node)
+            print_node.set("new-system", "yes")
+            if system_no in page_start_systems:
+                print_node.set("new-page", "yes")
         if system_no in page_start_systems:
-            print_node.set("new-page", "yes")
             page_breaks.append(start + 1)
 
     after_hash = _signature(root)
