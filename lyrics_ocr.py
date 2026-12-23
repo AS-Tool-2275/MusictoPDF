@@ -385,7 +385,7 @@ def _add_spatial_lyric_extenders(
         node for node in start_note
         if _local(node) == "lyric"
         and (node.get("number") or "1") == str(number)
-        and _text(_first(node, "text"))
+        and _text(_child(node, "text"))
     ]
     if not lyrics:
         return 0
@@ -393,7 +393,7 @@ def _add_spatial_lyric_extenders(
 
     eligible = []
     for note in continuation_notes:
-        if _first(note, "rest") is not None:
+        if _child(note, "rest") is not None:
             break
         if any(
             _local(node) == "lyric" and (node.get("number") or "1") == str(number)
@@ -603,7 +603,7 @@ def recover_lyrics_from_source(
                         None,
                     )
                     if existing_lyric is not None:
-                        existing_text = _text(_first(existing_lyric, "text"))
+                        existing_text = _text(_child(existing_lyric, "text"))
                         if unicodedata.normalize("NFC", existing_text) != unicodedata.normalize("NFC", word["text"]):
                             # A different syllable already occupies this note.
                             # Do not overwrite it or shift the remaining mapping.
