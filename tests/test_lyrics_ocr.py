@@ -1,6 +1,17 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from lyrics_ocr import _is_chord_line, _is_lyric_line
+import fitz
+from lxml import etree
+
+from lyrics_ocr import (
+    _add_identification,
+    _add_spatial_lyric_extenders,
+    _is_chord_line,
+    _is_lyric_line,
+    _source_metadata,
+)
 
 
 class LyricsOcrTests(unittest.TestCase):
@@ -20,6 +31,72 @@ class LyricsOcrTests(unittest.TestCase):
         }
         self.assertFalse(_is_chord_line(line))
         self.assertTrue(_is_lyric_line(line))
+
+    def test_melisma_extender_uses_start_continue_stop(self):
+        root = etree.fromstring(
+            b"""<score-partwise>
+              <part-list/>
+              <part id="P1">
+                <measure number="1">
+                  <note><pitch><step>C</step><octave>4</octave></pitch>
+                    <duration>5040</duration><voice>1</voice>
+                    <lyric number="1"><syllabic>single</syllabic><text>Hồng</text></lyric>
+                  </note>
+                  <note><pitch><step>D</step><octave>4</octave></pitch>
+                    <duration>2520</duration><voice>1</voice></note>
+                  <note><pitch><step>E</step><octave>4</octave></pitch>
+                    <duration>2520</duration><voice>1</voice></note>
+                </measure>
+              </part>
+            </score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        added = _add_spatial_lyric_extenders(notes[0], notes[1:], 1)
+        self.assertEqual(added, 2)
+        self.assertEqual(
+            notes[0].xpath("string(.//*[local-name()='extend']/@type)"),
+            "start",
+        )
+        self.assertEqual(
+            notes[1].xpath("string(.//*[local-name()='extend']/@type)"),
+            "continue",
+        )
+        self.assertEqual(
+            notes[2].xpath("string(.//*[local-name()='extend']/@type)"),
+            "stop",
+        )
+
+    def test_embedded_pdf_metadata_restores_title_and_composer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "source.pdf"
+            document = fitz.open()
+            page = document.new_page()
+            document.set_metadata({
+                "title": "Hồng ân Chúa - Fa lê .PDF",
+                "author": "Fa lê",
+            })
+            document.save(pdf_path)
+            document.close()
+
+            title, composer = _source_metadata([pdf_path])
+            root = etree.fromstring(b"<score-partwise><part-list/><part id='P1'/></score-partwise>")
+            _add_identification(root, title, composer)
+
+            self.assertEqual(title, "Hồng ân Chúa")
+            self.assertEqual(composer, "Fa lê")
+            self.assertEqual(
+                root.xpath("string(//*[local-name()='work-title'])"),
+                "Hồng ân Chúa",
+            )
+            self.assertEqual(
+                root.xpath("string(//*[local-name()='creator'])"),
+                "Fa lê",
+            )
+            self.assertEqual(
+                root.xpath("string(//*[local-name()='creator']/@type)"),
+                "composer",
+            )
 
 
 if __name__ == "__main__":
