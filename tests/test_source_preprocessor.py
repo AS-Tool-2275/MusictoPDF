@@ -25,7 +25,7 @@ class SourcePreprocessorTests(unittest.TestCase):
         self.assertGreaterEqual(bands[0].lines, 5)
         self.assertAlmostEqual(bands[0].spacing, 12.0, delta=1.5)
 
-    def test_masks_title_chord_and_lyrics_but_preserves_key_signature_gutter(self):
+    def test_masks_only_lyric_words_and_preserves_chords_and_notation(self):
         image = self._page_with_one_staff()
         boxes = [
             {"text": "HONG AN CHUA", "confidence": 95, "left": 390, "top": 65, "width": 90, "height": 20,
@@ -34,21 +34,45 @@ class SourcePreprocessorTests(unittest.TestCase):
              "x_center": 540, "y_center": 159},
             {"text": "Hồng", "confidence": 91, "left": 340, "top": 330, "width": 45, "height": 20,
              "x_center": 362.5, "y_center": 340},
+            {"text": "ân", "confidence": 89, "left": 400, "top": 330, "width": 20, "height": 20,
+             "x_center": 410, "y_center": 340},
             {"text": "2", "confidence": 90, "left": 120, "top": 205, "width": 10, "height": 20,
              "x_center": 125, "y_center": 215},
+            {"text": "—", "confidence": 90, "left": 600, "top": 330, "width": 20, "height": 10,
+             "x_center": 610, "y_center": 335},
         ]
         with patch("source_preprocessor._tesseract_boxes", return_value=boxes):
             cleaned, report = clean_page_for_omr(image)
 
         self.assertEqual(cleaned.size, image.size)
         self.assertEqual(report["status"], "PASS")
-        self.assertEqual(report["words_removed"], 3)
-        self.assertEqual(report["words_preserved_near_staff"], 1)
-        self.assertEqual(report["removed_text_preview"], ["HONG AN CHUA", "Dm", "Hồng"])
-        self.assertNotEqual(cleaned.getpixel((400, 70)), image.getpixel((400, 70)))
+        self.assertEqual(report["words_removed"], 2)
+        self.assertEqual(report["removed_text_preview"], ["Hồng", "ân"])
+        self.assertTrue(report["chord_labels_preserved"])
+        self.assertFalse(report["notation_regions_modified"])
+        # Only lyric boxes change. Title and chord labels remain intact.
+        self.assertEqual(cleaned.getpixel((400, 70)), image.getpixel((400, 70)))
+        self.assertEqual(cleaned.getpixel((530, 158)), image.getpixel((530, 158)))
+        self.assertNotEqual(cleaned.getpixel((345, 335)), image.getpixel((345, 335)))
         self.assertEqual(cleaned.getpixel((125, 215)), image.getpixel((125, 215)))
-        # The original source image is never modified.
-        self.assertEqual(image.getpixel((400, 70)), (0, 0, 0))
+        self.assertEqual(image.getpixel((345, 335)), (0, 0, 0))
+        # An OCR dash in the lyric lane is not a lyric word and must remain.
+        self.assertEqual(cleaned.getpixel((610, 335)), image.getpixel((610, 335)))
+
+    def test_plain_ascii_single_letter_and_music_glyphs_are_not_masked(self):
+        image = self._page_with_one_staff()
+        boxes = [
+            {"text": "F", "confidence": 95, "left": 610, "top": 330, "width": 10, "height": 15,
+             "x_center": 615, "y_center": 337.5},
+            {"text": "=", "confidence": 95, "left": 650, "top": 330, "width": 15, "height": 8,
+             "x_center": 657.5, "y_center": 334},
+        ]
+        with patch("source_preprocessor._tesseract_boxes", return_value=boxes):
+            cleaned, report = clean_page_for_omr(image)
+
+        self.assertEqual(report["words_removed"], 0)
+        self.assertEqual(report["status"], "REVIEW")
+        self.assertEqual(cleaned.tobytes(), image.tobytes())
 
 
 if __name__ == "__main__":
