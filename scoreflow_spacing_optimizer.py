@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Content-aware MusicXML spacing and page/system layout optimizer.
+
+Changes only page defaults, lyric font metadata and system/page-break directives.
+It never creates or removes notes/rests, changes pitch/duration/voice/tie/beam,
+or edits lyric text. Measure widths account for rhythmic attacks, accidentals,
+dots, tuplets, every separate lyric verse and chord symbols.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+from lxml import etree
+
+try:
+    from PIL import ImageFont
+except Exception:  # pragma: no cover
+    ImageFont = None  # type: ignore[assignment]
+
+
+def _local(node: etree._Element) -> str:
+    return etree.QName(node).localname
+
+
+def _child(node: etree._Element, name: str) -> etree._Element | None:
+    return next((x for x in node if _local(x) == name), None)
+
+
+def _children(node: etree._Element, name: str) -> list[etree._Element]:
+    return [x for x in node if _local(x) == name]
+
+
+def _text(node: etree._Element | None, default: str = "") -> str:
+    return (node.text or "").strip() if node is not None else default
+
+
+def _signature(root: etree._Element) -> str:
+    """Hash musical events independent of measure wrappers and layout metadata."""
+    events: list[tuple[Any, ...]] = []
+    for pi, part in enumerate(x for x in root if _local(x) == "part"):
+        pid = part.get("id", str(pi))
+        for measure in (x for x in part if _local(x) == "measure"):
+            for node in measure:
+                if _local(node) == "note":
+                    pitch = _child(node, "pitch")
+                    p = None if pitch is None else (
+                        _text(_child(pitch, "step")),
+                        _text(_child(pitch, "alter"), "0"),
+                        _text(_child(pitch, "octave")),
+                    )
+                    lyrics = tuple(
+                        (lyr.get("number", "1"), _text(_child(lyr, "text")),
+                         _text(_child(lyr, "syllabic")))
+                        for lyr in _children(node, "lyric")
+                    )
+                    events.append((
+                        pid, p, _child(node, "rest") is not None,
+                        _text(_child(node, "duration")),
+                        _text(_child(node, "voice"), "1"),
+                        _child(node, "chord") is not None,
+                        _child(node, "grace") is not None,
+                        tuple(x.get("type", "") for x in node if _local(x) == "tie"),
+                        lyrics,
+                    ))
+                elif _local(node) in {"backup", "forward"}:
+                    events.append((pid, _local(node), _text(_child(node, "duration"))))
+                elif _local(node) in {"harmony", "direction"}:
+                    events.append((pid, _local(node), etree.tostring(node, encoding="unicode")))
+    payload = json.dumps(events, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _font(font_path: str | None, size_pt: float):
+    if ImageFont is None:
+        return None
+    candidates = [font_path] if font_path else []
+    candidates += [
+        "/usr/share/fonts/truetype/noto/NotoSansCondensed-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+    ]
+    for candidate in candidates:
+        if candidate:
+            try:
+                return ImageFont.truetype(candidate, max(1, round(size_pt)))
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _text_width_mm(text: str, size_pt: float, font: Any) -> float:
+    if not text:
+        return 0.0
+    if font is not None:
+        try:
+            width_px = float(font.getlength(text))
+        except Exception:
+            width_px = len(text) * size_pt * 0.54
+    else:
+        width_px = len(text) * size_pt * 0.54
+    return width_px * 25.4 / 72.0
+
+
+def _lyric_row_width(words: list[tuple[str, str]], size_pt: float, font: Any) -> float:
+    if not words:
+        return 0.0
+    width = 0.0
+    for index, (text, syllabic) in enumerate(words):
+        width += _text_width_mm(text, size_pt, font)
+        if syllabic in {"begin", "middle"}:
+            width += 1.8
+        if index < len(words) - 1:
+            width += 2.1
+    return width
+
+
+def _harmony_text(harmony: etree._Element) -> str:
+    root = _child(harmony, "root")
+    kind = _child(harmony, "kind")
+    bass = _child(harmony, "bass")
+
+    def pitch_text(node: etree._Element | None) -> str:
+        if node is None:
+            return ""
+        step = _text(_child(node, "root-step")) or _text(_child(node, "bass-step"))
+        alter = _text(_child(node, "root-alter")) or _text(_child(node, "bass-alter"))
+        suffix = {"-1": "♭", "-2": "♭♭", "1": "♯", "2": "𝄪"}.get(alter, "")
+        return step + suffix
+
+    value = pitch_text(root)
+    if kind is not None:
+        value += kind.get("text") or _text(kind)
+    if bass is not None:
+        value += "/" + pitch_text(bass)
+    return value
+
+
+def _measure_width(
+    measure: etree._Element,
+    index: int,
+    font_size_pt: float,
+    font: Any,
+    chord_font_size_pt: float,
+) -> dict[str, Any]:
+    notes = [x for x in measure if _local(x) == "note"]
+    attacks = [x for x in notes if _child(x, "chord") is None and _child(x, "grace") is None]
+    accidentals = sum(len(_children(x, "accidental")) for x in notes)
+    dots = sum(len(_children(x, "dot")) for x in notes)
+    tuplets = sum(sum(1 for y in x.iter() if _local(y) == "tuplet") for x in notes)
+    beam_starts = sum(
+        1 for x in notes
+        if any(_local(y) == "beam" and _text(y) in {"begin", "forward hook"} for y in x)
+    )
+    directions = sum(1 for x in measure if _local(x) == "direction")
+    chord_labels = [_harmony_text(x) for x in measure if _local(x) == "harmony"]
+    chord_widths = [_text_width_mm(x, chord_font_size_pt, font) + 3.0 for x in chord_labels if x]
+
+    verse_words: dict[str, list[tuple[str, str]]] = {}
+    for note in notes:
+        for lyric in _children(note, "lyric"):
+            number = lyric.get("number", "1")
+            text = _text(_child(lyric, "text"))
+            if not text:
+                continue
+            syllabic = _text(_child(lyric, "syllabic"))
+            verse_words.setdefault(number, []).append((text, syllabic))
+    verse_widths = {
+        verse: _lyric_row_width(items, font_size_pt, font)
+        for verse, items in verse_words.items()
+    }
+    max_lyric_width = max(verse_widths.values(), default=0.0)
+
+    # The prior engine used max(note width, lyric width) alone, which ignored
+    # the space occupied by chord labels. Here note columns are additive,
+    # then the longest independent lyric row is compared against them.
+    rhythmic_demand = (
+        5.4 + len(attacks) * 3.05 + accidentals * 2.25
+        + dots * 1.0 + tuplets * 2.0 + beam_starts * 0.35 + directions * 3.0
+    )
+    chord_demand = sum(chord_widths) + max(0, len(chord_widths) - 1) * 2.0
+    width = max(max(rhythmic_demand, max_lyric_width), rhythmic_demand + chord_demand * 0.22) + 5.0
+    return {
+        "index": index,
+        "measure_number": measure.get("number", str(index + 1)),
+        "width_mm": round(width, 2),
+        "note_attacks": len(attacks),
+        "visible_rests": sum(
+            1 for x in notes
+            if _child(x, "rest") is not None and x.get("print-object") != "no"
+        ),
+        "accidentals": accidentals,
+        "dots": dots,
+        "tuplets": tuplets,
+        "lyric_words_by_verse": {key: len(value) for key, value in verse_words.items()},
+        "lyric_widths_mm": {key: round(value, 2) for key, value in verse_widths.items()},
+        "max_lyric_width_mm": round(max_lyric_width, 2),
+        "chord_labels": chord_labels,
+        "chord_width_demand_mm": round(chord_demand, 2),
+    }
+
+
+def _partition_exact(widths: list[float], groups: int, available: float) -> list[int] | None:
+    """Choose exactly N contiguous systems without allowing horizontal overflow."""
+    n = len(widths)
+    if groups < 1 or groups > n:
+        return None
+    prefix = [0.0]
+    for value in widths:
+        prefix.append(prefix[-1] + value)
+    target_width = min(available * 0.91, prefix[-1] / groups)
+    inf = float("inf")
+    dp = [[inf] * (n + 1) for _ in range(groups + 1)]
+    prev = [[-1] * (n + 1) for _ in range(groups + 1)]
+    dp[0][0] = 0.0
+    for g in range(1, groups + 1):
+        min_end = g
+        max_end = n - (groups - g)
+        for end in range(min_end, max_end + 1):
+            for start in range(g - 1, end):
+                if not math.isfinite(dp[g - 1][start]):
+                    continue
+                width = prefix[end] - prefix[start]
+                if width > available:
+                    continue
+                measure_count = end - start
+                balance_cost = ((width - target_width) / max(1.0, available)) ** 2
+                count_target = n / groups
+                count_cost = 0.035 * (
+                    (measure_count - count_target) / max(1.0, count_target)
+                ) ** 2
+                ragged_cost = 0.02 * (1.0 - width / max(1.0, available)) ** 2
+                cost = dp[g - 1][start] + balance_cost + count_cost + ragged_cost
+                if cost < dp[g][end]:
+                    dp[g][end], prev[g][end] = cost, start
+    if not math.isfinite(dp[groups][n]):
+        return None
+    starts = [n]
+    end = n
+    for g in range(groups, 0, -1):
+        start = prev[g][end]
+        if start < 0:
+            return None
+        starts.append(start)
+        end = start
+    return sorted(starts[1:])
+
+
+def _measure_start_print(measure: etree._Element) -> etree._Element | None:
+    """Return a print directive before the first event, not a mid-measure one."""
+    event_names = {"note", "backup", "forward", "direction", "harmony"}
+    for node in measure:
+        if _local(node) in event_names:
+            break
+        if _local(node) == "print":
+            return node
+    return None
+
+
+def _clear_layout_flags(root: etree._Element) -> None:
+    for measure in (x for x in root.iter() if _local(x) == "measure"):
+        seen_music_event = False
+        for node in list(measure):
+            if _local(node) in {"note", "backup", "forward", "direction", "harmony"}:
+                seen_music_event = True
+            if _local(node) != "print":
+                continue
+            if not seen_music_event:
+                node.attrib.pop("new-system", None)
+                node.attrib.pop("new-page", None)
+
+
+def _set_page_defaults(
+    root: etree._Element,
+    page_width_mm: float,
+    page_height_mm: float,
+    margin_mm: float,
+    system_distance_mm: float,
+    lyric_font_size_pt: float,
+    lyric_font_family: str,
+) -> None:
+    namespace = etree.QName(root).namespace
+    def q(name: str) -> str:
+        return f"{{{namespace}}}{name}" if namespace else name
+
+    defaults = _child(root, "defaults")
+    if defaults is None:
+        defaults = etree.Element(q("defaults"))
+        children = list(root)
+        part_list = next((x for x in children if _local(x) == "part-list"), None)
+        root.insert(children.index(part_list) if part_list is not None else len(children), defaults)
+
+    scaling = _child(defaults, "scaling")
+    if scaling is None:
+        scaling = etree.SubElement(defaults, q("scaling"))
+        etree.SubElement(scaling, q("millimeters")).text = "7"
+        etree.SubElement(scaling, q("tenths")).text = "40"
+    mm = float(_text(_child(scaling, "millimeters"), "7"))
+    tenths = float(_text(_child(scaling, "tenths"), "40"))
+    ratio = tenths / mm if mm else 40.0 / 7.0
+
+    for old in list(defaults):
+        if _local(old) in {"page-layout", "system-layout", "lyric-font"}:
+            defaults.remove(old)
+
+    page = etree.Element(q("page-layout"))
+    etree.SubElement(page, q("page-height")).text = str(round(page_height_mm * ratio))
+    etree.SubElement(page, q("page-width")).text = str(round(page_width_mm * ratio))
+    margins = etree.SubElement(page, q("page-margins"), type="both")
+    margin = str(round(margin_mm * ratio))
+    for name in ("left-margin", "right-margin", "top-margin", "bottom-margin"):
+        etree.SubElement(margins, q(name)).text = margin
+    defaults.append(page)
+
+    system = etree.Element(q("system-layout"))
+    system_margins = etree.SubElement(system, q("system-margins"))
+    etree.SubElement(system_margins, q("left-margin")).text = "0"
+    etree.SubElement(system_margins, q("right-margin")).text = "0"
+    etree.SubElement(system, q("system-distance")).text = str(round(system_distance_mm * ratio))
+    defaults.append(system)
+
+    lyric_font = etree.Element(q("lyric-font"), {
+        "font-family": lyric_font_family,
+        "font-size": f"{lyric_font_size_pt:g}",
+        "font-weight": "bold",
+    })
+    defaults.append(lyric_font)
+
+
+def optimize_musicxml_layout(
+    input_musicxml: str | Path,
+    output_musicxml: str | Path,
+    *,
+    omr_json_path: str | None = None,
+    page_width_mm: float = 406.4,
+    page_height_mm: float = 228.6,
+    margin_mm: float = 6.35,
+    systems_per_page: int = 4,
+    target_system_count: int | None = None,
+    lyric_font_size_pt: float = 14.0,
+    lyric_font_family: str = "Noto Sans Condensed",
+    lyric_font_path: str | None = None,
+    chord_font_size_pt: float | None = None,
+) -> dict[str, Any]:
+    source, target_path = Path(input_musicxml), Path(output_musicxml)
+    if systems_per_page < 1:
+        raise ValueError("systems_per_page must be >= 1")
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    tree = etree.parse(str(source), parser)
+    root = tree.getroot()
+    if _local(root) != "score-partwise":
+        raise ValueError("Chỉ hỗ trợ MusicXML score-partwise.")
+    parts = [x for x in root if _local(x) == "part"]
+    if not parts:
+        raise ValueError("MusicXML không có part.")
+    measures_by_part = [[x for x in p if _local(x) == "measure"] for p in parts]
+    if len({len(x) for x in measures_by_part}) != 1:
+        raise ValueError("Các part có số measure khác nhau; không thể layout đồng bộ.")
+    measures = measures_by_part[0]
+    if not measures:
+        raise ValueError("MusicXML không có measure.")
+
+    before_hash = _signature(root)
+    font = _font(lyric_font_path, lyric_font_size_pt)
+    chord_font_size_pt = chord_font_size_pt or lyric_font_size_pt * 0.92
+    records: list[dict[str, Any]] = []
+    for i in range(len(measures)):
+        per_part = [
+            _measure_width(part_measures[i], i, lyric_font_size_pt, font, chord_font_size_pt)
+            for part_measures in measures_by_part
+        ]
+        records.append(max(per_part, key=lambda item: item["width_mm"]))
+    widths = [float(x["width_mm"]) for x in records]
+    available = page_width_mm - 2 * margin_mm
+    if available <= 0:
+        raise ValueError("Page margins leave no printable width.")
+
+    if target_system_count is None:
+        desired_systems = max(
+            1,
+            math.ceil(sum(widths) / (available * 0.82)),
+            math.ceil(len(widths) / 8),
+        )
+        desired_systems = min(desired_systems, len(widths))
+    else:
+        desired_systems = max(1, min(int(target_system_count), len(widths)))
+
+    starts = _partition_exact(widths, desired_systems, available)
+    relaxed = False
+    if starts is None:
+        for candidate in range(desired_systems + 1, len(widths) + 1):
+            starts = _partition_exact(widths, candidate, available)
+            if starts is not None:
+                desired_systems = candidate
+                relaxed = True
+                break
+    if starts is None:
+        too_wide = [records[i] for i, width in enumerate(widths) if width > available]
+        return {
+            "engine": "ScoreFlow Content-Aware Spacing Optimizer",
+            "version": "1.0.0",
+            "status": "REVIEW",
+            "error": "one_or_more_single_measures_exceed_page_width",
+            "available_width_mm": round(available, 2),
+            "unfit_measures": too_wide,
+            "music_content_changed": False,
+        }
+
+    page_count = math.ceil(desired_systems / systems_per_page)
+    page_distribution = [
+        min(systems_per_page, desired_systems - i * systems_per_page)
+        for i in range(page_count)
+    ]
+    system_distance_mm = (
+        54.0 if systems_per_page <= 3
+        else (42.0 if lyric_font_size_pt >= 13.5 else 38.0)
+    )
+    _set_page_defaults(
+        root, page_width_mm, page_height_mm, margin_mm,
+        system_distance_mm, lyric_font_size_pt, lyric_font_family,
+    )
+    # Source files may contain CSS-style values such as "14pt", which are
+    # ignored by some engravers. Use numeric MusicXML font sizes consistently.
+    for lyric in (x for x in root.iter() if _local(x) == "lyric"):
+        lyric.set("font-size", f"{lyric_font_size_pt:g}")
+        lyric.set("font-family", lyric_font_family)
+        lyric.set("font-weight", "bold")
+    _clear_layout_flags(root)
+
+    page_breaks: list[int] = []
+    system_breaks: list[int] = []
+    page_start_systems = set(range(systems_per_page, desired_systems, systems_per_page))
+    for system_no, start in enumerate(starts):
+        if start == 0:
+            continue
+        system_breaks.append(start + 1)
+        print_node = _measure_start_print(measures[start])
+        if print_node is None:
+            ns = etree.QName(measures[start]).namespace
+            print_node = etree.Element(f"{{{ns}}}print" if ns else "print")
+            measures[start].insert(0, print_node)
+        print_node.set("new-system", "yes")
+        if system_no in page_start_systems:
+            print_node.set("new-page", "yes")
+            page_breaks.append(start + 1)
+
+    after_hash = _signature(root)
+    content_preserved = before_hash == after_hash
+    if not content_preserved:
+        raise RuntimeError("Content signature changed: layout optimizer must be notation-only.")
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(target_path), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    system_ranges = []
+    for idx, start in enumerate(starts):
+        end = starts[idx + 1] if idx + 1 < len(starts) else len(widths)
+        system_ranges.append({
+            "system": idx + 1,
+            "first_measure": start + 1,
+            "last_measure": end,
+            "measures": end - start,
+            "estimated_width_mm": round(sum(widths[start:end]), 2),
+            "available_width_mm": round(available, 2),
+            "utilization": round(sum(widths[start:end]) / available, 3),
+            "page": idx // systems_per_page + 1,
+        })
+    return {
+        "engine": "ScoreFlow Content-Aware Spacing Optimizer",
+        "version": "1.0.0",
+        "status": "PASS" if content_preserved else "REVIEW",
+        "input_file": source.name,
+        "output_file": target_path.name,
+        "measure_count": len(measures),
+        "system_count": desired_systems,
+        "systems_per_page_target": systems_per_page,
+        "systems_per_page_actual": page_distribution,
+        "system_starts_1based": [x + 1 for x in starts],
+        "system_break_measures_1based": system_breaks,
+        "page_break_before_systems_1based": page_breaks,
+        "measures_per_system": [item["measures"] for item in system_ranges],
+        "system_ranges": system_ranges,
+        "available_width_mm": round(available, 2),
+        "page_size_mm": [page_width_mm, page_height_mm],
+        "lyric_font_family": lyric_font_family,
+        "lyric_font_size_pt": lyric_font_size_pt,
+        "lyric_font_size_unit": "numeric MusicXML font size, no CSS suffix",
+        "chord_font_size_pt": chord_font_size_pt,
+        "system_distance_mm": system_distance_mm,
+        "target_system_count_relaxed": relaxed,
+        "music_content_hash_before": before_hash,
+        "music_content_hash_after": after_hash,
+        "music_content_changed": not content_preserved,
+        "measure_widths": records,
+        "principles": [
+            "No note or rest is inserted, removed, or changed by the spacing optimizer.",
+            "Each measure width considers note attacks, accidentals, dots, tuplets, all lyric verses, and chord symbols.",
+            "The optimizer reflows only at measure boundaries and preserves all musical event content.",
+            "The actual PDF must still pass independent raster and text-geometry QA.",
+        ],
+    }
