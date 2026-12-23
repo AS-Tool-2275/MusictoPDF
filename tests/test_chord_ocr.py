@@ -1,0 +1,76 @@
+import unittest
+
+from lxml import etree
+
+from chord_ocr import add_harmony_to_measure, parse_chord_symbol, _measure_for_x
+
+
+class ChordOcrTests(unittest.TestCase):
+    def test_common_chord_symbols_are_parsed_conservatively(self):
+        expected = {
+            "Dm": ("D", 0, "minor"),
+            "C": ("C", 0, "major"),
+            "Bb": ("B", -1, "major"),
+            "F": ("F", 0, "major"),
+            "Am7": ("A", 0, "minor-seventh"),
+            "Gm7": ("G", 0, "minor-seventh"),
+            "Csus4": ("C", 0, "suspended-fourth"),
+            "Dsus4": ("D", 0, "suspended-fourth"),
+            "Bbmaj7": ("B", -1, "major-seventh"),
+        }
+        for symbol, (step, alter, kind) in expected.items():
+            with self.subTest(symbol=symbol):
+                result = parse_chord_symbol(symbol)
+                self.assertIsNotNone(result)
+                self.assertEqual(result["root_step"], step)
+                self.assertEqual(result["root_alter"], alter)
+                self.assertEqual(result["kind"], kind)
+
+    def test_unicode_accidental_and_slash_bass_are_supported(self):
+        result = parse_chord_symbol("B♭/F")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["root_step"], "B")
+        self.assertEqual(result["root_alter"], -1)
+        self.assertEqual(result["bass_step"], "F")
+
+    def test_unknown_or_lyric_text_is_not_guessed_as_chord(self):
+        for value in ("Hồng", "ân", "Chúa", "Guitar", "Cmaj13#11"):
+            with self.subTest(value=value):
+                self.assertIsNone(parse_chord_symbol(value))
+
+    def test_harmony_is_inserted_before_notes_and_preserves_symbol_text(self):
+        measure = etree.fromstring(
+            b"""<measure number="1">
+              <attributes><divisions>10080</divisions></attributes>
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>10080</duration></note>
+            </measure>"""
+        )
+        chord = parse_chord_symbol("Bbmaj7")
+        self.assertTrue(add_harmony_to_measure(measure, chord))
+        children = [etree.QName(child).localname for child in measure]
+        self.assertEqual(children, ["attributes", "harmony", "note"])
+        harmony = measure.xpath("./harmony")[0]
+        self.assertEqual(harmony.get("placement"), "above")
+        self.assertEqual(harmony.xpath("string(./root/root-step)"), "B")
+        self.assertEqual(harmony.xpath("string(./root/root-alter)"), "-1")
+        self.assertEqual(harmony.xpath("string(./kind)"), "major-seventh")
+        self.assertEqual(harmony.xpath("string(./kind/@text)"), "Bbmaj7")
+        self.assertFalse(add_harmony_to_measure(measure, chord))
+        self.assertEqual(len(measure.xpath("./harmony")), 1)
+
+    def test_chord_x_maps_to_containing_measure(self):
+        regions = [
+            {"left": 0.05, "right": 0.30},
+            {"left": 0.31, "right": 0.60},
+            {"left": 0.61, "right": 0.95},
+        ]
+        index, distance = _measure_for_x(0.42, [0, 1, 2], regions)
+        self.assertEqual(index, 1)
+        self.assertEqual(distance, 0.0)
+        index, distance = _measure_for_x(0.99, [0, 1, 2], regions)
+        self.assertIsNone(index)
+        self.assertGreater(distance, 0.025)
+
+
+if __name__ == "__main__":
+    unittest.main()
