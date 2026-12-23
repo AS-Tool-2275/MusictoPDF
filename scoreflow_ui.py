@@ -160,7 +160,7 @@ with st.sidebar:
 
     st.header("2. OMR – PDF / ảnh")
     meter_labels = [
-        "Auto / 4-4",
+        "Chưa xác nhận (OMR mặc định 4/4)",
         "2-4",
         "3-4",
         "4-4",
@@ -178,7 +178,7 @@ with st.sidebar:
         int(value) for value in source_meter_label.split("-")
     )
     key_options = {
-        "Auto / giữ nguyên mặc định OMR": 0,
+        "Chưa xác nhận (OMR mặc định 0)": None,
         "1 flat / F major–D minor (-1)": -1,
         "2 flats / Bb major–G minor (-2)": -2,
         "3 flats / Eb major–C minor (-3)": -3,
@@ -664,6 +664,14 @@ if run and uploaded:
 
                         release_blockers = []
                         if not is_musicxml:
+                            if source_meter is None:
+                                release_blockers.append(
+                                    "Chưa xác nhận nhịp nguồn; Score Reader 0.2.5 mặc định 4/4."
+                                )
+                            if source_key_fifths is None:
+                                release_blockers.append(
+                                    "Chưa xác nhận hóa biểu nguồn; Score Reader 0.2.5 mặc định 0 dấu."
+                                )
                             if not lyrics_report or int(lyrics_report.get("lyric_words_inserted", 0)) == 0:
                                 release_blockers.append("Chưa khôi phục được lời ca từ source.")
                             elif lyrics_report.get("status") != "PASS":
