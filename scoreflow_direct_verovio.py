@@ -74,7 +74,6 @@ def build_verovio_options(
         "svgFormatRaw": True,
         "scale": 100,
         "fontText": text_font_family,
-        "lyricSize": 4.5,
         "lyricWordSpace": 1.6,
         "lyricHeightFactor": 1.15,
         "lyricVerseCollapse": False,
