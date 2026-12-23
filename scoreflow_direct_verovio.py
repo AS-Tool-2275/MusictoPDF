@@ -74,6 +74,9 @@ def build_verovio_options(
         "svgFormatRaw": True,
         "scale": 100,
         "fontText": text_font_family,
+        "lyricSize": 4.5,
+        "lyricWordSpace": 1.6,
+        "lyricHeightFactor": 1.15,
         "lyricVerseCollapse": False,
         "lyricNoStartHyphen": False,
         "logLevel": "warning",
@@ -157,6 +160,11 @@ def render_musicxml_to_pdf(
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("wb") as handle:
         writer.write(handle)
+    final_reader = PdfReader(str(target))
+    if len(final_reader.pages) != page_count:
+        raise RuntimeError(
+            f"PDF contains {len(final_reader.pages)} pages but Verovio reported {page_count}."
+        )
 
     after_counts = _count_musicxml(source)
     if before_counts != after_counts:
