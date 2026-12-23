@@ -437,7 +437,8 @@ def validate_and_repair_musicxml(
         "note_events": 0,
         "pitched_events": 0,
         "rests": 0,
-        "lyrics": 0,
+        "lyric_elements": 0,
+        "lyric_text_count": 0,
         "notes_missing_type": 0,
         "hidden_rests_missing_type": 0,
         "duration_type_mismatches": 0,
@@ -476,7 +477,13 @@ def validate_and_repair_musicxml(
                     summary["rests"] += 1
                 elif _first(note, "pitch") is not None:
                     summary["pitched_events"] += 1
-                summary["lyrics"] += len(_children(note, "lyric"))
+                lyric_nodes = _children(note, "lyric")
+                summary["lyric_elements"] += len(lyric_nodes)
+                summary["lyric_text_count"] += sum(
+                    1
+                    for lyric in lyric_nodes
+                    if _text(_first(lyric, "text"))
+                )
 
                 duration_node = _first(note, "duration")
                 duration_text = _text(duration_node)
@@ -639,6 +646,42 @@ def validate_and_repair_musicxml(
 
     schema = _check_schema(repaired_tree)
     parser_checks = _optional_parser_checks(repaired_bytes, ".musicxml")
+
+    if schema.get("checked") and schema.get("valid") is False:
+        for message in schema.get("errors", []):
+            warnings.append(
+                {
+                    "code": "musicxml-xsd-validation",
+                    "severity": "error",
+                    "message": message,
+                }
+            )
+    elif not schema.get("checked"):
+        warnings.append(
+            {
+                "code": "musicxml-xsd-unavailable",
+                "severity": "warning",
+                "message": "MusicXML XSD validation could not run; inspect schema_validation.errors.",
+            }
+        )
+
+    for parser_name, parser_result in parser_checks.items():
+        if parser_result.get("available") and parser_result.get("parsed") is False:
+            warnings.append(
+                {
+                    "code": f"{parser_name}-parse-failed",
+                    "severity": "error",
+                    "message": parser_result.get("error") or f"{parser_name} could not parse the MusicXML.",
+                }
+            )
+        elif not parser_result.get("available"):
+            warnings.append(
+                {
+                    "code": f"{parser_name}-unavailable",
+                    "severity": "warning",
+                    "message": f"{parser_name} is not installed; independent cross-check was skipped.",
+                }
+            )
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(repaired_bytes)
