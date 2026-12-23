@@ -284,28 +284,41 @@ def _check_schema(tree: etree._ElementTree) -> dict[str, Any]:
         "checked": False,
         "valid": None,
         "errors": [],
-        "schema": "MusicXML 4.0 XSD bundled with Partitura",
+        "schema": "MusicXML 3.1 XSD bundled with Partitura; local W3C namespace imports",
     }
     try:
+        import xmlschema
+
         xsd_resource = resources.files("partitura").joinpath("assets/musicxml.xsd")
-        with resources.as_file(xsd_resource) as xsd_path:
-            parser = etree.XMLParser(resolve_entities=False, no_network=True)
-            parser.resolvers.add(_MusicXmlSchemaResolver())
-            schema_tree = etree.parse(str(xsd_path), parser)
-            schema = etree.XMLSchema(schema_tree)
-            result["checked"] = True
-            result["valid"] = bool(schema.validate(tree))
-            if not result["valid"]:
-                result["errors"] = [
-                    str(entry.message)
-                    for entry in list(schema.error_log)[:20]
-                ]
+        with tempfile.TemporaryDirectory(prefix="scoreflow_xsd_") as temp_dir:
+            local_dir = Path(temp_dir)
+            xml_schema_path = local_dir / "xml.xsd"
+            xlink_schema_path = local_dir / "xlink.xsd"
+            xml_schema_path.write_text(_XML_NAMESPACE_SCHEMA, encoding="utf-8")
+            xlink_schema_path.write_text(_XLINK_NAMESPACE_SCHEMA, encoding="utf-8")
+
+            with resources.as_file(xsd_resource) as xsd_path:
+                schema = xmlschema.XMLSchema(
+                    str(xsd_path),
+                    locations={
+                        "http://www.w3.org/XML/1998/namespace": str(xml_schema_path),
+                        "http://www.w3.org/1999/xlink": str(xlink_schema_path),
+                    },
+                    allow="local",
+                    defuse="always",
+                )
+                result["checked"] = True
+                result["valid"] = bool(schema.is_valid(tree.getroot()))
+                if not result["valid"]:
+                    result["errors"] = [
+                        str(error)
+                        for _, error in zip(range(20), schema.iter_errors(tree.getroot()))
+                    ]
     except Exception as exc:
         result["errors"] = [
             f"Schema validation unavailable: {type(exc).__name__}: {exc}"
         ]
     return result
-
 
 def _validate_ties(root: etree._Element) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
