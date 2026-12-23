@@ -27,7 +27,7 @@ _EMAIL_RE = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.I)
 _AUTHOR_RE = re.compile(r"^\s*[-*]?\s*(?:author\s*/\s*composer|composer|author|nhạc\s*sĩ|tác\s*giả)\s*[:：-]\s*(.+)$", re.I)
 _NAME_RE = re.compile(r"^\s*[-*]?\s*(?:name|title|tên\s*bài|tựa\s*đề)\s*[:：-]\s*(.+)$", re.I)
 _LINK_RE = re.compile(r"^\s*[-*]?\s*(?:link|source|nguồn|website|url)\s*[:：-]\s*(.*)$", re.I)
-_CHANNEL_RE = re.compile(r"^\s*[-*]?\s*(.*?(?:channel|chanel|kênh|youtube|on\s+x|personal))\s*[:：-]\s*(.*)$", re.I)
+_CHANNEL_RE = re.compile(r"^\s*[-*]?\s*(.*?(?:channel|chanel|kênh|youtube|on\s+x|personal).*?)\s*[:：-]\s*(.*)$", re.I)
 _COPYRIGHT_RE = re.compile(r"copyright|disclaimer|license|licence|bản\s*quyền|miễn\s*trừ", re.I)
 
 
