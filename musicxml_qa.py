@@ -1040,12 +1040,12 @@ def validate_and_repair_musicxml(
     allowed_partial_set = {str(value).strip() for value in (allowed_partial_measures or []) if str(value).strip()}
     section_start_set = {str(value).strip() for value in (section_start_measures or []) if str(value).strip()}
     split_merges: list[dict[str, Any]] = []
+    measure_systems = _omr_measure_systems(omr_json_path)
 
     # Optionally merge only exact, adjacent, single-voice fragments. Section
     # starts and intentional partial bars are never merged. No rest is inserted.
     if auto_merge_split_measures:
         initial_records = _measure_metrics(root)
-        measure_systems = _omr_measure_systems(omr_json_path)
         initial_candidates = _find_split_measure_candidates(
             initial_records,
             section_starts=section_start_set,
