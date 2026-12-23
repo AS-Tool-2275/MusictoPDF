@@ -1,10 +1,12 @@
 # Streamlit Community Cloud runtime: Python 3.11
-# Score Reader 0.2.5 pins NumPy <2 via TensorFlow 2.15.1.
-# RapidOCR 3.9.2 allows newer OpenCV releases, but OpenCV 4.12+ requires NumPy 2.x.
-# Keep these two packages aligned to avoid an unsatisfiable dependency graph.
-streamlit==1.68.0
+# Score Reader 0.2.5 -> TensorFlow 2.15.1 requires protobuf <5 and NumPy <2.
+# Streamlit 1.68 requires protobuf >=5.26.1, so use 1.60.0 with protobuf 4.x.
+# RapidOCR 3.9.2 allows newer OpenCV releases, but OpenCV 4.12+ requires NumPy >=2.
+# Keep the ML/OCR dependency constraints aligned for a satisfiable resolver graph.
+streamlit==1.60.0
 score-reader[pdf]==0.2.5
 numpy==1.26.4
+protobuf==4.25.8
 opencv-python==4.11.0.86
 verovio==6.5.0
 Pillow>=10,<13
