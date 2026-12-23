@@ -1040,6 +1040,8 @@ if run and uploaded:
                             release_blockers.append("MusicXML QA chưa PASS.")
                         if spacing_report is not None and spacing_report.get("status") != "PASS":
                             release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
+                        if spacing_report is not None and layout_strategy == "optimized" and not direct_verovio:
+                            release_blockers.append("PDF chưa dùng Direct Verovio breaks=encoded; renderer fallback có thể tự bố trí lại hệ/trang.")
                         if manual_merge_report is not None and manual_merge_report.get("status") != "PASS":
                             release_blockers.append("Manual Measure Merge còn cặp cần review.")
                         if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
