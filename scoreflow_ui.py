@@ -289,11 +289,17 @@ with st.sidebar:
         value=False,
         help="Mặc định tắt. ScoreFlow không tự chèn nốt lặng để lấp nhịp. Chỉ bật tự gộp nếu bạn chấp nhận gộp các cặp fragment được xác minh an toàn; lựa chọn thủ công bên dưới luôn được ưu tiên.",
     )
+    manual_merge_enabled = st.checkbox(
+        "Bật chế độ chọn ô nhịp để ghép thủ công",
+        value=False,
+        help="Mặc định tắt. Bạn chỉ bật khi đã xác định rõ các cặp ô bị OMR tách.",
+    )
     manual_merge_text = st.text_input(
-        "Ghép thủ công các ô bị OMR tách (để trống = không ghép)",
+        "Các cặp ô cần ghép (đánh số theo MusicXML)",
         value="",
         placeholder="Ví dụ: 7+8, 16+17",
-        help="Chọn các cặp ô liền kề. ScoreFlow chỉ ghép khi cả hai ô đều thiếu nhịp và tổng trường độ đúng một ô; không tạo hoặc xóa nốt/nốt lặng.",
+        disabled=not manual_merge_enabled,
+        help="Chỉ ghép hai ô liền kề cùng thiếu nhịp và tổng trường độ bằng chính xác một ô. Không tạo hoặc xóa nốt, nốt lặng hay lời ca.",
     )
 
     st.header("5. Cách tối ưu khi trình chiếu")
@@ -374,7 +380,7 @@ try:
         if enable_partial_measures else []
     )
     section_start_measures = _parse_measure_numbers(section_start_text)
-    manual_merge_pairs = _parse_measure_pairs(manual_merge_text)
+    manual_merge_pairs = _parse_measure_pairs(manual_merge_text) if manual_merge_enabled else []
     measure_settings_valid = True
 except ValueError as exc:
     allowed_partial_measures = []
