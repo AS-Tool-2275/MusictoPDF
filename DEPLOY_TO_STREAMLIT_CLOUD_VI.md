@@ -43,7 +43,7 @@ Tài liệu chính thức: https://docs.streamlit.io/deploy/streamlit-community-
 ## C. Dependencies được cài tự động
 
 - `requirements.txt`: Streamlit, Score Reader, Verovio, CairoSVG, pypdf và các thư viện Python.
-- `packages.txt`: OpenJDK 21 (đáp ứng yêu cầu Java 17+ của Score Reader), fontconfig, fonts Noto/Liberation và libcairo2.
+- `packages.txt`: OpenJDK 21 (đáp ứng yêu cầu Java 17+ của Score Reader), fontconfig, fonts Noto/Liberation, libcairo2 và `libgl1` (thư viện `libGL.so.1` cho OpenCV).
 - `.streamlit/config.toml`: giao diện, headless mode và giới hạn upload 50 MB.
 
 Community Cloud đọc `requirements.txt` và `packages.txt` ở root repository. `app.py` cũng nằm ở root để thuận tiện chọn entrypoint.
@@ -77,6 +77,7 @@ Nếu PDF dài, chia thành các lượt trang `1-6`, `7-12`... Nếu ứng dụ
 | Hiện tượng | Cách xử lý |
 |---|---|
 | Log ghi `Using Python 3.14.x` hoặc Score Reader báo Python unsupported | Xóa app hiện tại và tạo lại; chọn Python 3.11 trong Advanced settings trước khi Deploy. Chỉ push code/Reboot không đổi Python runtime đã khóa. |
+| `libGL.so.1` không tìm thấy khi chạy OMR | Kiểm tra `packages.txt` có dòng `libgl1`; push commit rồi chờ Streamlit cài lại apt packages/redeploy. |
 | `java` không tìm thấy | Kiểm tra `packages.txt` ở root và có dòng `openjdk-21-jre-headless`; xem Cloud logs rồi Reboot app. |
 | Verovio không sẵn sàng | Kiểm tra `verovio==6.5.0` trong `requirements.txt`; xem Cloud logs để tìm lỗi wheel/native dependency. |
 | CairoSVG lỗi thư viện native | Kiểm tra `libcairo2` có trong `packages.txt`, sau đó Reboot/redeploy. |
