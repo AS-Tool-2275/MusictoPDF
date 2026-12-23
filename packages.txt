@@ -4,3 +4,6 @@ fonts-noto-core
 fonts-liberation
 libcairo2
 libgl1
+tesseract-ocr
+tesseract-ocr-eng
+tesseract-ocr-vie
