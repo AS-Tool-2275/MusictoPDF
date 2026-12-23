@@ -1,4 +1,4 @@
-openjdk-17-jre-headless
+openjdk-21-jre-headless
 fontconfig
 fonts-noto-core
 fonts-liberation
