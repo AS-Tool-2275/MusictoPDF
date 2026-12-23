@@ -49,6 +49,7 @@ class SourceMetadataTests(unittest.TestCase):
             "channels": [{"label": "Piano Tutorial Channel", "url": "https://youtube.com/@PianoTutorialSheetMusic"}],
             "links": [{"label": "Ask a sheet", "url": "https://truongca.com/ask.php"}],
             "copyright_disclaimer": "No Rights Reserved",
+            "other_text": ["Hồng ân Chúa, file .PDF", "Powered by TTTH"],
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -66,6 +67,8 @@ class SourceMetadataTests(unittest.TestCase):
             self.assertEqual(fields["contact_email"], metadata["email"])
             self.assertIn("source_link_ask_a_sheet", fields)
             self.assertEqual(fields["source_link_ask_a_sheet"], "https://truongca.com/ask.php")
+            self.assertEqual(fields["source_note_1"], "Hồng ân Chúa, file .PDF")
+            self.assertEqual(fields["source_note_2"], "Powered by TTTH")
             self.assertEqual(fields["copyright_disclaimer"], metadata["copyright_disclaimer"])
             self.assertEqual(len(tree.xpath("//*[local-name()='lyric']")), 0)
             self.assertTrue(report["metadata_is_separate_from_lyrics"])
