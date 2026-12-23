@@ -161,10 +161,14 @@ with st.sidebar:
     st.header("2. OMR – PDF / ảnh")
     meter_labels = [
         "Chưa xác nhận (OMR mặc định 4/4)",
+        "2-2",
         "2-4",
         "3-4",
         "4-4",
+        "5-4",
+        "3-8",
         "6-8",
+        "7-8",
         "9-8",
         "12-8",
     ]
@@ -178,16 +182,22 @@ with st.sidebar:
         int(value) for value in source_meter_label.split("-")
     )
     key_options = {
-        "Chưa xác nhận (OMR mặc định 0)": None,
+        "Chưa xác nhận (giữ metadata OMR)": None,
+        "0 sharps/flats / C major–A minor (0)": 0,
         "1 flat / F major–D minor (-1)": -1,
         "2 flats / Bb major–G minor (-2)": -2,
         "3 flats / Eb major–C minor (-3)": -3,
         "4 flats / Ab major–F minor (-4)": -4,
         "5 flats / Db major–Bb minor (-5)": -5,
+        "6 flats / Gb major–Eb minor (-6)": -6,
+        "7 flats / Cb major–Ab minor (-7)": -7,
         "1 sharp / G major–E minor (+1)": 1,
         "2 sharps / D major–B minor (+2)": 2,
         "3 sharps / A major–F# minor (+3)": 3,
         "4 sharps / E major–C# minor (+4)": 4,
+        "5 sharps / B major–G# minor (+5)": 5,
+        "6 sharps / F# major–D# minor (+6)": 6,
+        "7 sharps / C# major–A# minor (+7)": 7,
     }
     source_key_label = st.selectbox(
         "Hóa biểu nguồn",
@@ -195,11 +205,11 @@ with st.sidebar:
         index=0,
         help="Chọn số dấu thăng/giáng ở đầu khuông. Auto không ép C major; nó giữ key signature do OMR tạo. Ví dụ source Hồng Ân Chúa có 1 dấu giáng. Override chỉ ghi key signature, không tự đổi cao độ.",
     )
-    source_key_fifths = None if source_key_label.startswith("Auto") else key_options[source_key_label]
+    source_key_fifths = key_options[source_key_label]
     if source_meter is None:
         st.warning("Nhịp đang để Auto (Score Reader mặc định 4/4). Hãy xác nhận nhịp từ bản gốc trước khi chạy.")
     if source_key_fifths is None:
-        st.caption("Hóa biểu Auto: giữ nguyên dữ liệu OMR; không tự ép C major.")
+        st.caption("Hóa biểu chưa xác nhận: giữ metadata OMR nhưng không cho đánh dấu bản nhạc release-ready.")
     if OMR_STATUS.get("available"):
         st.success(
             f"Score Reader {OMR_STATUS.get('package_version')} · "
