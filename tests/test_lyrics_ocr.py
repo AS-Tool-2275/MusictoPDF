@@ -8,6 +8,7 @@ from lxml import etree
 from lyrics_ocr import (
     _add_identification,
     _add_spatial_lyric_extenders,
+    _has_rest_between,
     _is_chord_line,
     _is_lyric_line,
     _source_metadata,
@@ -66,6 +67,45 @@ class LyricsOcrTests(unittest.TestCase):
             notes[2].xpath("string(.//*[local-name()='extend']/@type)"),
             "stop",
         )
+
+    def test_melisma_does_not_cross_a_rest(self):
+        root = etree.fromstring(
+            b"""<score-partwise>
+              <part-list/>
+              <part id="P1">
+                <measure number="1">
+                  <note><pitch><step>C</step><octave>4</octave></pitch>
+                    <duration>5040</duration><voice>1</voice></note>
+                  <note><rest/><duration>2520</duration><voice>1</voice></note>
+                  <note><pitch><step>D</step><octave>4</octave></pitch>
+                    <duration>2520</duration><voice>1</voice></note>
+                </measure>
+              </part>
+            </score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        self.assertTrue(_has_rest_between(part, notes[0], notes[2]))
+
+    def test_melisma_does_not_cross_a_voice_change(self):
+        root = etree.fromstring(
+            b"""<score-partwise>
+              <part-list/>
+              <part id="P1">
+                <measure number="1">
+                  <note><pitch><step>C</step><octave>4</octave></pitch>
+                    <duration>5040</duration><voice>1</voice></note>
+                  <note><pitch><step>D</step><octave>4</octave></pitch>
+                    <duration>2520</duration><voice>2</voice></note>
+                  <note><pitch><step>E</step><octave>4</octave></pitch>
+                    <duration>2520</duration><voice>1</voice></note>
+                </measure>
+              </part>
+            </score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        self.assertTrue(_has_rest_between(part, notes[0], notes[2]))
 
     def test_embedded_pdf_metadata_restores_title_and_composer(self):
         with tempfile.TemporaryDirectory() as tmp:
