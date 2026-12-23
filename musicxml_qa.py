@@ -841,10 +841,10 @@ def _find_split_measure_candidates(
                     "safe_to_merge": safe_candidate,
                     "status": "safe-candidate" if safe_candidate else "review-only",
                     "message": (
-                        "Hai ô thiếu nhịp liền kề trong cùng system cộng đúng một ô; đủ điều kiện gộp an toàn."
+                        "Hai fragment thiếu nhịp ở hai system nguồn liền kề trên cùng trang cộng đúng một ô; đủ điều kiện gộp an toàn."
                         if safe_candidate else
                         (
-                            "Không gộp: không chứng minh được cùng system nguồn."
+                            "Không gộp: không chứng minh được hai system nguồn liền kề trên cùng trang."
                             if not same_source_system else
                             "Không gộp: section boundary, intentional partial, hidden spacer, voice cursor hoặc explicit barline."
                         )
