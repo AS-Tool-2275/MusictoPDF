@@ -426,6 +426,8 @@ if run and uploaded:
                             "channels": source_metadata_report.get("channels"),
                             "links": source_metadata_report.get("links"),
                             "copyright_disclaimer": source_metadata_report.get("copyright_disclaimer"),
+                            "credits": source_metadata_report.get("credits"),
+                            "other_text": source_metadata_report.get("other_text"),
                             "pages_processed": source_metadata_report.get("pages_processed"),
                             "warnings": source_metadata_report.get("warnings"),
                         })
