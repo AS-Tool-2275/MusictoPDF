@@ -1,0 +1,110 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from lxml import etree
+
+from musicxml_qa import validate_and_repair_musicxml
+
+
+def _score(notes: str) -> str:
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>10080</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef>
+      </attributes>
+      {notes}
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+def _eighth_notes(first_type: bool = False) -> str:
+    result = []
+    for index in range(8):
+        note_type = "<type>eighth</type>" if index or first_type else ""
+        result.append(
+            f"""<note>
+              <pitch><step>{'C' if index % 2 == 0 else 'D'}</step><octave>4</octave></pitch>
+              <duration>5040</duration><voice>1</voice>{note_type}
+            </note>"""
+        )
+    return "\n".join(result)
+
+
+class MusicXmlQaTests(unittest.TestCase):
+    def test_infers_exact_missing_type_without_changing_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            report_path = Path(tmp) / "qa.json"
+            source.write_text(_score(_eighth_notes()), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output, report_path)
+            tree = etree.parse(str(output))
+            first = tree.xpath("//*[local-name()='measure']/*[local-name()='note'][1]")
+
+            self.assertEqual(first[0].xpath("string(*[local-name()='duration'])"), "5040")
+            self.assertEqual(first[0].xpath("string(*[local-name()='type'])"), "eighth")
+            self.assertEqual(report["summary"]["safe_repairs"], 1)
+            self.assertTrue(report["summary"]["core_music_hash_preserved"])
+            self.assertTrue(report_path.is_file())
+
+    def test_unrepresentable_duration_is_reported_not_rounded(self):
+        notes = _eighth_notes()
+        notes = notes.replace("<duration>5040</duration>", "<duration>5040</duration>", 1)
+        notes = notes.replace(
+            "<duration>5040</duration><voice>1</voice><type>eighth</type>",
+            "<duration>3409</duration><voice>1</voice>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(_score(notes), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            untyped = tree.xpath(
+                "//*[local-name()='note'][*[local-name()='duration']='3409']"
+            )
+
+            self.assertEqual(len(untyped), 1)
+            self.assertEqual(untyped[0].xpath("string(*[local-name()='type'])"), "")
+            self.assertTrue(
+                any(
+                    item.get("code") == "missing-type-not-safely-inferable"
+                    for item in report["warnings"]
+                )
+            )
+
+    def test_hidden_rest_is_preserved_as_timing_spacer(self):
+        notes = _eighth_notes(first_type=True)
+        hidden_rest = """
+        <note print-object="no"><rest/><duration>2075</duration><voice>1</voice></note>
+        """
+        notes = notes.replace("</measure>", hidden_rest + "</measure>") if "</measure>" in notes else notes + hidden_rest
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(_score(notes), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            hidden = tree.xpath(
+                "//*[local-name()='note'][@print-object='no'][*[local-name()='rest']]"
+            )
+
+            self.assertEqual(len(hidden), 1)
+            self.assertEqual(hidden[0].xpath("string(*[local-name()='duration'])"), "2075")
+            self.assertEqual(report["summary"]["hidden_rests_missing_type"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
