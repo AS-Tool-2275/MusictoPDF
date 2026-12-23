@@ -28,10 +28,10 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Install native Cairo library
+      - name: Install native runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcairo2
+          sudo apt-get install -y libcairo2 libgl1
 
       - name: Install Python dependencies
         run: |
@@ -41,10 +41,13 @@ jobs:
       - name: Verify dependency consistency
         run: python -m pip check
 
-      - name: Smoke-test imports
+      - name: Smoke-test native and Python imports
         run: |
           python - <<'PY'
+          import ctypes
           from importlib.metadata import version
+
+          ctypes.CDLL("libGL.so.1")
 
           import cairosvg
           import cv2
@@ -55,12 +58,13 @@ jobs:
           import streamlit
           import verovio
 
-          print("Python dependency smoke test passed")
+          print("Native OpenGL and Python dependency smoke test passed")
           for package in (
               "numpy", "opencv-python", "score-reader", "streamlit",
               "verovio", "CairoSVG", "pypdf", "reportlab",
           ):
               print(f"{package}: {version(package)}")
+          print(f"OpenCV runtime: {cv2.__version__}")
           PY
 
       - name: Compile application entrypoints
