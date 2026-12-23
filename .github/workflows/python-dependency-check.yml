@@ -73,6 +73,24 @@ jobs:
           print(f"PyMuPDF runtime: {fitz.VersionBind}")
           PY
 
+      - name: Verify Score Reader source meter and key writer API
+        run: |
+          python - <<'PY'
+          import inspect
+          import score_reader
+
+          writer = getattr(score_reader, "write_musicxml", None)
+          if writer is None:
+              raise SystemExit("score_reader.write_musicxml is not exposed by Score Reader 0.2.5")
+          signature = inspect.signature(writer)
+          print("score_reader.write_musicxml", signature)
+          required = {"meter", "key_fifths"}
+          missing = required - set(signature.parameters)
+          if missing:
+              raise SystemExit(f"Writer does not support explicit source metadata: {sorted(missing)}")
+          print("Explicit meter/key override API: PASS")
+          PY
+
       - name: Verify Vietnamese OCR language data
         run: |
           tesseract --list-langs | tee /tmp/tesseract-langs.txt
