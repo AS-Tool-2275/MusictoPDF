@@ -54,9 +54,25 @@ def _signature(root: etree._Element) -> str:
                         _text(_child(pitch, "octave")),
                     )
                     lyrics = tuple(
-                        (lyr.get("number", "1"), _text(_child(lyr, "text")),
-                         _text(_child(lyr, "syllabic")))
+                        (
+                            lyr.get("number", "1"),
+                            _text(_child(lyr, "text")),
+                            _text(_child(lyr, "syllabic")),
+                            tuple(
+                                (x.get("type", ""), x.get("number", "1"))
+                                for x in lyr if _local(x) == "extend"
+                            ),
+                        )
                         for lyr in _children(node, "lyric")
+                    )
+                    notation = tuple(
+                        ( _local(x), etree.tostring(x, encoding="unicode") )
+                        for x in node
+                        if _local(x) in {
+                            "pitch", "unpitched", "rest", "accidental",
+                            "time-modification", "stem", "notehead", "beam",
+                            "notations", "staff", "instrument",
+                        }
                     )
                     events.append((
                         pid, p, _child(node, "rest") is not None,
@@ -65,7 +81,7 @@ def _signature(root: etree._Element) -> str:
                         _child(node, "chord") is not None,
                         _child(node, "grace") is not None,
                         tuple(x.get("type", "") for x in node if _local(x) == "tie"),
-                        lyrics,
+                        notation, lyrics,
                     ))
                 elif _local(node) in {"backup", "forward"}:
                     events.append((pid, _local(node), _text(_child(node, "duration"))))
