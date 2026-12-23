@@ -17,7 +17,7 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parent
 UI_SOURCE = ROOT / "scoreflow_ui.py"
-PARTS = [ROOT / ".runtime_bundle" / f"part{i:02d}.txt" for i in range(9)]
+PARTS = [ROOT / ".runtime_bundle" / f"part{i:02d}.txt" for i in range(12)]
 
 try:
     if not UI_SOURCE.is_file():
