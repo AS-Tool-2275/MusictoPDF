@@ -238,9 +238,14 @@ with st.sidebar:
 
     st.header("4. Ranh giới phiên khúc / điệp khúc")
     enable_partial_measures = st.checkbox(
-        "Cho phép ô nhịp đầu/cuối đoạn không đủ nhịp",
+        "Cho phép ô nhịp biên đoạn thiếu nhịp (không tự lấp rest)",
         value=False,
-        help="Chỉ chọn những ô tác giả chủ ý để thiếu nhịp. ScoreFlow sẽ đánh dấu implicit measure và không chèn nốt lặng.",
+        help=(
+            "Khi bật và nhập số ô bên dưới, ScoreFlow sẽ rà các rest ở đầu/cuối ô. "
+            "Rest hiển thị nhưng không có bằng chứng rest tương ứng trong OMR sẽ được loại bỏ; "
+            "rest nội bộ, rest ẩn và rest OMR nhận diện được sẽ được giữ. "
+            "Các ô thiếu nhịp được đánh dấu implicit trong MusicXML QA."
+        ),
     )
     partial_measure_text = st.text_input(
         "Số ô nhịp partial có chủ ý",
