@@ -32,6 +32,7 @@ from chord_ocr import recover_chords_from_source  # noqa: E402
 from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_partial_boundary_rests  # noqa: E402
+from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
@@ -378,6 +379,7 @@ if run and uploaded:
             source_metadata_report = None
             source_metadata_apply_report = None
             boundary_rest_report = None
+            layout_preserve_report = None
             lyrics_report = None
             chords_report = None
             source_for_render: Path
@@ -632,7 +634,41 @@ if run and uploaded:
                         }
                         st.warning(f"Chord OCR chưa hoàn tất: {type(chord_exc).__name__}: {chord_exc}")
 
-                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Metadata OCR, Lyrics OCR và Chord OCR đã chạy.")
+                    # Preserve the source's real system boundaries so the
+                    # engraver does not compress 8 original systems into 5.
+                    if not is_musicxml and omr_json.is_file() and source_for_render is not None:
+                        layout_xml = work / f"{output_stem}.source_layout.musicxml"
+                        target_systems_per_page = systems if profile == "standard" else 4
+                        try:
+                            with st.spinner("Đang giữ ranh giới hệ thống khuông theo bố cục source..."):
+                                layout_preserve_report = preserve_source_system_layout(
+                                    source_for_render,
+                                    omr_json,
+                                    layout_xml,
+                                    systems_per_page=target_systems_per_page,
+                                )
+                            if layout_preserve_report.get("status") == "PASS" and layout_xml.is_file():
+                                source_for_render = layout_xml
+                            st.write("**Source System Layout Preservation**")
+                            st.json({
+                                "status": layout_preserve_report.get("status"),
+                                "source_system_count": layout_preserve_report.get("source_system_count"),
+                                "systems_per_page_target": layout_preserve_report.get("systems_per_page_target"),
+                                "system_break_measures": layout_preserve_report.get("system_break_measures"),
+                                "page_break_measures": layout_preserve_report.get("page_break_measures"),
+                                "warnings": layout_preserve_report.get("warnings"),
+                            })
+                            if layout_preserve_report.get("status") != "PASS":
+                                st.warning("Không đủ bằng chứng để giữ layout source; PDF sẽ tiếp tục ở chế độ preview và cần soát bố cục.")
+                        except Exception as layout_exc:
+                            layout_preserve_report = {
+                                "engine": "ScoreFlow Source System Layout Preservation",
+                                "status": "REVIEW",
+                                "error": f"{type(layout_exc).__name__}: {layout_exc}",
+                            }
+                            st.warning(f"Giữ layout source không hoàn tất: {type(layout_exc).__name__}: {layout_exc}")
+
+                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Metadata OCR, Lyrics OCR, Chord OCR và Layout Preservation đã chạy.")
                     st.json({k: omr_report.get(k) for k in [
                         "engine", "engine_version", "pages", "measures", "events",
                         "lyric_elements", "lyric_text_count", "lyrics_detected",
@@ -821,6 +857,8 @@ if run and uploaded:
                                 release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
                         if qa_report is None or qa_report.get("status") != "PASS":
                             release_blockers.append("MusicXML QA chưa PASS.")
+                        if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
+                            release_blockers.append("Source System Layout Preservation chưa PASS.")
                         if pdf_visual_report.get("status") not in {"PASS", "SKIPPED"}:
                             release_blockers.append("PDF Visual QA chưa PASS.")
                         if release_blockers:
@@ -902,6 +940,18 @@ if run and uploaded:
                                 download_files,
                                 "Tải Chord OCR report",
                                 chords_json,
+                                "application/json",
+                            )
+                        if layout_preserve_report is not None:
+                            layout_preserve_json = work / f"{output_stem}.layout_preserve.json"
+                            layout_preserve_json.write_text(
+                                json.dumps(layout_preserve_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải Source System Layout report",
+                                layout_preserve_json,
                                 "application/json",
                             )
                         if boundary_rest_report is not None:
