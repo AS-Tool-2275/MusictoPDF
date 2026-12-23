@@ -33,6 +33,8 @@ from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_partial_boundary_rests  # noqa: E402
 from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
+from scoreflow_spacing_optimizer import optimize_musicxml_layout  # noqa: E402
+from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
@@ -54,6 +56,27 @@ def _parse_measure_numbers(raw: str) -> list[str]:
                 raise ValueError(f"Invalid measure number: {item}")
             values.add(str(int(item)))
     return sorted(values, key=int)
+
+
+def _parse_measure_pairs(raw: str) -> list[tuple[str, str]]:
+    """Parse explicit adjacent fragment pairs: 4+5, 12+13."""
+    pairs: list[tuple[str, str]] = []
+    used: set[str] = set()
+    for item in (raw or "").split(","):
+        token = item.strip()
+        if not token:
+            continue
+        match = re.fullmatch(r"(\\d+)\\s*\\+\\s*(\\d+)", token)
+        if not match:
+            raise ValueError(f"Cặp ô nhịp không hợp lệ: {token}. Dùng dạng 4+5, 12+13.")
+        first, second = match.groups()
+        if int(second) != int(first) + 1:
+            raise ValueError(f"Chỉ ghép hai ô liền kề: {token}.")
+        if first in used or second in used:
+            raise ValueError(f"Một ô nhịp xuất hiện trong nhiều cặp ghép: {token}.")
+        used.update((first, second))
+        pairs.append((first, second))
+    return pairs
 
 
 try:
@@ -262,9 +285,35 @@ with st.sidebar:
         help="Đánh dấu đầu điệp khúc/phiên khúc mới để không gộp nhầm qua ranh giới này.",
     )
     auto_merge_split_measures = st.checkbox(
-        "Tự gộp hai ô liền kề nếu tổng đúng một ô",
-        value=True,
-        help="Chỉ gộp cặp một voice, duration cộng chính xác, không có hidden spacer, backup/forward, barline hoặc section break. Các trường hợp phức tạp chỉ được cảnh báo.",
+        "Cho phép tự gộp fragment khi đủ điều kiện an toàn (không khuyến nghị)",
+        value=False,
+        help="Mặc định tắt. ScoreFlow không tự chèn nốt lặng để lấp nhịp. Chỉ bật tự gộp nếu bạn chấp nhận gộp các cặp fragment được xác minh an toàn; lựa chọn thủ công bên dưới luôn được ưu tiên.",
+    )
+    manual_merge_text = st.text_input(
+        "Ghép thủ công các ô bị OMR tách (để trống = không ghép)",
+        value="",
+        placeholder="Ví dụ: 7+8, 16+17",
+        help="Chọn các cặp ô liền kề. ScoreFlow chỉ ghép khi cả hai ô đều thiếu nhịp và tổng trường độ đúng một ô; không tạo hoặc xóa nốt/nốt lặng.",
+    )
+
+    st.header("5. Cách tối ưu khi trình chiếu")
+    presentation_mode = st.selectbox(
+        "Ưu tiên người xem",
+        ["balanced", "arranger", "projection"],
+        index=0,
+        format_func=lambda value: {
+            "balanced": "Cân bằng – người đàn và ca viên",
+            "arranger": "Người đàn – ưu tiên chi tiết nốt",
+            "projection": "Sân khấu – chữ lớn, ít hệ/trang",
+        }[value],
+        help="Cân bằng: 11 pt, 4 hệ/trang. Người đàn: 9.8 pt, 4 hệ/trang. Sân khấu: 12.5 pt, 3 hệ/trang.",
+    )
+    layout_strategy = st.selectbox(
+        "Dàn trang ngang",
+        ["optimized", "source"],
+        index=0,
+        format_func=lambda value: "Tự tối ưu nốt + lời + hợp âm" if value == "optimized" else "Giữ ngắt hệ theo bản nguồn",
+        help="Tối ưu dùng dynamic programming để tính độ rộng từng ô từ nốt, nhịp, lời của từng phiên khúc và hợp âm; không thay đổi nội dung âm nhạc.",
     )
 
     st.header("5. Tuỳ chọn engraving")
@@ -325,10 +374,12 @@ try:
         if enable_partial_measures else []
     )
     section_start_measures = _parse_measure_numbers(section_start_text)
+    manual_merge_pairs = _parse_measure_pairs(manual_merge_text)
     measure_settings_valid = True
 except ValueError as exc:
     allowed_partial_measures = []
     section_start_measures = []
+    manual_merge_pairs = []
     measure_settings_valid = False
     st.sidebar.error(str(exc))
 
@@ -380,6 +431,8 @@ if run and uploaded:
             source_metadata_apply_report = None
             boundary_rest_report = None
             layout_preserve_report = None
+            spacing_report = None
+            manual_merge_report = None
             lyrics_report = None
             chords_report = None
             source_for_render: Path
@@ -636,39 +689,111 @@ if run and uploaded:
                         }
                         st.warning(f"Chord OCR chưa hoàn tất: {type(chord_exc).__name__}: {chord_exc}")
 
-                    # Preserve the source's real system boundaries so the
-                    # engraver does not compress 8 original systems into 5.
-                    if not is_musicxml and omr_json.is_file() and source_for_render is not None:
-                        layout_xml = work / f"{output_stem}.source_layout.musicxml"
-                        target_systems_per_page = systems if profile == "standard" else 4
+                    # Explicit manual merges are opt-in. The function is deliberately
+                    # incapable of inserting a note or rest and records an event hash.
+                    if manual_merge_pairs and source_for_render is not None:
+                        manual_merge_xml = work / f"{output_stem}.manual_merge.musicxml"
                         try:
-                            with st.spinner("Đang giữ ranh giới hệ thống khuông theo bố cục source..."):
+                            lyric_sections = (lyrics_report or {}).get("sections", [])
+                            detected_section_starts = [
+                                item.get("start_measure") for item in lyric_sections
+                                if item.get("start_measure") is not None
+                            ]
+                            manual_merge_report = apply_manual_measure_merges(
+                                source_for_render,
+                                manual_merge_xml,
+                                manual_merge_pairs,
+                                section_start_measures=list(section_start_measures) + detected_section_starts,
+                                allowed_partial_measures=allowed_partial_measures,
+                            )
+                            st.write("**Manual Measure Merge – ghép fragment do người dùng chọn**")
+                            st.json(manual_merge_report)
+                            if manual_merge_report.get("summary", {}).get("merged", 0) > 0 and manual_merge_report.get("music_event_hash_preserved"):
+                                source_for_render = manual_merge_xml
+                                st.success("Đã ghép đúng các cặp được chọn; không thêm/xóa nốt hoặc nốt lặng.")
+                            elif manual_merge_report.get("summary", {}).get("rejected", 0):
+                                st.warning("Có cặp không đủ điều kiện ghép; ScoreFlow giữ nguyên các ô đó.")
+                        except Exception as merge_exc:
+                            manual_merge_report = {
+                                "engine": "ScoreFlow Manual Measure Merge",
+                                "status": "REVIEW",
+                                "error": f"{type(merge_exc).__name__}: {merge_exc}",
+                            }
+                            st.warning(f"Ghép ô thủ công chưa hoàn tất: {type(merge_exc).__name__}: {merge_exc}")
+
+                    # The default is content-aware layout: note columns, rhythmic
+                    # values, each separate lyric verse, and chord labels all
+                    # contribute to horizontal demand. Music events are untouched.
+                    if source_for_render is not None:
+                        target_systems_per_page = (
+                            systems if profile == "standard" else
+                            (3 if presentation_mode == "projection" else 4)
+                        )
+                        target_lyric_size = {
+                            "balanced": 11.0,
+                            "arranger": 9.8,
+                            "projection": 12.5,
+                        }[presentation_mode]
+                        if layout_strategy == "optimized":
+                            optimized_xml = work / f"{output_stem}.spacing_optimized.musicxml"
+                            try:
+                                if profile == "2026":
+                                    target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
+                                else:
+                                    target_page_width_mm, target_page_height_mm, target_margin_mm = 406.4, 228.6, 6.35
+                                with st.spinner("Đang tối ưu khoảng cách nốt – lời – hợp âm và ngắt hệ..."):
+                                    spacing_report = optimize_musicxml_layout(
+                                        source_for_render,
+                                        optimized_xml,
+                                        omr_json_path=str(omr_json) if (not is_musicxml and omr_json.is_file()) else None,
+                                        page_width_mm=target_page_width_mm,
+                                        page_height_mm=target_page_height_mm,
+                                        margin_mm=target_margin_mm,
+                                        systems_per_page=target_systems_per_page,
+                                        target_system_count=source_system_count if not is_musicxml else None,
+                                        lyric_font_size_pt=target_lyric_size,
+                                        lyric_font_family="Noto Sans Condensed Bold",
+                                        lyric_font_path=lyric_font.strip() or None,
+                                    )
+                                if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
+                                    source_for_render = optimized_xml
+                                st.write("**Content-Aware Spacing Optimizer**")
+                                st.json({
+                                    "status": spacing_report.get("status"),
+                                    "system_starts_1based": spacing_report.get("system_starts_1based"),
+                                    "measures_per_system": spacing_report.get("measures_per_system"),
+                                    "systems_per_page_actual": spacing_report.get("systems_per_page_actual"),
+                                    "lyric_font_size_pt": spacing_report.get("lyric_font_size_pt"),
+                                    "page_break_before_systems_1based": spacing_report.get("page_break_before_systems_1based"),
+                                    "music_content_changed": spacing_report.get("music_content_changed"),
+                                })
+                            except Exception as spacing_exc:
+                                spacing_report = {
+                                    "engine": "ScoreFlow Content-Aware Spacing Optimizer",
+                                    "status": "REVIEW",
+                                    "error": f"{type(spacing_exc).__name__}: {spacing_exc}",
+                                }
+                                st.warning(f"Tối ưu khoảng cách chưa hoàn tất: {type(spacing_exc).__name__}: {spacing_exc}")
+                        elif not is_musicxml and omr_json.is_file():
+                            layout_xml = work / f"{output_stem}.source_layout.musicxml"
+                            try:
                                 layout_preserve_report = preserve_source_system_layout(
                                     source_for_render,
                                     omr_json,
                                     layout_xml,
                                     systems_per_page=target_systems_per_page,
                                 )
-                            if layout_preserve_report.get("status") == "PASS" and layout_xml.is_file():
-                                source_for_render = layout_xml
-                            st.write("**Source System Layout Preservation**")
-                            st.json({
-                                "status": layout_preserve_report.get("status"),
-                                "source_system_count": layout_preserve_report.get("source_system_count"),
-                                "systems_per_page_target": layout_preserve_report.get("systems_per_page_target"),
-                                "system_break_measures": layout_preserve_report.get("system_break_measures"),
-                                "page_break_measures": layout_preserve_report.get("page_break_measures"),
-                                "warnings": layout_preserve_report.get("warnings"),
-                            })
-                            if layout_preserve_report.get("status") != "PASS":
-                                st.warning("Không đủ bằng chứng để giữ layout source; PDF sẽ tiếp tục ở chế độ preview và cần soát bố cục.")
-                        except Exception as layout_exc:
-                            layout_preserve_report = {
-                                "engine": "ScoreFlow Source System Layout Preservation",
-                                "status": "REVIEW",
-                                "error": f"{type(layout_exc).__name__}: {layout_exc}",
-                            }
-                            st.warning(f"Giữ layout source không hoàn tất: {type(layout_exc).__name__}: {layout_exc}")
+                                if layout_preserve_report.get("status") == "PASS" and layout_xml.is_file():
+                                    source_for_render = layout_xml
+                                st.write("**Source System Layout Preservation**")
+                                st.json(layout_preserve_report)
+                            except Exception as layout_exc:
+                                layout_preserve_report = {
+                                    "engine": "ScoreFlow Source System Layout Preservation",
+                                    "status": "REVIEW",
+                                    "error": f"{type(layout_exc).__name__}: {layout_exc}",
+                                }
+                                st.warning(f"Giữ layout nguồn chưa hoàn tất: {type(layout_exc).__name__}: {layout_exc}")
 
                     st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Metadata OCR, Lyrics OCR, Chord OCR và Layout Preservation đã chạy.")
                     st.json({k: omr_report.get(k) for k in [
@@ -722,7 +847,7 @@ if run and uploaded:
                             qa_json,
                             allowed_partial_measures=qa_allowed_partial,
                             section_start_measures=qa_section_starts,
-                            auto_merge_split_measures=auto_merge_split_measures,
+                            auto_merge_split_measures=(auto_merge_split_measures and not bool(manual_merge_pairs)),
                             omr_json_path=str(omr_json) if not is_musicxml and omr_json.is_file() else None,
                             # Preserve the attributes already stored in uploaded MusicXML/MXL.
                             time_signature_override=source_meter if not is_musicxml else None,
@@ -803,18 +928,28 @@ if run and uploaded:
                         # Independent visual QA scans the rendered PDF itself, not only
                         # the renderer's SVG/layout report.
                         pdf_visual_report = None
-                        if source_system_count is not None:
-                            target_systems_per_page = systems if profile == "standard" else 4
+                        if spacing_report and spacing_report.get("status") == "PASS":
+                            expected_system_count = spacing_report.get("actual_system_count")
+                            expected_distribution = spacing_report.get("systems_per_page_actual")
+                        elif layout_preserve_report and layout_preserve_report.get("status") == "PASS":
+                            expected_system_count = layout_preserve_report.get("source_system_count")
+                            page_count = max(1, (expected_system_count + target_systems_per_page - 1) // target_systems_per_page)
+                            base = expected_system_count // page_count
+                            extra = expected_system_count % page_count
+                            expected_distribution = [base + (1 if index < extra else 0) for index in range(page_count)]
+                        elif source_system_count is not None:
+                            expected_system_count = source_system_count
                             page_count = max(1, (source_system_count + target_systems_per_page - 1) // target_systems_per_page)
                             base = source_system_count // page_count
                             extra = source_system_count % page_count
-                            expected_distribution = [
-                                base + (1 if index < extra else 0)
-                                for index in range(page_count)
-                            ]
+                            expected_distribution = [base + (1 if index < extra else 0) for index in range(page_count)]
+                        else:
+                            expected_system_count = None
+                            expected_distribution = None
+                        if expected_system_count is not None:
                             pdf_visual_report = inspect_pdf_layout(
                                 out_pdf,
-                                expected_system_count=source_system_count,
+                                expected_system_count=expected_system_count,
                                 expected_systems_per_page=expected_distribution,
                             )
                             st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
@@ -825,6 +960,7 @@ if run and uploaded:
                                 "expected_systems_per_page": pdf_visual_report.get("expected_systems_per_page"),
                                 "actual_systems_per_page": pdf_visual_report.get("actual_systems_per_page"),
                                 "warnings": pdf_visual_report.get("warnings"),
+                                "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
                             })
                             pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
                             pdf_visual_json.write_text(
@@ -859,6 +995,8 @@ if run and uploaded:
                                 release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
                         if qa_report is None or qa_report.get("status") != "PASS":
                             release_blockers.append("MusicXML QA chưa PASS.")
+                        if spacing_report is not None and spacing_report.get("status") != "PASS":
+                            release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
                         if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
                             release_blockers.append("Source System Layout Preservation chưa PASS.")
                         if pdf_visual_report.get("status") not in {"PASS", "SKIPPED"}:
@@ -944,6 +1082,14 @@ if run and uploaded:
                                 chords_json,
                                 "application/json",
                             )
+                        if manual_merge_report is not None:
+                            manual_merge_json = work / f"{output_stem}.manual_merge.json"
+                            manual_merge_json.write_text(json.dumps(manual_merge_report, ensure_ascii=False, indent=2), encoding="utf-8")
+                            _store_download(download_files, "Tải Manual Measure Merge report", manual_merge_json, "application/json")
+                        if spacing_report is not None:
+                            spacing_json = work / f"{output_stem}.spacing_optimizer.json"
+                            spacing_json.write_text(json.dumps(spacing_report, ensure_ascii=False, indent=2), encoding="utf-8")
+                            _store_download(download_files, "Tải Content-Aware Spacing report", spacing_json, "application/json")
                         if layout_preserve_report is not None:
                             layout_preserve_json = work / f"{output_stem}.layout_preserve.json"
                             layout_preserve_json.write_text(
@@ -1041,6 +1187,6 @@ if saved_downloads:
 
 st.markdown("---")
 st.markdown(
-    "**ScoreFlow Cloud:** PDF/ảnh → Score Reader OMR → MusicXML → kiểm tra → Verovio → PDF vector. "
+    "**ScoreFlow Cloud:** PDF/ảnh → Score Reader OMR → MusicXML → kiểm tra → tối ưu nốt/lời/hợp âm → Verovio → PDF vector. "
     "MusicXML/MXL được bỏ qua OMR. Luôn soát cao độ, trường độ, dấu hóa, slur/tie, nốt láy và lời ca trước khi phát hành."
 )
