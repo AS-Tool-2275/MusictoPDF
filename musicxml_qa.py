@@ -160,8 +160,8 @@ def _event_signature(root: etree._Element) -> str:
                 )
                 events.append(
                     (
-                        part_id, measure_no, pitch_value, bool(rest), duration,
-                        voice, bool(_first(note, "chord")), ties, lyrics,
+                        part_id, measure_no, pitch_value, rest is not None, duration,
+                        voice, _first(note, "chord") is not None, ties, lyrics,
                     )
                 )
     payload = json.dumps(events, ensure_ascii=False, separators=(",", ":"))
