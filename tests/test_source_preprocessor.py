@@ -93,6 +93,8 @@ class SourcePreprocessorTests(unittest.TestCase):
 
     def test_verse_number_marker_in_lyric_lane_is_masked(self):
         image = self._page_with_one_staff()
+        marker_draw = ImageDraw.Draw(image)
+        marker_draw.rectangle((160, 310, 178, 326), fill="black")
         boxes = [
             {"text": "1.", "confidence": 92, "left": 160, "top": 310, "width": 18, "height": 16,
              "x_center": 169, "y_center": 318},
