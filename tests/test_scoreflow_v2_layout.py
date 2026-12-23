@@ -1,0 +1,111 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from lxml import etree
+
+from scoreflow_manual_merge import apply_manual_measure_merges
+from scoreflow_spacing_optimizer import optimize_musicxml_layout
+
+
+XML = """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>4</divisions><time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><syllabic>single</syllabic><text>đi</text></lyric></note>
+    </measure>
+    <measure number="3">
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><lyric number="1"><syllabic>single</syllabic><text>về</text></lyric></note>
+    </measure>
+    <measure number="4">
+      <note><rest/><duration>8</duration><voice>1</voice><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+class ScoreFlowV2LayoutTests(unittest.TestCase):
+    def test_manual_merge_only_merges_explicit_exact_underfull_pair(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            report = apply_manual_measure_merges(source, output, [(1, 2)])
+            tree = etree.parse(str(output))
+            measures = tree.xpath("//*[local-name()='part']/*[local-name()='measure']")
+            self.assertEqual(len(measures), 3)
+            self.assertEqual(report["summary"]["merged"], 1)
+            self.assertTrue(report["music_event_hash_preserved"])
+            self.assertEqual(report["music_events_added"], 0)
+            self.assertEqual(report["music_events_deleted"], 0)
+            self.assertEqual(len(tree.xpath("//*[local-name()='note']")), 4)
+
+    def test_manual_merge_rejects_full_measure_pair(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            report = apply_manual_measure_merges(source, output, [(2, 3)])
+            self.assertEqual(report["summary"]["merged"], 0)
+            self.assertGreater(report["summary"]["rejected"], 0)
+            self.assertEqual(report["events_before"], report["events_after"])
+
+    def test_manual_merge_rejects_section_boundary(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            report = apply_manual_measure_merges(
+                source, output, [(1, 2)], section_start_measures=[2]
+            )
+            self.assertEqual(report["summary"]["merged"], 0)
+            self.assertEqual(report["rejected_pairs"][0]["reason"], "section_boundary_or_declared_partial")
+
+    def test_optimizer_reflows_without_adding_or_removing_events(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            report = optimize_musicxml_layout(
+                source, output, page_width_mm=406.4, page_height_mm=228.6,
+                systems_per_page=1, target_system_count=2,
+                lyric_font_size_pt=14.0,
+            )
+            tree = etree.parse(str(output))
+            measures = tree.xpath("//*[local-name()='part']/*[local-name()='measure']")
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["system_count"], 2)
+            self.assertEqual(report["music_content_hash_before"], report["music_content_hash_after"])
+            self.assertEqual(len(tree.xpath("//*[local-name()='note']")), 4)
+            self.assertEqual(len(tree.xpath("//*[local-name()='measure']")), 4)
+            self.assertEqual(
+                tree.xpath("string((//*[local-name()='lyric'])[1]/@font-size)"), "14"
+            )
+            second_print = measures[2].xpath("./*[local-name()='print']")
+            self.assertEqual(len(second_print), 1)
+            self.assertEqual(second_print[0].get("new-system"), "yes")
+            self.assertEqual(second_print[0].get("new-page"), "yes")
+
+    def test_optimizer_preserves_existing_rest_count(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            before = etree.parse(str(source)).xpath(
+                "//*[local-name()='note'][*[local-name()='rest']]"
+            )
+            optimize_musicxml_layout(source, output, systems_per_page=2, target_system_count=2)
+            after = etree.parse(str(output)).xpath(
+                "//*[local-name()='note'][*[local-name()='rest']]"
+            )
+            self.assertEqual(len(before), len(after))
+
+
+if __name__ == "__main__":
+    unittest.main()
