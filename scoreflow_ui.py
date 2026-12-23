@@ -944,7 +944,7 @@ if run and uploaded:
                     cmd += ["--lyric-font-file", lyric_font.strip()]
                 if not direct_verovio and music_font.strip() and renderer == "python":
                     cmd += ["--music-font-file", music_font.strip()]
-                if profile == "standard":
+                if not direct_verovio and profile == "standard":
                     cmd += ["--systems-per-page", str(systems)]
 
                 with st.spinner("Đang kiểm tra MusicXML và dựng PDF..."):
@@ -972,7 +972,7 @@ if run and uploaded:
                         # the renderer's SVG/layout report.
                         pdf_visual_report = None
                         if spacing_report and spacing_report.get("status") == "PASS":
-                            expected_system_count = spacing_report.get("actual_system_count")
+                            expected_system_count = spacing_report.get("system_count")
                             expected_distribution = spacing_report.get("systems_per_page_actual")
                         elif layout_preserve_report and layout_preserve_report.get("status") == "PASS":
                             expected_system_count = layout_preserve_report.get("source_system_count")
