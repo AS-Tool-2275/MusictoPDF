@@ -19,7 +19,7 @@ import fitz
 from lxml import etree
 from PIL import Image
 
-from source_preprocessor import _tesseract_boxes, detect_staff_bands
+from source_preprocessor import detect_staff_bands
 
 
 _CHORD_PATTERN = re.compile(
@@ -58,6 +58,10 @@ def parse_chord_symbol(raw: str) -> dict[str, Any] | None:
     value = (raw or "").strip()
     value = value.replace("♭", "b").replace("♯", "#").replace("−", "-")
     value = re.sub(r"^[\[\(\{]+|[\]\)\},;:]+$", "", value)
+    if re.fullmatch(r"([A-Ga-g])\\1", value):
+        value = value[0].upper()
+    elif value and value[0].lower() in "abcdefg":
+        value = value[0].upper() + value[1:]
     match = _CHORD_PATTERN.fullmatch(value)
     if not match:
         return None
@@ -164,6 +168,101 @@ def _render_pages(
             with Image.open(source) as image:
                 pages.append(image.convert("RGB"))
     return pages
+
+
+def _chord_ocr_candidates(image: Image.Image, language: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Run multiple Tesseract layouts and keep candidates from the chord row.
+
+    PSM 6's lowest text line is the chord row. PSM 7/11 provide additional
+    isolated-word candidates, but only tokens close to the staff are accepted.
+    Results are merged later by MusicXML measure; disagreements are not guessed.
+    """
+    with tempfile.TemporaryDirectory(prefix="scoreflow_chord_ocr_") as td:
+        path = Path(td) / "chord-band.png"
+        image.convert("RGB").save(path, format="PNG")
+        all_candidates: list[dict[str, Any]] = []
+        unknown: list[dict[str, Any]] = []
+        for psm in (6, 7, 11):
+            proc = subprocess.run(
+                ["tesseract", str(path), "stdout", "-l", language, "--psm", str(psm), "tsv"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=90,
+            )
+            if proc.returncode:
+                continue
+            raw_lines = proc.stdout.splitlines()
+            if not raw_lines:
+                continue
+            header = raw_lines[0].split("\t")
+            pos = {name: index for index, name in enumerate(header)}
+            required = {
+                "level", "block_num", "par_num", "line_num",
+                "left", "top", "width", "height", "conf", "text",
+            }
+            if not required.issubset(pos):
+                continue
+            line_groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+            for raw in raw_lines[1:]:
+                cells = raw.split("\t")
+                if len(cells) < len(header):
+                    continue
+                try:
+                    if int(cells[pos["level"]]) != 5:
+                        continue
+                    text = cells[pos["text"]].strip()
+                    confidence = float(cells[pos["conf"]])
+                    left = int(cells[pos["left"]])
+                    top = int(cells[pos["top"]])
+                    width = int(cells[pos["width"]])
+                    height = int(cells[pos["height"]])
+                except (ValueError, IndexError):
+                    continue
+                if not text or confidence < 20 or width <= 0 or height <= 0:
+                    continue
+                key = tuple(cells[pos[name]] for name in ("block_num", "par_num", "line_num"))
+                line_groups.setdefault(key, []).append(
+                    {
+                        "text": text,
+                        "confidence": confidence,
+                        "x": (left + width / 2) / max(1, image.width),
+                        "y_center": (top + height / 2) / max(1, image.height),
+                        "psm": psm,
+                    }
+                )
+
+            if not line_groups:
+                continue
+            if psm == 6:
+                # The chord row is the line nearest the staff (bottom of crop).
+                chosen_lines = [
+                    max(
+                        line_groups.values(),
+                        key=lambda words: sum(word["y_center"] for word in words) / len(words),
+                    )
+                ]
+            else:
+                # Sparse-text modes may find individual chord labels; reject
+                # any words high in the crop where previous lyrics can appear.
+                chosen_lines = [
+                    words for words in line_groups.values()
+                    if sum(word["y_center"] for word in words) / len(words) >= 0.45
+                ]
+
+            for words in chosen_lines:
+                for word in words:
+                    parsed = parse_chord_symbol(word["text"])
+                    if parsed is not None:
+                        all_candidates.append({**parsed, **word})
+                    elif (
+                        psm == 6
+                        and re.match(r"^[A-Ga-g][A-Za-z0-9#b♭♯/+]{0,5}$", word["text"])
+                        and len(word["text"]) > 1
+                    ):
+                        unknown.append(word)
+    return all_candidates, unknown
 
 
 def _systems(measures: list[dict[str, Any]], tolerance: float = 0.012) -> list[dict[str, Any]]:
@@ -314,10 +413,10 @@ def recover_chords_from_source(
             # Chord labels live just above the top staff line. Keep the crop
             # narrow so title, previous-system lyrics and the next staff do
             # not enter this chord row.
-            crop_top = max(0, int(band.top - 3.25 * band.spacing))
+            crop_top = max(0, int(band.top - 5.5 * band.spacing))
             crop_bottom = max(crop_top + 1, int(band.top - 0.35 * band.spacing))
             chord_crop = image.crop((0, crop_top, image.width, crop_bottom))
-            boxes = _tesseract_boxes(chord_crop, language)
+            boxes, unknown_boxes = _chord_ocr_candidates(chord_crop, language)
             system_result = {
                 "system": system_index,
                 "measures": [offset + index + 1 for index in system["measure_indices"]],
@@ -325,62 +424,85 @@ def recover_chords_from_source(
                 "unresolved": [],
             }
 
+            mapped_candidates: dict[int, list[dict[str, Any]]] = {}
             for box in boxes:
                 if float(box.get("confidence", 0)) < min_confidence:
                     continue
-                raw = str(box.get("text", "")).strip()
-                chord = parse_chord_symbol(raw)
-                if chord is None:
-                    # Preserve unrecognized alphabetic/music-like tokens for
-                    # review, but ignore OCR punctuation and staff artifacts.
-                    if any(character.isalpha() for character in raw):
-                        system_result["unresolved"].append(
-                            {"text": raw, "confidence": box.get("confidence")}
-                        )
-                    continue
-
-                x = float(box["x_center"]) / max(1, image.width)
+                x = float(box["x"])
                 local_measure, distance = _measure_for_x(
                     x, system["measure_indices"], regions
                 )
                 if local_measure is None:
+                    continue
+                mapped_candidates.setdefault(local_measure, []).append(
+                    {**box, "measure_distance": distance}
+                )
+
+            # Record only unresolved chord-like tokens from the PSM 6 chord row.
+            for box in unknown_boxes:
+                x = float(box["x"])
+                local_measure, distance = _measure_for_x(
+                    x, system["measure_indices"], regions
+                )
+                if local_measure is not None:
                     system_result["unresolved"].append(
                         {
-                            "text": raw,
-                            "confidence": box.get("confidence"),
-                            "x": round(x, 5),
-                            "reason": "could_not_map_to_measure",
-                            "distance": round(distance, 5),
+                            "text": box["text"],
+                            "measure": str(offset + local_measure + 1),
+                            "confidence": round(float(box["confidence"]), 1),
+                            "reason": "chord_like_token_not_safely_parsed",
+                        }
+                    )
+
+            for local_measure, candidates in mapped_candidates.items():
+                grouped: dict[str, list[dict[str, Any]]] = {}
+                for candidate in candidates:
+                    grouped.setdefault(candidate["symbol"], []).append(candidate)
+                if len(grouped) > 1:
+                    system_result["unresolved"].append(
+                        {
+                            "measure": str(offset + local_measure + 1),
+                            "reason": "ocr_modes_disagree",
+                            "symbols": [
+                                {
+                                    "symbol": symbol,
+                                    "confidence": round(max(float(item["confidence"]) for item in items), 1),
+                                    "psm": sorted({item["psm"] for item in items}),
+                                }
+                                for symbol, items in grouped.items()
+                            ],
                         }
                     )
                     continue
+                symbol, same_symbol_candidates = next(iter(grouped.items()))
+                best = max(same_symbol_candidates, key=lambda item: float(item["confidence"]))
+                chord = parse_chord_symbol(symbol)
                 global_measure = offset + local_measure
-                if global_measure >= len(measures):
+                if chord is None or global_measure >= len(measures):
                     system_result["unresolved"].append(
-                        {"text": raw, "reason": "measure_index_out_of_range"}
+                        {"text": symbol, "reason": "invalid_chord_or_measure_index"}
                     )
                     continue
-
                 measure = measures[global_measure]
                 existing = any(_local(node) == "harmony" for node in measure)
                 if existing:
                     system_result["unresolved"].append(
                         {
-                            "text": raw,
+                            "text": symbol,
                             "measure": str(measure.get("number", global_measure + 1)),
                             "reason": "existing_harmony_not_overwritten",
                         }
                     )
                     continue
-
                 if add_harmony_to_measure(measure, chord):
                     page_inserted += 1
                     system_result["chords"].append(
                         {
-                            "symbol": chord["symbol"],
+                            "symbol": symbol,
                             "measure": str(measure.get("number", global_measure + 1)),
-                            "distance": round(distance, 5),
-                            "confidence": round(float(box.get("confidence", 0)), 1),
+                            "distance": round(float(best["measure_distance"]), 5),
+                            "confidence": round(float(best["confidence"]), 1),
+                            "ocr_psm": best["psm"],
                         }
                     )
 
