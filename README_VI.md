@@ -1,55 +1,70 @@
-# ScoreFlow Community Cloud 1.6.0 · MusicXML QA Engine 2.1.0
+# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.3.0
 
-Bản đóng gói dành riêng cho **Streamlit Community Cloud**. Repository root chứa entrypoint, UI và MusicXML QA engine; runtime OMR/engraving hiện tại tiếp tục được tải từ bundle đã ghim.
+Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source Analyzer, Lyrics OCR, MusicXML QA và PDF Visual QA; OMR/engraving runtime tiếp tục dùng Score Reader + Verovio trong runtime bundle đã ghim.
 
-## Công nghệ
+## Pipeline hiện tại
 
-- **Score Reader 0.2.5**: OMR cho PDF scan và ảnh; xuất MusicXML/JSON.
-- **MusicXML QA Engine 2.1.0**:
-  - lxml 6.2.1: XML parsing an toàn và MusicXML XSD validation.
-  - Partitura 1.9.0: parser độc lập và symbolic-note cross-check.
-  - music21 10.5.3: parser độc lập thứ hai cho MusicXML, duration, tie và note/rest events.
-  - Kiểm tra note type so với duration/divisions, dots và tuplet ratio; tie start/stop; measure cursor; lyric counts.
-  - Safe repair chỉ bổ sung type và dấu chấm khi duration hiện có khớp chính xác một giá trị nhạc lý thông dụng. Không làm tròn hoặc sửa pitch, duration, voice, tie hay lyric.
-- **Verovio 6.5.0**: engraving MusicXML thành SVG vector.
-- **CairoSVG + pypdf**: ghép các trang SVG thành PDF vector.
-- **Python Vector**: fallback cho Format 2027/Standard khi Verovio không sẵn sàng.
-- **Java 17+**: runtime tối thiểu cho Score Reader. Streamlit Cloud cài OpenJDK 21 qua packages.txt.
-- **OpenCV native dependency**: libgl1 trong packages.txt cung cấp libGL.so.1 cho OpenCV trên Linux Cloud.
+1. **Source Analyzer** (source_preprocessor.py)
+   - Render PDF pages ở cùng tỷ lệ/aspect ratio.
+   - Phát hiện staff systems bằng OpenCV.
+   - OCR vùng chữ để che title, chord labels và lyric text trên bản sao OMR; không crop hoặc resize trang.
+   - Bảo vệ vùng clef/key/time signature bên trái khuông.
+   - Giữ nguyên source gốc cho lyric OCR và visual comparison.
 
-Không cần Audiveris hoặc MuseScore. Giao diện Cloud không cung cấp LilyPond/MuseScore CLI.
+2. **Music OMR**
+   - Score Reader 0.2.5 + Java 21.
+   - Ảnh sạch được gửi vào OMR theo thứ tự trang.
+   - UI cho chọn nhịp nguồn và hóa biểu. Với benchmark Hồng Ân Chúa – Fa lê, chọn 2/4 và 1 flat; Auto giữ mặc định của OMR và không được xem là đã xác nhận nhịp.
+   - Override chỉ ghi time/key signature metadata, không kéo giãn duration hoặc tự sửa pitch.
 
-## Quy trình xử lý
+3. **Vietnamese Lyrics OCR / Note Alignment** (lyrics_ocr.py)
+   - Tesseract vie+eng đọc source gốc; chord row như Dm, Bb, F, Am7 được lọc khỏi lyric candidates.
+   - Căn từ theo tọa độ note event và pitch order; chỉ ghi âm tiết khi note mapping đủ chắc.
+   - Đọc title/composer từ embedded PDF metadata nếu source cung cấp; không tự đoán tên/tác giả bằng OCR.
+   - Có báo cáo từ chưa căn được, confidence, section và alignment ratio.
+   - Hỗ trợ lyric extender start/continue/stop cho nốt ngân qua tie rõ ràng hoặc các notehead trung gian được căn như melisma. Không coi slur là tie và không kéo lời qua rest.
 
-1. PDF/ảnh đi qua Score Reader OMR; MusicXML/MXL được đưa thẳng vào.
-2. MusicXML QA chạy trước engraving và sinh file musicxml_qa.json.
-3. Nếu thấy missing note type có thể suy ra chính xác từ duration, QA thêm metadata hiển thị nhưng giữ nguyên duration.
-4. Trường độ không quy về được giá trị chuẩn, lỗi tie/schema hoặc parser disagreement sẽ được báo để người dùng review; không tự đoán.
-5. Verovio/Python Vector dựng PDF; app cho tải riêng PDF, MusicXML, OMR report, QA report, layout và render report.
+4. **MusicXML QA 2.1** (musicxml_qa.py)
+   - lxml + Partitura + music21; kiểm tra XML, MusicXML 3.1 XSD được Partitura đóng gói, parser cross-check, note type/duration, dots, tuplet ratio, tie, accidental và bar duration.
+   - Safe repair chỉ bổ sung note type/dot khi duration hiện có ánh xạ chính xác; không sửa pitch, duration, voice, tie hoặc lyric.
+   - Dấu hóa lặp lại key signature và accidental glyph không khớp pitch alter được flag để review, không tự xóa/sửa.
 
-## Định dạng
+5. **Measure timing and section rules**
+   - Không bao giờ tự thêm rest để lấp ô thiếu.
+   - Ô đầu/cuối phiên khúc hoặc điệp khúc có thể được allowlist từ lyric alignment hoặc nhập thủ công; ô thiếu được đánh dấu implicit, không được padding.
+   - Hai fragment chỉ tự gộp khi liền kề, cùng source system theo OMR geometry, cùng một voice, tổng duration hiển thị khớp chính xác một bar, và không có hidden spacer, backup/forward, explicit barline hoặc section boundary.
+   - Nếu không đủ bằng chứng cùng source system thì chỉ báo REVIEW, không merge.
 
-- Format 2026: portrait, dựa trên page profile đã lưu; cần Verovio.
+6. **PDF Visual QA** (pdf_visual_qa.py)
+   - Rasterize PDF đầu ra và tự đếm staff systems bằng OpenCV, độc lập với Verovio SVG/layout report.
+   - So sánh source staff-system inventory với PDF; flag orphan last system và sai phân bổ systems/page.
+   - PDF có thể được tạo ở chế độ preview nhưng không được đánh dấu release-ready nếu lyric/QA/PDF visual QA còn REVIEW.
+
+## Renderer và định dạng
+
+- Verovio 6.5.0: SVG vector → PDF.
+- CairoSVG + pypdf: xử lý/ghép trang vector.
+- Python Vector: fallback Format 2027/Standard khi Verovio không sẵn sàng.
 - Format 2027: landscape 16:9, 406.4 × 228.6 mm, lề 6.35 mm, mục tiêu 3–4 systems/trang.
-- Standard: người dùng chọn số systems/trang.
+- Format 2026: portrait, cần Verovio.
+- Không cần Audiveris, MuseScore CLI hoặc LilyPond cho Cloud UI.
 
-## Giới hạn Cloud mặc định
+## Dependencies và Cloud runtime
 
-- Tổng dung lượng upload mỗi lượt: 50 MB.
-- OMR: tối đa 12 trang/ảnh mỗi lượt. Với PDF nhiều trang, chọn trang theo dạng 1-6 hoặc 7-12.
-- MusicXML/MXL đi thẳng tới bước QA/engraving, không chạy OMR.
-- Thư mục tạm tự xóa sau khi xử lý; package không lưu bản nhạc người dùng vào repository.
-- V2.1 chưa cài PaddleOCR/VietOCR. Lyrics OCR tiếng Việt và note-alignment được triển khai ở giai đoạn V2.2/V2.3; hiện tại nếu OMR không có lyric thì ứng dụng không tự bịa lời.
-
-Có thể thay đổi các giới hạn qua biến môi trường SCOREFLOW_MAX_UPLOAD_MB và SCOREFLOW_MAX_OMR_PAGES trong Streamlit Secrets.
+- Python 3.11 (bắt buộc).
+- Score Reader 0.2.5, TensorFlow 2.15.1, NumPy 1.26.4, Protobuf 4.25.8, OpenCV 4.11.0.86.
+- Streamlit 1.60.0; Verovio 6.5.0.
+- lxml 6.2.1; Partitura 1.9.0; music21 10.5.3; PyMuPDF.
+- Native packages: OpenJDK 21, libcairo2, libgl1, Tesseract eng + vie, Noto/Liberation fonts.
+- Giới hạn mặc định: 50 MB tổng upload và 12 trang OMR/lượt.
 
 ## Deploy
 
-Xem DEPLOY_TO_STREAMLIT_CLOUD_VI.md. **Bắt buộc tạo app với Python 3.11 trong Advanced settings**; requirements.txt không chọn được Python runtime và không dùng runtime.txt để đổi phiên bản. Nếu app đã deploy mà log ghi Using Python 3.14.x, chỉ push code hoặc Reboot sẽ không đổi interpreter: phải xóa app hiện tại và tạo lại, chọn Python 3.11. Score Reader 0.2.5 yêu cầu Python >=3.10 và <3.12.
+Chọn repository AS-Tool-2275/MusictoPDF, branch main, entrypoint app.py, Python 3.11. Không đổi sang streamlit_app.py. Xem DEPLOY_TO_STREAMLIT_CLOUD_VI.md.
 
-## Chạy kiểm tra local
+## Chạy local
 
-Cài Python 3.11, Java 17+, rồi:
+Cài Python 3.11, Java 21, Tesseract với eng và vie; sau đó:
 
 ~~~bash
 python -m pip install -r requirements.txt
@@ -57,6 +72,10 @@ python -m unittest discover -s tests -v
 streamlit run app.py
 ~~~
 
-## Lưu ý OMR
+## Giới hạn và nguyên tắc phát hành
 
-OMR là nhận diện xác suất. Score Reader không cam kết nhận dạng lời ca tiếng Việt đầy đủ. ScoreFlow sẽ cảnh báo nếu MusicXML không có lyric text và không tự tạo lời. QA là bộ kiểm tra cấu trúc/nhất quán, không chứng minh nốt OCR đã đúng source. Luôn kiểm tra cao độ, trường độ, dấu hóa, hợp âm, bè, slur/tie, nốt láy và lyric alignment trước khi phát hành bản nhạc.
+- Score Reader OMR là nhận diện xác suất; CI không chứng minh pitch/duration đã giống source.
+- Lyrics OCR/Note Alignment hiện dùng Tesseract và chỉ hỗ trợ căn lyric cho single-part score; multi-part/multi-staff phức tạp được đánh REVIEW.
+- Chữ mờ, font nhạc viết tay, nhiều bè, tuplet lồng, slur phức tạp và tie/voice chéo hệ thống cần kiểm tra thủ công.
+- Nếu không căn được lyric, ScoreFlow không bịa lời. Nếu duration không thể quy về note type, không làm tròn.
+- PDF Visual QA đếm khuông raster và phát hiện bố cục bất thường; vẫn cần nghe/soát bản nhạc với source trước khi in/phát hành.
