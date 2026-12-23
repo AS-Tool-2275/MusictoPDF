@@ -14,7 +14,7 @@ class SourcePreprocessorTests(unittest.TestCase):
             draw.line((80, y, 920, y), fill="black", width=2)
         # Add visible source text markers outside the staff.
         draw.rectangle((390, 65, 480, 85), fill="black")
-        draw.rectangle((520, 150, 560, 168), fill="black")
+        draw.rectangle((520, 172, 560, 188), fill="black")
         draw.rectangle((340, 330, 470, 350), fill="black")
         return image
 
