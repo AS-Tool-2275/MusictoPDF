@@ -8,6 +8,7 @@ source is retained for lyric OCR and visual evidence.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass
@@ -128,6 +129,9 @@ def _is_lyric_token(text: str, confidence: float) -> bool:
     import unicodedata
 
     value = unicodedata.normalize("NFC", (text or "").strip())
+    if re.fullmatch(r"\d{1,2}[.)]?", value):
+        # Verse markers (1., 2., 3.) belong to the lyric layer, not notation.
+        return confidence >= 55.0
     letters = [char for char in value if char.isalpha()]
     if len(letters) >= 2:
         return confidence >= 42.0
