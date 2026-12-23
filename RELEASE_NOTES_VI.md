@@ -8,7 +8,7 @@
 
 - Tối ưu package cho Streamlit Community Cloud; `app.py` nằm tại repository root.
 - Chọn Python 3.11 trong Advanced settings khi tạo app.
-- `packages.txt` cài OpenJDK 21, fontconfig, fonts Noto/Liberation và libcairo2.
+- `packages.txt` cài OpenJDK 21, fontconfig, fonts Noto/Liberation, libcairo2 và `libgl1` cho OpenCV.
 - Pin Streamlit 1.60.0, Score Reader 0.2.5 và Verovio 6.5.0.
 - Pin protobuf 4.25.8 và NumPy 1.26.4 để tương thích với TensorFlow 2.15.1; pin OpenCV 4.11.0.86 để tránh yêu cầu NumPy 2.x.
 - Score Reader thực hiện OMR cho PDF/ảnh; Verovio render MusicXML thành SVG/PDF vector.
@@ -25,7 +25,8 @@ Xem `DEPLOY_TO_STREAMLIT_CLOUD_VI.md`. Streamlit Community Cloud cần GitHub re
 ## Trạng thái kiểm thử
 
 - Python syntax compile trước khi deploy: PASS.
-- Dependency install + pip check trên Python 3.11: đang được xác minh bằng GitHub Actions.
+- Dependency install + pip check trên Python 3.11: PASS.
+- OpenCV `cv2` import + load `libGL.so.1` sau cài `libgl1`: đang được xác minh bằng GitHub Actions.
 - OMR live inference trên Streamlit Community Cloud: chưa nghiệm thu.
 - Verovio live render trên Streamlit Community Cloud: chưa nghiệm thu.
 - Streamlit UI/browser test trên URL thực tế: chưa nghiệm thu.
