@@ -174,7 +174,7 @@ with st.sidebar:
         index=0,
         help="Score Reader 0.2.5 mặc định ghi 4/4 nếu để Auto. Hãy chọn đúng nhịp in trên source (ví dụ bài Hồng Ân Chúa là 2/4). Thiết lập này chỉ sửa time signature; không kéo giãn hoặc thay đổi duration nốt.",
     )
-    source_meter = None if source_meter_label.startswith("Auto") else tuple(
+    source_meter = None if source_meter_label.startswith("Chưa xác nhận") else tuple(
         int(value) for value in source_meter_label.split("-")
     )
     key_options = {
