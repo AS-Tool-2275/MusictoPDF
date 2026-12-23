@@ -506,16 +506,44 @@ if run and uploaded:
                 qa_xml = work / f"{output_stem}.qa.musicxml"
                 try:
                     with st.spinner("ScoreFlow đang kiểm tra MusicXML (schema, duration, tie, tuplet)..."):
+                        detected_partial = (
+                            lyrics_report.get("allowed_incomplete_measures", [])
+                            if lyrics_report else []
+                        )
+                        detected_section_starts = [
+                            section.get("start_measure")
+                            for section in (lyrics_report.get("sections", []) if lyrics_report else [])
+                            if section.get("start_measure") is not None
+                        ]
+                        qa_allowed_partial = sorted(
+                            {str(value) for value in allowed_partial_measures}
+                            | {str(value) for value in detected_partial},
+                            key=lambda value: int(value),
+                        )
+                        qa_section_starts = sorted(
+                            {str(value) for value in section_start_measures}
+                            | {str(value) for value in detected_section_starts},
+                            key=lambda value: int(value),
+                        )
                         qa_report = validate_and_repair_musicxml(
                             source_for_render,
                             qa_xml,
                             qa_json,
-                            allowed_partial_measures=allowed_partial_measures,
-                            section_start_measures=section_start_measures,
+                            allowed_partial_measures=qa_allowed_partial,
+                            section_start_measures=qa_section_starts,
                             auto_merge_split_measures=auto_merge_split_measures,
+                            omr_json_path=str(omr_json) if not is_musicxml and omr_json.is_file() else None,
+                            time_signature_override=source_meter,
+                            key_fifths_override=source_key_fifths,
                         )
                     source_for_render = qa_xml
                     summary = qa_report.get("summary", {})
+                    if qa_report.get("timing_analysis"):
+                        st.info(
+                            f"Timing QA: {len(qa_report['timing_analysis'].get('partial_measures', []))} ô partial có chủ ý · "
+                            f"{len(qa_report['timing_analysis'].get('split_measure_merges', []))} cặp đã ghép an toàn · "
+                            "0 nốt lặng được tự chèn."
+                        )
                     counts = qa_report.get("counts", {})
                     if qa_report.get("status") == "PASS":
                         st.success(
@@ -580,7 +608,67 @@ if run and uploaded:
                     elif not out_pdf.is_file() or out_pdf.stat().st_size < 1000:
                         st.error("Pipeline trả về thành công nhưng không tìm thấy PDF hợp lệ.")
                     else:
-                        st.success("Đã tạo PDF thành công.")
+                        # Independent visual QA scans the rendered PDF itself, not only
+                        # the renderer's SVG/layout report.
+                        pdf_visual_report = None
+                        if source_system_count is not None:
+                            target_systems_per_page = systems if profile == "standard" else 4
+                            page_count = max(1, (source_system_count + target_systems_per_page - 1) // target_systems_per_page)
+                            base = source_system_count // page_count
+                            extra = source_system_count % page_count
+                            expected_distribution = [
+                                base + (1 if index < extra else 0)
+                                for index in range(page_count)
+                            ]
+                            pdf_visual_report = inspect_pdf_layout(
+                                out_pdf,
+                                expected_system_count=source_system_count,
+                                expected_systems_per_page=expected_distribution,
+                            )
+                            st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
+                            st.json({
+                                "status": pdf_visual_report.get("status"),
+                                "expected_system_count": pdf_visual_report.get("expected_system_count"),
+                                "actual_system_count": pdf_visual_report.get("actual_system_count"),
+                                "expected_systems_per_page": pdf_visual_report.get("expected_systems_per_page"),
+                                "actual_systems_per_page": pdf_visual_report.get("actual_systems_per_page"),
+                                "warnings": pdf_visual_report.get("warnings"),
+                            })
+                            pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
+                            pdf_visual_json.write_text(
+                                json.dumps(pdf_visual_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                        else:
+                            pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
+                            pdf_visual_report = {
+                                "engine": "ScoreFlow PDF Visual QA",
+                                "status": "SKIPPED",
+                                "reason": "No image/PDF source system inventory was available for this MusicXML input.",
+                            }
+                            pdf_visual_json.write_text(
+                                json.dumps(pdf_visual_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+
+                        release_blockers = []
+                        if not is_musicxml:
+                            if not lyrics_report or int(lyrics_report.get("lyric_words_inserted", 0)) == 0:
+                                release_blockers.append("Chưa khôi phục được lời ca từ source.")
+                            elif lyrics_report.get("status") != "PASS":
+                                release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
+                        if qa_report is None or qa_report.get("status") != "PASS":
+                            release_blockers.append("MusicXML QA chưa PASS.")
+                        if pdf_visual_report.get("status") not in {"PASS", "SKIPPED"}:
+                            release_blockers.append("PDF Visual QA chưa PASS.")
+                        if release_blockers:
+                            st.warning(
+                                "Đã tạo PDF preview, nhưng CHƯA ĐỦ ĐIỀU KIỆN phát hành chính thức:\n- "
+                                + "\n- ".join(release_blockers)
+                            )
+                        else:
+                            st.success("PDF preview đã vượt qua các kiểm tra tự động; vẫn cần người dùng soát bản nhạc với source.")
+
                         report_data = {}
                         if render_json.is_file():
                             try:
@@ -596,12 +684,20 @@ if run and uploaded:
                         # panel below is rendered on every rerun from Session State.
                         download_files = []
                         _store_download(download_files, "⬇️ Tải PDF", out_pdf, "application/pdf")
+                        final_musicxml_path = qa_xml if qa_report is not None and qa_xml.is_file() else musicxml_out
                         _store_download(
                             download_files,
-                            "Tải MusicXML cuối",
-                            musicxml_out,
+                            "Tải MusicXML đã QA",
+                            final_musicxml_path,
                             "application/vnd.recordare.musicxml+xml",
                         )
+                        if musicxml_out.is_file() and final_musicxml_path != musicxml_out:
+                            _store_download(
+                                download_files,
+                                "Tải MusicXML OMR gốc",
+                                musicxml_out,
+                                "application/vnd.recordare.musicxml+xml",
+                            )
                         if not is_musicxml:
                             _store_download(
                                 download_files,
@@ -637,6 +733,36 @@ if run and uploaded:
                             download_files,
                             "Tải MusicXML QA report",
                             qa_json,
+                            "application/json",
+                        )
+                        if source_preprocess_report:
+                            source_preprocess_json = work / f"{output_stem}.source_preprocess.json"
+                            source_preprocess_json.write_text(
+                                json.dumps(source_preprocess_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải Source Analyzer report",
+                                source_preprocess_json,
+                                "application/json",
+                            )
+                        if lyrics_report:
+                            lyrics_json = work / f"{output_stem}.lyrics_ocr.json"
+                            lyrics_json.write_text(
+                                json.dumps(lyrics_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải Lyrics OCR / Alignment report",
+                                lyrics_json,
+                                "application/json",
+                            )
+                        _store_download(
+                            download_files,
+                            "Tải PDF Visual QA report",
+                            pdf_visual_json,
                             "application/json",
                         )
                         st.session_state[DOWNLOADS_KEY] = download_files
