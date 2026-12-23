@@ -42,7 +42,7 @@ Tài liệu chính thức: https://docs.streamlit.io/deploy/streamlit-community-
 
 ## C. Dependencies được cài tự động
 
-- `requirements.txt`: Streamlit, Score Reader, Verovio, CairoSVG, pypdf và các thư viện Python.
+- `requirements.txt`: Streamlit, Score Reader, Verovio, CairoSVG, pypdf, lxml, Partitura và music21.
 - `packages.txt`: OpenJDK 21 (đáp ứng yêu cầu Java 17+ của Score Reader), fontconfig, fonts Noto/Liberation, libcairo2 và `libgl1` (thư viện `libGL.so.1` cho OpenCV).
 - `.streamlit/config.toml`: giao diện, headless mode và giới hạn upload 50 MB.
 
@@ -61,7 +61,7 @@ Sau đó chạy thử theo thứ tự:
 2. Một file MusicXML để kiểm tra luồng bỏ qua OMR.
 3. PDF 2–4 trang để kiểm tra OMR nhiều trang.
 
-Sau mỗi lượt, kiểm tra OMR JSON, MusicXML, PDF và render report. Không tự động chấp nhận score OMR nếu có timing review, clef inference, duration fallback hoặc lyric warning.
+Sau mỗi lượt, kiểm tra OMR JSON, MusicXML, MusicXML QA JSON, PDF và render report. MusicXML QA không thay thế việc soát từng nốt với bản gốc. Không tự động chấp nhận score OMR nếu có timing review, clef inference, duration fallback hoặc lyric warning.
 
 ## E. Giới hạn của Community Cloud
 
