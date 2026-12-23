@@ -348,6 +348,47 @@ def _append_lyric(note: etree._Element, text: str, number: int) -> bool:
     return True
 
 
+def _add_spatial_lyric_extenders(
+    start_note: etree._Element,
+    continuation_notes: list[etree._Element],
+    number: int,
+) -> int:
+    """Extend one OCR syllable over intervening pitched notes in the same system."""
+    if not continuation_notes:
+        return 0
+    lyrics = [
+        node for node in start_note
+        if _local(node) == "lyric"
+        and (node.get("number") or "1") == str(number)
+        and _text(_first(node, "text"))
+    ]
+    if not lyrics:
+        return 0
+    start_lyric = lyrics[-1]
+    if not any(_local(child) == "extend" for child in start_lyric):
+        namespace = etree.QName(start_lyric).namespace
+        tag = f"{{{namespace}}}extend" if namespace else "extend"
+        start_lyric.append(etree.Element(tag, type="start"))
+
+    added = 0
+    for index, note in enumerate(continuation_notes):
+        if _first(note, "rest") is not None:
+            break
+        if any(
+            _local(node) == "lyric" and (node.get("number") or "1") == str(number)
+            for node in note
+        ):
+            continue
+        namespace = etree.QName(note).namespace
+        tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
+        lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
+        is_last = index == len(continuation_notes) - 1
+        etree.SubElement(lyric, tag("extend"), type="stop" if is_last else "continue")
+        note.insert(len(note), lyric)
+        added += 1
+    return added
+
+
 def _tie_types(note: etree._Element) -> set[str]:
     result = {child.get("type", "") for child in note if _local(child) == "tie"}
     for item in [child for child in note if _local(child) == "notations"]:
@@ -381,8 +422,14 @@ def _add_tie_extenders(part: etree._Element, note: etree._Element, number: int) 
         return 0
     namespace = etree.QName(note).namespace
     tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
-    etree.SubElement(lyrics[-1], tag("extend"), type="start")
+    if not any(_local(child) == "extend" for child in lyrics[-1]):
+        etree.SubElement(lyrics[-1], tag("extend"), type="start")
     for index, continuation in enumerate(chain):
+        if any(
+            _local(node) == "lyric" and (node.get("number") or "1") == str(number)
+            for node in continuation
+        ):
+            continue
         lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
         etree.SubElement(lyric, tag("extend"), type="stop" if index == len(chain) - 1 else "continue")
         continuation.insert(len(continuation), lyric)
@@ -485,6 +532,7 @@ def recover_lyrics_from_source(
                 words = [word for word in words if word["confidence"] >= min_confidence]
                 cursor = 0
                 matches = []
+                matched_anchors = []
                 unaligned = []
                 for word in sorted(words, key=lambda item: item["x"]):
                     if cursor >= len(anchors):
@@ -504,8 +552,30 @@ def recover_lyrics_from_source(
                             "confidence": round(word["confidence"], 1),
                         })
                     matches.append(word["text"])
+                    matched_anchors.append({
+                        "anchor_index": index,
+                        "anchor": anchor,
+                        "word": word["text"],
+                    })
                     section_measures[verse].update(measure_numbers)
                     cursor = index + 1
+                # If two recognized syllables are separated by one or more
+                # unmatched noteheads in the same source system, treat those
+                # intervening pitched notes as a melisma for the preceding
+                # syllable. Rests are never crossed or fabricated.
+                for left_match, right_match in zip(matched_anchors, matched_anchors[1:]):
+                    left_index = left_match["anchor_index"]
+                    right_index = right_match["anchor_index"]
+                    if right_index > left_index + 1:
+                        continuation_notes = [
+                            item["note"]
+                            for item in anchors[left_index + 1:right_index]
+                        ]
+                        extenders += _add_spatial_lyric_extenders(
+                            left_match["anchor"]["note"],
+                            continuation_notes,
+                            verse,
+                        )
                 page_unresolved += len(unaligned)
                 total_detected += len(line["words"])
                 unresolved.extend({"page": page_number, "system": system_index + 1, "verse": verse, "word": value} for value in unaligned)
