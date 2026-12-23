@@ -172,13 +172,13 @@ with st.sidebar:
         "Nhịp nguồn",
         meter_labels,
         index=0,
-        help="Score Reader 0.2.5 xuất MusicXML mặc định 4/4. Chọn nhịp in trên bản gốc để ghi đúng time signature và để QA phát hiện ô quá/thiếu nhịp. Không tự đổi duration.",
+        help="Score Reader 0.2.5 mặc định ghi 4/4 nếu để Auto. Hãy chọn đúng nhịp in trên source (ví dụ bài Hồng Ân Chúa là 2/4). Thiết lập này chỉ sửa time signature; không kéo giãn hoặc thay đổi duration nốt.",
     )
     source_meter = None if source_meter_label.startswith("Auto") else tuple(
         int(value) for value in source_meter_label.split("-")
     )
     key_options = {
-        "Auto / C major (0)": 0,
+        "Auto / giữ nguyên mặc định OMR": 0,
         "1 flat / F major–D minor (-1)": -1,
         "2 flats / Bb major–G minor (-2)": -2,
         "3 flats / Eb major–C minor (-3)": -3,
@@ -193,9 +193,13 @@ with st.sidebar:
         "Hóa biểu nguồn",
         list(key_options),
         index=0,
-        help="Chọn số dấu thăng/giáng ở đầu khuông. Điều này thay đổi key signature được ghi vào MusicXML, không tự sửa cao độ.",
+        help="Chọn số dấu thăng/giáng ở đầu khuông. Auto không ép C major; nó giữ key signature do OMR tạo. Ví dụ source Hồng Ân Chúa có 1 dấu giáng. Override chỉ ghi key signature, không tự đổi cao độ.",
     )
     source_key_fifths = None if source_key_label.startswith("Auto") else key_options[source_key_label]
+    if source_meter is None:
+        st.warning("Nhịp đang để Auto (Score Reader mặc định 4/4). Hãy xác nhận nhịp từ bản gốc trước khi chạy.")
+    if source_key_fifths is None:
+        st.caption("Hóa biểu Auto: giữ nguyên dữ liệu OMR; không tự ép C major.")
     if OMR_STATUS.get("available"):
         st.success(
             f"Score Reader {OMR_STATUS.get('package_version')} · "
@@ -458,6 +462,8 @@ if run and uploaded:
                         st.write("**Lyrics OCR / Note Alignment**")
                         st.json({
                             "status": lyrics_report.get("status"),
+                            "title": lyrics_report.get("title"),
+                            "composer": lyrics_report.get("composer"),
                             "lyric_words_detected": lyrics_report.get("lyric_words_detected"),
                             "lyric_words_inserted": lyrics_report.get("lyric_words_inserted"),
                             "alignment_ratio": lyrics_report.get("alignment_ratio"),
