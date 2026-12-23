@@ -469,6 +469,7 @@ def recover_lyrics_from_source(
 
     insertions, unresolved, page_reports = [], [], []
     section_measures: dict[int, set[int]] = defaultdict(set)
+    extenders = 0
     offset = 0
     chorus_active = False
     total_detected = total_inserted = 0
@@ -594,7 +595,6 @@ def recover_lyrics_from_source(
         })
         offset += len(regions)
 
-    extenders = 0
     for verse in sorted(section_measures):
         for note in list(part.iter()):
             if _local(note) == "note" and any(_local(child) == "lyric" and (child.get("number") or "1") == str(verse) for child in note):
