@@ -427,8 +427,11 @@ def validate_and_repair_musicxml(
     tree = _parse_xml(xml_bytes)
     root = tree.getroot()
     root_name = _local(root)
-    if root_name not in {"score-partwise", "score-timewise"}:
-        raise ValueError(f"Unsupported MusicXML root element: {root_name}")
+    if root_name != "score-partwise":
+        raise ValueError(
+            f"Unsupported MusicXML root element: {root_name}. "
+            "V2.1 currently validates score-partwise documents only; score-timewise is rejected rather than silently skipped."
+        )
 
     original_hash = _event_signature(root)
     summary: dict[str, Any] = {
@@ -689,6 +692,17 @@ def validate_and_repair_musicxml(
     error_count = sum(1 for item in warnings if item.get("severity") == "error")
     warning_count = sum(1 for item in warnings if item.get("severity") == "warning")
     info_count = sum(1 for item in warnings if item.get("severity") == "info")
+    schema_ok = schema.get("checked") is True and schema.get("valid") is True
+    parsers_ok = all(
+        result.get("available") is True and result.get("parsed") is True
+        for result in parser_checks.values()
+    )
+    status_ok = (
+        error_count == 0
+        and summary["core_music_hash_preserved"]
+        and schema_ok
+        and parsers_ok
+    )
     report: dict[str, Any] = {
         "engine": "ScoreFlow MusicXML QA",
         "engine_version": "2.1.0",
@@ -698,7 +712,7 @@ def validate_and_repair_musicxml(
         "summary": summary,
         "schema_validation": schema,
         "independent_parsers": parser_checks,
-        "status": "PASS" if error_count == 0 and summary["core_music_hash_preserved"] else "REVIEW",
+        "status": "PASS" if status_ok else "REVIEW",
         "counts": {
             "errors": error_count,
             "warnings": warning_count,
