@@ -1,35 +1,47 @@
-# ScoreFlow Community Cloud 1.6.0 · MusicXML QA Engine 2.1.0
+# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.3.0
 
-## Mục tiêu
+## V2.1 – MusicXML Intelligence
+- lxml + Partitura + music21: XML/XSD compatibility (MusicXML 3.1 XSD bundled by Partitura), parser cross-check, note type/duration, dots, tuplets, ties, accidental, measure cursor.
+- Safe note-type repair only for exact mappings; no guessed duration or pitch.
+- Hidden rests preserved and reported; no rest insertion.
 
-Giữ nguyên OMR Score Reader và renderer Verovio của package Cloud 1.6.0, đồng thời bổ sung lớp MusicXML Intelligence độc lập ở repository root.
+## V2.2 – Source Analyzer
+- Add source-preserving PDF/image preprocessing.
+- OpenCV detects staff systems and Tesseract locates text boxes.
+- Mask only the OMR copy outside notation/signature regions; retain original source for lyric OCR.
+- Record source page dimensions and system counts.
 
-## Thay đổi V2.1
+## V2.3 – Vietnamese Lyrics OCR and Alignment
+- Tesseract OCR in Vietnamese + English; filter chord-symbol rows.
+- Align words to OMR note events by source geometry and pitch order.
+- Restore title/composer from trusted embedded PDF metadata.
+- Add lyric extender start/continue/stop for tie chains and aligned melismatic note groups; never treat slur as tie.
+- Unresolved words remain in report; no fabricated lyrics.
 
-- Thêm musicxml_qa.py dùng lxml, Partitura và music21.
-- Kiểm tra XML an toàn, MusicXML 3.1 XSD (schema được Partitura đóng gói) và parse chéo bằng Partitura/music21.
-- Kiểm tra note/rest events, missing note type, note type so với duration/divisions, dots, time-modification, tie start/stop và measure cursor.
-- Safe repair: chỉ thêm type/dot khi duration hiện có ánh xạ chính xác sang giá trị chuẩn; không sửa pitch, duration, voice, ties hoặc lyrics.
-- Báo cáo QA JSON được tạo trước engraving và thêm vào khu vực tải file.
-- Bổ sung unit tests cho safe repair, duration không thể suy ra và hidden rest.
-- GitHub Actions cài Python 3.11 dependencies, kiểm tra native OpenGL, pip check, parser imports, compile và chạy QA tests.
+## Measure and accidental handling
+- UI has explicit source meter/key selection. For Hồng Ân Chúa – Fa lê, select 2/4 and one flat.
+- No automatic rest padding.
+- First/last measures of lyric-defined verse/chorus sections can be incomplete and are marked implicit, not padded.
+- Auto-merge only adjacent underfull fragments whose OMR source geometry proves they are in the same system and whose durations sum exactly to a bar. Section boundaries, hidden spacers, explicit barlines, multi-voice cursor operations block merge.
+- Redundant accidentals against the key signature or glyph/pitch conflicts are flagged, never automatically removed.
 
-## Dependencies mới
+## PDF Visual QA
+- Rasterly inspect the actual PDF with OpenCV and compare staff-system count/distribution against source.
+- Flag a mismatch in system count, systems per page, or an orphan last system.
+- PDF can be produced as a preview, but unresolved lyric/QA/layout conditions block release-ready.
 
-- lxml==6.2.1
-- partitura==1.9.0
-- music21==10.5.3 (bản ổn định hỗ trợ Python 3.11; không dùng nhánh 11 yêu cầu Python 3.12+).
+## New dependencies / OS packages
+- PyMuPDF (fitz) for PDF source rendering and metadata.
+- Tesseract OCR language data vie and eng.
+- Existing native dependencies remain: libgl1, libcairo2, OpenJDK 21.
 
-## Giới hạn có chủ đích
+## Verified CI
+- Python 3.11 / Java 21 / Ubuntu 22.04.
+- pip check, native OpenCV/libGL import, PyMuPDF imports, Tesseract language data, Python compile and unit tests.
+- Earlier full pipeline unit suite: 15/15 passed for source masking, lyric/chord classification, same-system split merge, partial bars, accidental QA and PDF visual QA.
+- New title/composer and melisma tests are added; re-run latest HEAD CI before considering this release fully verified.
 
-- Không làm tròn duration hoặc tự sửa cao độ khi thiếu bằng chứng.
-- Hidden rests không có type được giữ nguyên vì chúng có thể là spacer do OMR tạo.
-- V2.1 chưa bật PaddleOCR/VietOCR; OCR lời ca tiếng Việt và Lyric–Note Alignment là V2.2/V2.3.
-- Fix chi tiết API/font Verovio trong runtime archive sẽ là một bước riêng sau khi QA package xanh; chưa tuyên bố các warning Verovio từ log trước đã được sửa.
-
-## Deploy và kiểm thử
-
-- Chọn Python 3.11, branch main, entrypoint app.py.
-- GitHub Actions phải xanh trước khi reboot/redeploy.
-- Sau deploy thử MusicXML/MXL trực tiếp và PDF/ảnh OMR; kiểm tra file musicxml_qa.json và soát kết quả PDF với source.
-- CI xanh xác nhận cài dependencies/unit tests; không thay thế nghiệm thu OMR live trên Streamlit Cloud.
+## Remaining live acceptance
+- Full real Score Reader OMR → Vietnamese lyric OCR/alignment → MusicXML QA → Verovio/PDF on Streamlit Cloud using the Hồng Ân Chúa source.
+- Compare source's 8 systems with final PDF's raster-detected count/distribution.
+- Visually review every lyric syllable, accidental, note, tie, and section boundary before release.
