@@ -196,7 +196,9 @@ class MusicXmlQaTests(unittest.TestCase):
             source.write_text(score, encoding="utf-8")
 
             omr_json = Path(tmp) / "input.omr.json"
-            _omr_system_map(omr_json, [0.10, 0.10])
+            # Two adjacent source systems on the same page: the measure was
+            # split at a line break, not two real bars in the same system.
+            _omr_system_map(omr_json, [0.10, 0.25])
             report = validate_and_repair_musicxml(
                 source,
                 output,
@@ -304,8 +306,8 @@ class MusicXmlQaTests(unittest.TestCase):
         </note>
         """
         score = _score(note).replace(
-            "<key><fifths>0</fifths></key>",
-            "<key><fifths>-1</fifths></key>",
+            "<fifths>0</fifths>",
+            "<fifths>-1</fifths>",
         ).replace(
             "<beats>4</beats><beat-type>4</beat-type>",
             "<beats>1</beats><beat-type>4</beat-type>",
