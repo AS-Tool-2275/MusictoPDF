@@ -58,11 +58,19 @@ def _event_records(root: etree._Element) -> list[tuple[Any, ...]]:
                             _text(_child(lyric, "syllabic")),
                             tuple(
                                 (x.get("type", ""), x.get("number", "1"))
-                                for x in lyric
-                                if _local(x) == "extend"
+                                for x in lyric if _local(x) == "extend"
                             ),
                         )
                         for lyric in event if _local(lyric) == "lyric"
+                    )
+                    notation = tuple(
+                        (_local(x), etree.tostring(x, encoding="unicode"))
+                        for x in event
+                        if _local(x) in {
+                            "pitch", "unpitched", "rest", "accidental",
+                            "time-modification", "stem", "notehead", "beam",
+                            "notations", "staff", "instrument",
+                        }
                     )
                     result.append((
                         part_id, "note", pitch_value,
@@ -71,7 +79,7 @@ def _event_records(root: etree._Element) -> list[tuple[Any, ...]]:
                         _text(_child(event, "voice"), "1"),
                         _child(event, "chord") is not None,
                         _child(event, "grace") is not None,
-                        ties, lyrics,
+                        ties, notation, lyrics,
                     ))
                 elif name in {"backup", "forward"}:
                     result.append((part_id, name, _text(_child(event, "duration"))))
