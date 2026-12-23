@@ -306,7 +306,7 @@ with st.sidebar:
             "arranger": "Người đàn – ưu tiên chi tiết nốt",
             "projection": "Sân khấu – chữ lớn, ít hệ/trang",
         }[value],
-        help="Cân bằng: 11 pt, 4 hệ/trang. Người đàn: 9.8 pt, 4 hệ/trang. Sân khấu: 12.5 pt, 3 hệ/trang.",
+        help="Cân bằng: 14 pt, 4 hệ/trang. Người đàn: 12.5 pt, 4 hệ/trang. Sân khấu: 16 pt, 3 hệ/trang.",
     )
     layout_strategy = st.selectbox(
         "Dàn trang ngang",
@@ -730,9 +730,9 @@ if run and uploaded:
                             (3 if presentation_mode == "projection" else 4)
                         )
                         target_lyric_size = {
-                            "balanced": 11.0,
-                            "arranger": 9.8,
-                            "projection": 12.5,
+                            "balanced": 14.0,
+                            "arranger": 12.5,
+                            "projection": 16.0,
                         }[presentation_mode]
                         if layout_strategy == "optimized":
                             optimized_xml = work / f"{output_stem}.spacing_optimized.musicxml"
@@ -752,7 +752,7 @@ if run and uploaded:
                                         systems_per_page=target_systems_per_page,
                                         target_system_count=source_system_count if not is_musicxml else None,
                                         lyric_font_size_pt=target_lyric_size,
-                                        lyric_font_family="Noto Sans Condensed Bold",
+                                        lyric_font_family="Noto Sans Condensed",
                                         lyric_font_path=lyric_font.strip() or None,
                                     )
                                 if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
@@ -997,10 +997,14 @@ if run and uploaded:
                             release_blockers.append("MusicXML QA chưa PASS.")
                         if spacing_report is not None and spacing_report.get("status") != "PASS":
                             release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
+                        if manual_merge_report is not None and manual_merge_report.get("status") != "PASS":
+                            release_blockers.append("Manual Measure Merge còn cặp cần review.")
                         if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
                             release_blockers.append("Source System Layout Preservation chưa PASS.")
-                        if pdf_visual_report.get("status") not in {"PASS", "SKIPPED"}:
+                        if pdf_visual_report is None or pdf_visual_report.get("status") not in {"PASS", "SKIPPED"}:
                             release_blockers.append("PDF Visual QA chưa PASS.")
+                        elif pdf_visual_report.get("text_geometry_status") not in {"PASS", None}:
+                            release_blockers.append("PDF text geometry còn va chạm/khoảng cách chữ cần review.")
                         if release_blockers:
                             st.warning(
                                 "Đã tạo PDF preview, nhưng CHƯA ĐỦ ĐIỀU KIỆN phát hành chính thức:\n- "
