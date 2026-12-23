@@ -267,6 +267,74 @@ def _match_notes(
     return anchors, issues
 
 
+def _source_metadata(source_paths: list[Path]) -> tuple[str | None, str | None]:
+    """Read title/composer only from embedded PDF metadata; do not infer from OCR."""
+    for source in source_paths:
+        if source.suffix.lower() != ".pdf":
+            continue
+        try:
+            with fitz.open(source) as document:
+                metadata = document.metadata or {}
+            raw_title = (metadata.get("title") or "").strip()
+            raw_composer = (metadata.get("author") or "").strip()
+            title = re.split(r"\s+-\s+", raw_title, maxsplit=1)[0].strip(" .-") if raw_title else None
+            if title and title.lower().endswith(".pdf"):
+                title = title[:-4].strip(" .-")
+            composer = raw_composer or None
+            return title or None, composer
+        except Exception:
+            return None, None
+    return None, None
+
+
+def _add_identification(root: etree._Element, title: str | None, composer: str | None) -> None:
+    """Populate MusicXML title/composer from trusted embedded PDF metadata."""
+    namespace = etree.QName(root).namespace
+    tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
+    if title:
+        work = next((node for node in root if _local(node) == "work"), None)
+        if work is None:
+            work = etree.Element(tag("work"))
+            insert_at = next(
+                (
+                    index for index, node in enumerate(root)
+                    if _local(node) in {
+                        "movement-number", "movement-title", "identification",
+                        "defaults", "credit", "part-list", "part",
+                    }
+                ),
+                len(root),
+            )
+            root.insert(insert_at, work)
+        if _child(work, "work-title") is None:
+            etree.SubElement(work, tag("work-title")).text = title
+
+    if composer:
+        identification = next(
+            (node for node in root if _local(node) == "identification"),
+            None,
+        )
+        if identification is None:
+            identification = etree.Element(tag("identification"))
+            insert_at = next(
+                (
+                    index for index, node in enumerate(root)
+                    if _local(node) in {"defaults", "credit", "part-list", "part"}
+                ),
+                len(root),
+            )
+            root.insert(insert_at, identification)
+        if not any(
+            _local(node) == "creator" and node.get("type") == "composer"
+            for node in identification
+        ):
+            etree.SubElement(
+                identification,
+                tag("creator"),
+                type="composer",
+            ).text = composer
+
+
 def _append_lyric(note: etree._Element, text: str, number: int) -> bool:
     if any(_local(node) == "lyric" and (node.get("number") or "1") == str(number) for node in note):
         return False
@@ -341,6 +409,8 @@ def recover_lyrics_from_source(
         return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "source_omr_page_count_mismatch", "lyrics_inserted": 0}
     tree = etree.parse(str(musicxml_path), etree.XMLParser(resolve_entities=False, no_network=True))
     root = tree.getroot()
+    title, composer = _source_metadata(sources)
+    _add_identification(root, title, composer)
     parts = [node for node in root if _local(node) == "part"]
     if len(parts) != 1:
         return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "multi_part_alignment_requires_review", "lyrics_inserted": 0}
@@ -488,6 +558,8 @@ def recover_lyrics_from_source(
         "ocr_language": language,
         "source_pages": len(images),
         "omr_pages": len(pages),
+        "title": title,
+        "composer": composer,
         "lyric_words_detected": total_detected,
         "lyric_words_inserted": total_inserted,
         "lyric_text_count": lyric_text_count,
