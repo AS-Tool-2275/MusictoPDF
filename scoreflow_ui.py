@@ -27,6 +27,28 @@ from score_reader_omr import (  # noqa: E402
 
 from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
 
+def _parse_measure_numbers(raw: str) -> list[str]:
+    """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
+    values: set[str] = set()
+    for chunk in (raw or "").split(","):
+        item = chunk.strip()
+        if not item:
+            continue
+        if "-" in item:
+            left, right = (part.strip() for part in item.split("-", 1))
+            if not left.isdigit() or not right.isdigit():
+                raise ValueError(f"Invalid measure range: {item}")
+            start, end = int(left), int(right)
+            if start <= 0 or end < start or end - start > 500:
+                raise ValueError(f"Invalid measure range: {item}")
+            values.update(str(number) for number in range(start, end + 1))
+        else:
+            if not item.isdigit() or int(item) <= 0:
+                raise ValueError(f"Invalid measure number: {item}")
+            values.add(str(int(item)))
+    return sorted(values, key=int)
+
+
 try:
     from verovio_renderer import verovio_diagnostics  # noqa: E402
     VEROVIO_STATUS = verovio_diagnostics()
@@ -111,12 +133,37 @@ with st.sidebar:
         "Safe repair chỉ bổ sung note type khi suy ra chính xác; không thay đổi pitch hoặc duration."
     )
 
-    st.header("4. Tuỳ chọn engraving")
+    st.header("4. Ranh giới phiên khúc / điệp khúc")
+    enable_partial_measures = st.checkbox(
+        "Cho phép ô nhịp đầu/cuối đoạn không đủ nhịp",
+        value=False,
+        help="Chỉ chọn những ô tác giả chủ ý để thiếu nhịp. ScoreFlow sẽ đánh dấu implicit measure và không chèn nốt lặng.",
+    )
+    partial_measure_text = st.text_input(
+        "Số ô nhịp partial có chủ ý",
+        value="",
+        placeholder="Ví dụ: 1, 8, 9, 16",
+        disabled=not enable_partial_measures,
+        help="Nhập số ô nhịp cách nhau bằng dấu phẩy; hỗ trợ khoảng như 1,8-9,16.",
+    )
+    section_start_text = st.text_input(
+        "Ô nhịp bắt đầu section mới",
+        value="",
+        placeholder="Ví dụ: 9, 17, 25",
+        help="Đánh dấu đầu điệp khúc/phiên khúc mới để không gộp nhầm qua ranh giới này.",
+    )
+    auto_merge_split_measures = st.checkbox(
+        "Tự gộp hai ô liền kề nếu tổng đúng một ô",
+        value=True,
+        help="Chỉ gộp cặp một voice, duration cộng chính xác, không có hidden spacer, backup/forward, barline hoặc section break. Các trường hợp phức tạp chỉ được cảnh báo.",
+    )
+
+    st.header("5. Tuỳ chọn engraving")
     lyric_font = os.environ.get("SCOREFLOW_LYRIC_FONT", "")
     music_font = os.environ.get("NOTOMUSIC_FONT", "")
     st.caption("Cloud tự dò font hệ thống. Có thể cấu hình SCOREFLOW_LYRIC_FONT qua Secrets nếu server có font riêng được cấp phép.")
 
-    st.header("5. Trạng thái renderer")
+    st.header("6. Trạng thái renderer")
     if VEROVIO_STATUS.get("available"):
         st.success(f"Verovio {VEROVIO_STATUS.get('version')} available")
     else:
@@ -163,7 +210,25 @@ else:
     is_pdf = False
     is_images = False
 
-run = st.button("🎼 Nhận diện & tạo PDF", type="primary", disabled=not uploaded, use_container_width=True)
+try:
+    allowed_partial_measures = (
+        _parse_measure_numbers(partial_measure_text)
+        if enable_partial_measures else []
+    )
+    section_start_measures = _parse_measure_numbers(section_start_text)
+    measure_settings_valid = True
+except ValueError as exc:
+    allowed_partial_measures = []
+    section_start_measures = []
+    measure_settings_valid = False
+    st.sidebar.error(str(exc))
+
+run = st.button(
+    "🎼 Nhận diện & tạo PDF",
+    type="primary",
+    disabled=not uploaded or not measure_settings_valid,
+    use_container_width=True,
+)
 
 if run and uploaded:
     suffixes = [Path(f.name).suffix.lower() for f in uploaded]
@@ -270,6 +335,9 @@ if run and uploaded:
                             source_for_render,
                             qa_xml,
                             qa_json,
+                            allowed_partial_measures=allowed_partial_measures,
+                            section_start_measures=section_start_measures,
+                            auto_merge_split_measures=auto_merge_split_measures,
                         )
                     source_for_render = qa_xml
                     summary = qa_report.get("summary", {})
@@ -294,6 +362,7 @@ if run and uploaded:
                             "counts": counts,
                             "repairs": qa_report.get("repairs"),
                             "warnings": qa_report.get("warnings"),
+                            "timing_analysis": qa_report.get("timing_analysis"),
                         })
                 except Exception as exc:
                     st.warning(
