@@ -67,6 +67,43 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(report["summary"]["merged"], 0)
             self.assertEqual(report["rejected_pairs"][0]["reason"], "section_boundary_or_declared_partial")
 
+    def test_manual_merge_preserves_ties_and_melisma_extenders(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                "<duration>4</duration><voice>1</voice><type>quarter</type><lyric number=\"1\"><syllabic>single</syllabic><text>Con</text></lyric>",
+                "<duration>4</duration><tie type=\"start\"/><voice>1</voice><type>quarter</type><notations><tied type=\"start\"/></notations><lyric number=\"1\"><syllabic>single</syllabic><text>Con</text><extend type=\"start\"/></lyric>",
+                1,
+            ).replace(
+                "<duration>4</duration><voice>1</voice><type>quarter</type><lyric number=\"1\"><syllabic>single</syllabic><text>đi</text></lyric>",
+                "<duration>4</duration><tie type=\"stop\"/><voice>1</voice><type>quarter</type><notations><tied type=\"stop\"/></notations><lyric number=\"1\"><syllabic>single</syllabic><text>đi</text><extend type=\"stop\"/></lyric>",
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            report = apply_manual_measure_merges(source, output, [(1, 2)])
+            tree = etree.parse(str(output))
+            self.assertEqual(report["summary"]["merged"], 1)
+            self.assertTrue(report["music_event_hash_preserved"])
+            self.assertEqual(len(tree.xpath("//*[local-name()='tie']")), 2)
+            self.assertEqual(len(tree.xpath("//*[local-name()='extend']")), 2)
+            self.assertEqual(len(tree.xpath("//*[local-name()='tied']")), 2)
+
+    def test_manual_merge_rejects_second_fragment_with_time_change(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                '<measure number="2">',
+                '<measure number="2"><attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            report = apply_manual_measure_merges(source, output, [(1, 2)])
+            self.assertEqual(report["summary"]["merged"], 0)
+            self.assertGreater(report["summary"]["rejected"], 0)
+            self.assertEqual(report["events_before"], report["events_after"])
+
     def test_optimizer_reflows_without_adding_or_removing_events(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "in.musicxml"
