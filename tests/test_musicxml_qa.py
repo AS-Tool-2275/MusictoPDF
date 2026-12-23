@@ -217,7 +217,49 @@ class MusicXmlQaTests(unittest.TestCase):
             self.assertTrue(report["summary"]["core_music_hash_preserved"])
             self.assertEqual(report["status"], "PASS")
 
-    def test_different_source_systems_are_not_merged(self):
+    def test_same_system_fragments_are_not_merged_automatically(self):
+        one_quarter = """
+        <note>
+          <pitch><step>C</step><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+        </note>
+        """
+        score = _score(one_quarter).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>2</beats><beat-type>4</beat-type>",
+        )
+        score = score.replace(
+            "</measure>",
+            "</measure><measure number='2'>" + one_quarter + "</measure>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            omr_json = Path(tmp) / "input.omr.json"
+            source.write_text(score, encoding="utf-8")
+            _omr_system_map(omr_json, [0.10, 0.10])
+
+            report = validate_and_repair_musicxml(
+                source,
+                output,
+                auto_merge_split_measures=True,
+                omr_json_path=omr_json,
+            )
+            tree = etree.parse(str(output))
+
+            self.assertEqual(len(tree.xpath("//*[local-name()='measure']")), 2)
+            self.assertEqual(report["summary"]["split_measure_merges"], 0)
+            self.assertTrue(
+                any(
+                    item.get("code") == "possible-split-measure-pair"
+                    and item.get("same_source_system") is True
+                    and item.get("safe_to_merge") is False
+                    for item in report["warnings"]
+                )
+            )
+
+    def test_fragments_across_adjacent_source_systems_merge_without_rests(self):
         one_quarter = """
         <note>
           <pitch><step>C</step><octave>4</octave></pitch>
@@ -247,16 +289,56 @@ class MusicXmlQaTests(unittest.TestCase):
                 omr_json_path=omr_json,
             )
             tree = etree.parse(str(output))
+            measures = tree.xpath("//*[local-name()='measure']")
+            notes = tree.xpath("//*[local-name()='measure']/*[local-name()='note']")
+            rests = tree.xpath("//*[local-name()='measure']/*[local-name()='note'][*[local-name()='rest']]")
+
+            self.assertEqual(len(measures), 1)
+            self.assertEqual(len(notes), 2)
+            self.assertEqual(len(rests), 0)
+            self.assertEqual(report["summary"]["split_measure_merges"], 1)
+            self.assertTrue(report["summary"]["core_music_hash_preserved"])
+            self.assertEqual(report["status"], "PASS")
+
+    def test_fragments_across_different_pages_are_not_merged(self):
+        one_quarter = """
+        <note>
+          <pitch><step>C</step><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+        </note>
+        """
+        score = _score(one_quarter).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>2</beats><beat-type>4</beat-type>",
+        )
+        score = score.replace(
+            "</measure>",
+            "</measure><measure number='2'>" + one_quarter + "</measure>",
+            1,
+        )
+        two_pages = {
+            "pages": [
+                {"score": {"measures": [{"top": 0.10, "bottom": 0.15}]}},
+                {"score": {"measures": [{"top": 0.10, "bottom": 0.15}]}},
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            omr_json = Path(tmp) / "input.omr.json"
+            source.write_text(score, encoding="utf-8")
+            omr_json.write_text(json.dumps(two_pages), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(
+                source,
+                output,
+                auto_merge_split_measures=True,
+                omr_json_path=omr_json,
+            )
+            tree = etree.parse(str(output))
 
             self.assertEqual(len(tree.xpath("//*[local-name()='measure']")), 2)
             self.assertEqual(report["summary"]["split_measure_merges"], 0)
-            self.assertTrue(
-                any(
-                    item.get("code") == "possible-split-measure-pair"
-                    and item.get("same_source_system") is False
-                    for item in report["warnings"]
-                )
-            )
 
     def test_section_boundary_blocks_split_merge_and_keeps_partial_bars(self):
         one_quarter = """
@@ -284,7 +366,6 @@ class MusicXmlQaTests(unittest.TestCase):
             report = validate_and_repair_musicxml(
                 source,
                 output,
-                allowed_partial_measures=["1", "2"],
                 section_start_measures=["2"],
                 auto_merge_split_measures=True,
                 omr_json_path=omr_json,
