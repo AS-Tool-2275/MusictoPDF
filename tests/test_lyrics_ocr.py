@@ -12,6 +12,7 @@ from lyrics_ocr import (
     _is_chord_line,
     _is_lyric_line,
     _source_metadata,
+    _align_words_to_anchors,
 )
 
 
@@ -32,6 +33,27 @@ class LyricsOcrTests(unittest.TestCase):
         }
         self.assertFalse(_is_chord_line(line))
         self.assertTrue(_is_lyric_line(line))
+
+    def test_word_to_note_alignment_is_monotonic_and_uses_horizontal_geometry(self):
+        words = [
+            {"text": "Hồng", "x": 0.21, "confidence": 95},
+            {"text": "ân", "x": 0.42, "confidence": 91},
+            {"text": "Chúa", "x": 0.78, "confidence": 94},
+        ]
+        anchors = [{"x": 0.22}, {"x": 0.43}, {"x": 0.79}]
+        pairs, skipped = _align_words_to_anchors(words, anchors, 0.04)
+        self.assertEqual(pairs, [(0, 0), (1, 1), (2, 2)])
+        self.assertEqual(skipped, [])
+
+    def test_word_alignment_does_not_cross_note_order(self):
+        words = [
+            {"text": "đầu", "x": 0.25, "confidence": 90},
+            {"text": "cuối", "x": 0.75, "confidence": 90},
+        ]
+        anchors = [{"x": 0.75}, {"x": 0.25}]
+        pairs, skipped = _align_words_to_anchors(words, anchors, 0.04)
+        self.assertEqual(pairs, [])
+        self.assertEqual(skipped, [0, 1])
 
     def test_melisma_extender_uses_start_continue_stop(self):
         root = etree.fromstring(
