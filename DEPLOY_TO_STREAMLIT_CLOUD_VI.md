@@ -42,7 +42,8 @@ Tài liệu chính thức: https://docs.streamlit.io/deploy/streamlit-community-
 
 ## C. Dependencies được cài tự động
 
-- `requirements.txt`: Streamlit, Score Reader, Verovio, CairoSVG, pypdf, lxml, Partitura và music21.
+- `requirements.txt`: Streamlit, Score Reader, Verovio, CairoSVG, pypdf, PyMuPDF, lxml, Partitura và music21.
+- `packages.txt`: ngoài OpenJDK/OpenCV/Cairo còn có Tesseract language data vie và eng.
 - `packages.txt`: OpenJDK 21 (đáp ứng yêu cầu Java 17+ của Score Reader), fontconfig, fonts Noto/Liberation, libcairo2 và `libgl1` (thư viện `libGL.so.1` cho OpenCV).
 - `.streamlit/config.toml`: giao diện, headless mode và giới hạn upload 50 MB.
 
@@ -60,8 +61,11 @@ Sau đó chạy thử theo thứ tự:
 1. Một ảnh hoặc PDF một trang có bản nhạc in rõ.
 2. Một file MusicXML để kiểm tra luồng bỏ qua OMR.
 3. PDF 2–4 trang để kiểm tra OMR nhiều trang.
+4. Với bài Hồng Ân Chúa – Fa lê, chọn nhịp nguồn 2-4 và hóa biểu 1 flat; kiểm tra Source Analyzer báo 8 systems.
+5. Kiểm tra Lyrics OCR/Alignment, marker ĐK, lyric extender và file lyrics_ocr.json.
+6. Kiểm tra PDF Visual QA đối chiếu 8 source systems với số systems trên PDF thật.
 
-Sau mỗi lượt, kiểm tra OMR JSON, MusicXML, MusicXML QA JSON, PDF và render report. MusicXML QA không thay thế việc soát từng nốt với bản gốc. Không tự động chấp nhận score OMR nếu có timing review, clef inference, duration fallback hoặc lyric warning.
+Sau mỗi lượt, kiểm tra source-preprocess report, OMR JSON, Lyrics OCR report, MusicXML QA JSON, PDF Visual QA JSON, PDF và render report. MusicXML QA không thay thế việc soát từng nốt với bản gốc. Không tự động chấp nhận score OMR nếu có timing review, clef inference, duration fallback hoặc lyric warning.
 
 ## E. Giới hạn của Community Cloud
 
@@ -82,7 +86,9 @@ Nếu PDF dài, chia thành các lượt trang `1-6`, `7-12`... Nếu ứng dụ
 | Verovio không sẵn sàng | Kiểm tra `verovio==6.5.0` trong `requirements.txt`; xem Cloud logs để tìm lỗi wheel/native dependency. |
 | CairoSVG lỗi thư viện native | Kiểm tra `libcairo2` có trong `packages.txt`, sau đó Reboot/redeploy. |
 | OMR hết RAM/time limit | Chọn ít trang hơn, ảnh nguồn rõ và độ phân giải hợp lý; tránh xử lý cả tập PDF dài cùng lúc. |
-| Không thấy lời ca | Score Reader không bảo đảm OCR lyric. Bổ sung lời ca thủ công trong MusicXML rồi mới xuất PDF chính thức. |
+| Lyrics OCR không căn được lời | Kiểm tra source page mapping, words_unaligned, confidence và note alignment issues; không tự điền lời. Có thể dùng PDF preview nhưng chưa release-ready. |
+| Nhịp nguồn khác 4/4 | Chọn time signature in trên source ở sidebar; với Hồng Ân Chúa chọn 2/4. Override không thay đổi duration nốt. |
+| PDF Visual QA báo thiếu system/orphan last system | So sánh Source Analyzer report với pdf_visual_qa.json; chỉnh layout/page break trước khi phát hành. |
 
 ## G. Cập nhật app
 
