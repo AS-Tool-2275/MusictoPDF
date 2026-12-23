@@ -417,6 +417,7 @@ if run and uploaded:
                             "source_url": source_metadata_report.get("source_url"),
                             "email": source_metadata_report.get("email"),
                             "channels": source_metadata_report.get("channels"),
+                            "links": source_metadata_report.get("links"),
                             "copyright_disclaimer": source_metadata_report.get("copyright_disclaimer"),
                             "pages_processed": source_metadata_report.get("pages_processed"),
                             "warnings": source_metadata_report.get("warnings"),
