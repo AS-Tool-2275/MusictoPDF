@@ -13,14 +13,14 @@ GitHub Actions run 51279636088, commit f1b33895da4c6b6e6d0ff513d323d957ac1b7289:
 - PyMuPDF import: PASS.
 - Tesseract language data vie and eng: PASS.
 - Python compile: PASS.
-- 15/15 unit tests: PASS, including source staff detection/masking, lyric/chord filtering, exact same-system split merge, different-system non-merge, partial bars, accidental flagging, PDF 8-system distribution and orphan system detection.
+- 15/15 unit tests: PASS, including source staff detection/masking, lyric/chord filtering, exact adjacent-source-system split merge, different-system non-merge, partial bars, accidental flagging, PDF 8-system distribution and orphan system detection.
 
 A newer set of tests for title/composer metadata and lyric melisma extender start/continue/stop was added after that run; check the latest Actions run before declaring the latest HEAD fully CI-verified.
 
 ## Test coverage
 1. Source analyzer detects staff lines/systems and masks title/chord/lyric OCR boxes only on the OMR copy; original remains unchanged.
 2. Lyrics OCR separates chord-symbol rows from Vietnamese lyric candidates.
-3. MusicXML QA tests exact missing note-type repair, unrepresentable duration review, hidden rest preservation, explicit partial bars, same-system exact fragment merge, different-system non-merge, section-boundary protection, and accidental mismatch/redundancy.
+3. MusicXML QA tests exact missing note-type repair, unrepresentable duration review, hidden rest preservation, explicit partial bars, adjacent-source-system exact fragment merge, different-system non-merge, section-boundary protection, and accidental mismatch/redundancy.
 4. PDF Visual QA scans actual PDF rasters, confirms 8-system 4+4 distribution and flags an orphan last system.
 5. Lyrics OCR tests embedded title/composer metadata and melisma extender XML.
 
