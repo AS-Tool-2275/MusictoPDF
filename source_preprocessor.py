@@ -143,7 +143,7 @@ def _lyric_lanes(
     bands: list[StaffBand],
     image_height: int,
     *,
-    staff_clearance: float = 2.25,
+    staff_clearance: float = 2.75,
 ) -> list[dict[str, float]]:
     """Create lyric-only zones below each staff, stopping before next system."""
     lanes = []
