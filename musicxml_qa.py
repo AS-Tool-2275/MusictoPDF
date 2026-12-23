@@ -792,7 +792,7 @@ def _find_split_measure_candidates(
             adjacent_source_systems = False
             if left_system and right_system:
                 left_match = re.fullmatch(r"page(\d+):system(\d+)", left_system)
-                right_match = re.fullmatch(r"page(\\d+):system(\\d+)", right_system)
+                right_match = re.fullmatch(r"page(\d+):system(\d+)", right_system)
                 adjacent_source_systems = bool(
                     left_match and right_match
                     and left_match.group(1) == right_match.group(1)
