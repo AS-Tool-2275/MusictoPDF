@@ -7,7 +7,7 @@ Giữ nguyên OMR Score Reader và renderer Verovio của package Cloud 1.6.0, �
 ## Thay đổi V2.1
 
 - Thêm musicxml_qa.py dùng lxml, Partitura và music21.
-- Kiểm tra XML an toàn, MusicXML 4.0 XSD (qua schema đi kèm Partitura), và parse chéo bằng Partitura/music21.
+- Kiểm tra XML an toàn, MusicXML 3.1 XSD (schema được Partitura đóng gói) và parse chéo bằng Partitura/music21.
 - Kiểm tra note/rest events, missing note type, note type so với duration/divisions, dots, time-modification, tie start/stop và measure cursor.
 - Safe repair: chỉ thêm type/dot khi duration hiện có ánh xạ chính xác sang giá trị chuẩn; không sửa pitch, duration, voice, ties hoặc lyrics.
 - Báo cáo QA JSON được tạo trước engraving và thêm vào khu vực tải file.
