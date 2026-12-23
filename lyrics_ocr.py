@@ -651,6 +651,8 @@ def recover_lyrics_from_source(
     extenders = 0
     offset = 0
     chorus_active = False
+    # Keep the lyric row-to-verse geometry across page breaks for the same score.
+    verse_row_offsets: dict[int, float] = {}
     total_detected = total_inserted = 0
     for page_number, (image, page) in enumerate(zip(images, pages), 1):
         width, height = int(page.get("width", 0)), int(page.get("height", 0))
@@ -668,7 +670,6 @@ def recover_lyrics_from_source(
         anchors_by_measure, anchor_issues = _match_notes(score, offset, measures)
         page_systems = []
         page_unresolved = 0
-        verse_row_offsets: dict[int, float] = {}
         for system_index, system in enumerate(systems):
             lane = lyric_lanes[system_index] if system_index < len(lyric_lanes) else {}
             if not lane or lane.get("bottom", 0) <= lane.get("top", 0) + 10:
