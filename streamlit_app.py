@@ -22,6 +22,7 @@ SOURCE_PREPROCESSOR = ROOT / "source_preprocessor.py"
 LYRICS_OCR = ROOT / "lyrics_ocr.py"
 PDF_VISUAL_QA = ROOT / "pdf_visual_qa.py"
 CHORD_OCR = ROOT / "chord_ocr.py"
+SOURCE_METADATA = ROOT / "source_metadata.py"
 PARTS = [ROOT / ".runtime_bundle" / f"part{i:02d}.txt" for i in range(12)]
 
 try:
@@ -29,7 +30,7 @@ try:
         raise FileNotFoundError("scoreflow_ui.py is missing.")
     if not QA_SOURCE.is_file():
         raise FileNotFoundError("musicxml_qa.py is missing.")
-    for required in (SOURCE_PREPROCESSOR, LYRICS_OCR, PDF_VISUAL_QA, CHORD_OCR):
+    for required in (SOURCE_PREPROCESSOR, LYRICS_OCR, PDF_VISUAL_QA, CHORD_OCR, SOURCE_METADATA):
         if not required.is_file():
             raise FileNotFoundError(f"{required.name} is missing.")
     missing = [p.name for p in PARTS if not p.is_file()]
@@ -70,6 +71,7 @@ try:
     shutil.copyfile(LYRICS_OCR, package_root / "lyrics_ocr.py")
     shutil.copyfile(PDF_VISUAL_QA, package_root / "pdf_visual_qa.py")
     shutil.copyfile(CHORD_OCR, package_root / "chord_ocr.py")
+    shutil.copyfile(SOURCE_METADATA, package_root / "source_metadata.py")
     sys.path.insert(0, str(package_root / "core"))
     sys.path.insert(0, str(package_root))
     runpy.run_path(str(runtime_ui), run_name="__main__")
