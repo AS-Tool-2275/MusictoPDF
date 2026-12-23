@@ -41,7 +41,7 @@ class LyricsOcrTests(unittest.TestCase):
                 <measure number="1">
                   <note><pitch><step>C</step><octave>4</octave></pitch>
                     <duration>5040</duration><voice>1</voice>
-                    <lyric number="1"><syllabic>single</syllabic><text>Hồng</text></lyric>
+                    <lyric number="1"><syllabic>single</syllabic><text>H&#7891;ng</text></lyric>
                   </note>
                   <note><pitch><step>D</step><octave>4</octave></pitch>
                     <duration>2520</duration><voice>1</voice></note>
