@@ -143,6 +143,50 @@ def _is_lyric_token(text: str, confidence: float) -> bool:
     return False
 
 
+_CHORD_LABEL = re.compile(
+    r"^[A-G](?:[#b♭♯])?(?:maj7|M7|m7b5|ø7|dim7|dim|°|aug|sus2|sus4|min7|m7|min|m|7|6|maj|M|\+)?"
+    r"(?:/[A-G](?:[#b♭♯])?)?$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_chord_ocr_token(text: str) -> str:
+    value = (text or "").strip()
+    value = value.replace("♭", "b").replace("♯", "#")
+    # Tesseract often doubles a single capital chord root, e.g. "Cc" for C.
+    if re.fullmatch(r"([A-Ga-g])\1", value):
+        return value[0].upper()
+    if value and value[0].lower() in "abcdefg":
+        return value[0].upper() + value[1:]
+    return value
+
+
+def _is_chord_label(text: str, confidence: float) -> bool:
+    if confidence < 42.0:
+        return False
+    return bool(_CHORD_LABEL.fullmatch(_normalize_chord_ocr_token(text)))
+
+
+def _chord_lanes(bands: list[StaffBand]) -> list[dict[str, float]]:
+    """Narrow OCR-only label zones above each staff, away from lyric rows."""
+    lanes = []
+    for index, band in enumerate(bands):
+        top = band.top - 3.0 * band.spacing
+        bottom = band.top - 0.65 * band.spacing
+        if bottom > top:
+            lanes.append(
+                {
+                    "system": index + 1,
+                    "top": round(top, 2),
+                    "bottom": round(bottom, 2),
+                    "staff_top": band.top,
+                    "staff_bottom": band.bottom,
+                    "spacing": round(band.spacing, 2),
+                }
+            )
+    return lanes
+
+
 def _lyric_lanes(
     bands: list[StaffBand],
     image_height: int,
@@ -200,11 +244,14 @@ def clean_page_for_omr(
 
     boxes = _tesseract_boxes(image, language)
     lanes = _lyric_lanes(bands, image.height)
+    chord_lanes = _chord_lanes(bands)
     cleaned = image.convert("RGB").copy()
     draw = ImageDraw.Draw(cleaned)
     removed: list[dict[str, Any]] = []
+    removed_chords: list[dict[str, Any]] = []
     preserved: list[dict[str, Any]] = []
     lane_hits: list[dict[str, Any]] = []
+    chord_lane_hits: list[dict[str, Any]] = []
 
     for box in boxes:
         record = {
@@ -212,16 +259,29 @@ def clean_page_for_omr(
             for key in ("text", "confidence", "left", "top", "width", "height")
         }
         center_y = float(box["y_center"])
-        lane = next(
+        chord_lane = next(
+            (
+                candidate for candidate in chord_lanes
+                if candidate["top"] <= center_y <= candidate["bottom"]
+            ),
+            None,
+        )
+        lyric_lane = next(
             (
                 candidate for candidate in lanes
                 if candidate["top"] <= center_y <= candidate["bottom"]
             ),
             None,
         )
-        if lane is None or not _is_lyric_token(
-            str(box["text"]), float(box["confidence"])
-        ):
+        is_chord = (
+            chord_lane is not None
+            and _is_chord_label(str(box["text"]), float(box["confidence"]))
+        )
+        is_lyric = (
+            lyric_lane is not None
+            and _is_lyric_token(str(box["text"]), float(box["confidence"]))
+        )
+        if not is_chord and not is_lyric:
             preserved.append(record)
             continue
 
@@ -236,17 +296,29 @@ def clean_page_for_omr(
             int(box["top"]) + int(box["height"]) + padding_px,
         )
         draw.rectangle((left, top, right, bottom), fill="white")
-        removed.append(record)
-        lane_hits.append(
-            {
-                "system": lane["system"],
-                "text": record["text"],
-                "confidence": record["confidence"],
-                "box": [left, top, right, bottom],
-            }
-        )
+        if is_chord:
+            removed_chords.append(record)
+            chord_lane_hits.append(
+                {
+                    "system": chord_lane["system"],
+                    "text": record["text"],
+                    "normalized": _normalize_chord_ocr_token(record["text"]),
+                    "confidence": record["confidence"],
+                    "box": [left, top, right, bottom],
+                }
+            )
+        else:
+            removed.append(record)
+            lane_hits.append(
+                {
+                    "system": lyric_lane["system"],
+                    "text": record["text"],
+                    "confidence": record["confidence"],
+                    "box": [left, top, right, bottom],
+                }
+            )
 
-    status = "PASS" if removed else "REVIEW"
+    status = "PASS" if removed or removed_chords else "REVIEW"
     return cleaned, {
         "status": status,
         "staff_systems": len(bands),
@@ -256,14 +328,19 @@ def clean_page_for_omr(
         "ocr_boxes": len(boxes),
         "words_removed": len(removed),
         "removed_text_preview": [item["text"] for item in removed[:120]],
+        "chord_labels_removed": len(removed_chords),
+        "chord_text_preview": [item["text"] for item in removed_chords[:120]],
         "words_preserved": len(preserved),
-        "chord_labels_preserved": True,
+        "chord_labels_masked_for_omr": True,
+        "title_key_time_and_staff_notation_preserved": True,
         "notation_regions_modified": False,
         "masked_lyric_boxes": lane_hits,
+        "masked_chord_boxes": chord_lane_hits,
         "note": (
-            "Only confident Vietnamese/English lyric-word boxes inside the lyric lane are masked. "
-            "Chord labels, title, key/time signatures and all staff-area notation are preserved. "
-            "The original source pixels are never modified."
+            "Only confident Vietnamese/English lyric words inside lyric lanes and recognized chord symbols "
+            "inside narrow chord lanes above each staff are masked on the OMR copy. "
+            "The untouched original is used separately by Lyrics OCR and Chord OCR. "
+            "Title, clef, key/time signatures, staff lines, noteheads, ledger lines and accidentals are preserved."
         ),
     }
 
