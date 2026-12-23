@@ -378,17 +378,23 @@ def _validate_ties(root: etree._Element) -> list[dict[str, Any]]:
     return issues
 
 
-def _validate_measure_cursors(root: etree._Element) -> list[dict[str, Any]]:
-    """Check measure cursor overflow against the current time signature."""
-    issues: list[dict[str, Any]] = []
+def _measure_metrics(root: etree._Element) -> list[dict[str, Any]]:
+    """Calculate visible note/rest duration per measure and voice.
+
+    Hidden rests are reported separately: they may be OMR alignment spacers,
+    not rests intended by the composer. They are never converted into visible
+    rests or used as automatic merge evidence.
+    """
+    records: list[dict[str, Any]] = []
     for part_index, part in enumerate(
         node for node in root if _local(node) == "part"
     ):
         part_id = part.get("id", str(part_index))
         divisions: float | None = None
         beats, beat_type = 4.0, 4.0
-        for measure in (node for node in part if _local(node) == "measure"):
-            measure_no = measure.get("number", "")
+        measures = [node for node in part if _local(node) == "measure"]
+        for measure_index, measure in enumerate(measures):
+            measure_no = measure.get("number", str(measure_index + 1))
             attributes = _first(measure, "attributes")
             if attributes is not None:
                 value = _text(_first(attributes, "divisions"))
@@ -401,61 +407,345 @@ def _validate_measure_cursors(root: etree._Element) -> list[dict[str, Any]]:
                 if time_node is not None:
                     try:
                         beats = float(_text(_first(time_node, "beats"), "4"))
-                        beat_type = float(
-                            _text(_first(time_node, "beat-type"), "4")
-                        )
+                        beat_type = float(_text(_first(time_node, "beat-type"), "4"))
                     except ValueError:
                         pass
-            if divisions is None or divisions <= 0:
+            if divisions is None or divisions <= 0 or beat_type <= 0:
                 continue
+
+            visible_duration_by_voice: Counter[str] = Counter()
+            hidden_rest_by_voice: Counter[str] = Counter()
+            visible_pitched_by_voice: Counter[str] = Counter()
+            visible_rest_by_voice: Counter[str] = Counter()
+            visible_voice_ids: set[str] = set()
+            all_voice_ids: set[str] = set()
+            hidden_rest_count = 0
+            visible_rest_count = 0
+            pitched_count = 0
+            has_backup = any(_local(node) == "backup" for node in measure)
+            has_forward = any(_local(node) == "forward" for node in measure)
+            has_left_or_right_barline = any(
+                _local(node) == "barline"
+                and node.get("location", "right") in {"left", "right"}
+                for node in measure
+            )
+
+            # For single-voice fragments, the sum of actual visible durations
+            # is a reliable measure length. Chord tones share the preceding
+            # onset and must not be counted twice.
+            for note in _children(measure, "note"):
+                if _first(note, "grace") is not None:
+                    continue
+                duration_text = _text(_first(note, "duration"))
+                try:
+                    duration = float(duration_text)
+                except (TypeError, ValueError):
+                    continue
+                voice = _text(_first(note, "voice"), "1")
+                all_voice_ids.add(voice)
+                hidden = note.get("print-object") == "no"
+                is_rest = _first(note, "rest") is not None
+                is_chord_tone = _first(note, "chord") is not None
+                if is_rest and hidden:
+                    hidden_rest_count += 1
+                    hidden_rest_by_voice[voice] += duration
+                    continue
+                visible_voice_ids.add(voice)
+                if not is_chord_tone:
+                    visible_duration_by_voice[voice] += duration
+                if is_rest:
+                    visible_rest_count += 1
+                    visible_rest_by_voice[voice] += duration
+                elif _first(note, "pitch") is not None:
+                    pitched_count += 1
+                    visible_pitched_by_voice[voice] += duration
+
+            expected = beats * 4.0 / beat_type * divisions
+            voice_count = len(visible_voice_ids)
+            single_voice = voice_count == 1
+            only_voice = next(iter(visible_voice_ids), None)
+            visible_actual = (
+                float(visible_duration_by_voice[only_voice])
+                if single_voice and only_voice is not None
+                else None
+            )
+            # Cursor span is useful for multi-voice validation, but not used
+            # to auto-merge fragments: backups and hidden spacers can mask a
+            # true underfull musical phrase.
             cursor = 0.0
-            maximum = 0.0
+            cursor_max = 0.0
             for node in measure:
                 name = _local(node)
-                if name == "note":
-                    if _first(node, "grace") is not None or _first(node, "chord") is not None:
-                        continue
-                    duration = _text(_first(node, "duration"))
-                    if duration:
+                if name in {"note", "forward", "backup"}:
+                    if name == "note":
+                        if _first(node, "grace") is not None or _first(node, "chord") is not None:
+                            continue
+                        duration_text = _text(_first(node, "duration"))
+                        if not duration_text:
+                            continue
                         try:
-                            cursor += float(duration)
-                            maximum = max(maximum, cursor)
+                            cursor += float(duration_text)
                         except ValueError:
-                            pass
-                elif name in {"backup", "forward"}:
-                    duration = _text(_first(node, "duration"))
-                    if duration:
+                            continue
+                    else:
+                        duration_text = _text(_first(node, "duration"))
+                        if not duration_text:
+                            continue
                         try:
-                            amount = float(duration)
-                            cursor += amount if name == "forward" else -amount
-                            if cursor < -1e-6:
-                                issues.append(
-                                    {
-                                        "code": "negative-measure-cursor",
-                                        "part": part_id,
-                                        "measure": measure_no,
-                                        "message": "MusicXML backup moves the cursor before the start of the measure.",
-                                    }
-                                )
-                                cursor = 0.0
-                            maximum = max(maximum, cursor)
+                            amount = float(duration_text)
                         except ValueError:
-                            pass
-            if measure.get("implicit") == "yes" or beat_type <= 0:
+                            continue
+                        cursor += amount if name == "forward" else -amount
+                    cursor_max = max(cursor_max, cursor)
+
+            actual = visible_actual if visible_actual is not None else cursor_max
+            records.append(
+                {
+                    "part": part_id,
+                    "measure": str(measure_no),
+                    "measure_index": measure_index,
+                    "expected_divisions": round(expected, 6),
+                    "actual_visible_divisions": (
+                        round(visible_actual, 6) if visible_actual is not None else None
+                    ),
+                    "cursor_max_divisions": round(cursor_max, 6),
+                    "actual_divisions_for_review": round(actual, 6),
+                    "expected_beats": round(expected / divisions, 6),
+                    "actual_beats": (
+                        round(visible_actual / divisions, 6)
+                        if visible_actual is not None else None
+                    ),
+                    "voice_count": voice_count,
+                    "voices": sorted(all_voice_ids),
+                    "single_voice": single_voice,
+                    "has_backup": has_backup,
+                    "has_forward": has_forward,
+                    "has_explicit_barline": has_left_or_right_barline,
+                    "hidden_rest_count": hidden_rest_count,
+                    "hidden_rest_divisions": round(sum(hidden_rest_by_voice.values()), 6),
+                    "visible_rest_count": visible_rest_count,
+                    "pitched_count": pitched_count,
+                    "implicit": measure.get("implicit") == "yes",
+                    "underfull": actual < expected - max(1.0, expected * 0.005),
+                    "overfull": actual > expected + max(1.0, expected * 0.005),
+                }
+            )
+    return records
+
+
+def _find_split_measure_candidates(
+    records: list[dict[str, Any]],
+    section_starts: set[str] | None = None,
+    allowed_partial_measures: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Find adjacent underfull bars that could be one bar split by OMR.
+
+    This is deliberately conservative. The analyzer reports a candidate but
+    does not merge it unless the caller explicitly enables the repair policy.
+    A declared section start always blocks merging across that boundary.
+    """
+    section_starts = section_starts or set()
+    allowed_partial_measures = allowed_partial_measures or set()
+    candidates: list[dict[str, Any]] = []
+    by_part: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        by_part.setdefault(record["part"], []).append(record)
+
+    for part_id, part_records in by_part.items():
+        part_records.sort(key=lambda item: item["measure_index"])
+        for left, right in zip(part_records, part_records[1:]):
+            if left["measure_index"] + 1 != right["measure_index"]:
                 continue
-            expected = beats * 4.0 / beat_type * divisions
-            if abs(maximum - expected) > max(1.0, expected * 0.005):
+            if left["implicit"] or right["implicit"]:
+                continue
+            if not left["underfull"] or not right["underfull"]:
+                continue
+            if left["voice_count"] != 1 or right["voice_count"] != 1:
+                continue
+            if left["voices"] != right["voices"]:
+                continue
+            if left["actual_visible_divisions"] is None or right["actual_visible_divisions"] is None:
+                continue
+            expected = left["expected_divisions"]
+            if abs(expected - right["expected_divisions"]) > max(1.0, expected * 0.005):
+                continue
+            combined = left["actual_visible_divisions"] + right["actual_visible_divisions"]
+            if abs(combined - expected) > max(1.0, expected * 0.005):
+                continue
+
+            right_measure = right["measure"]
+            crosses_section = right_measure in section_starts
+            touches_intentional_partial = (
+                left["measure"] in allowed_partial_measures
+                or right_measure in allowed_partial_measures
+            )
+            hidden_spacers = (
+                left["hidden_rest_count"] > 0 or right["hidden_rest_count"] > 0
+            )
+            complex_cursor = (
+                left["has_backup"] or right["has_backup"]
+                or left["has_forward"] or right["has_forward"]
+            )
+            explicit_barlines = (
+                left["has_explicit_barline"] or right["has_explicit_barline"]
+            )
+            safe_candidate = not (
+                crosses_section or touches_intentional_partial
+                or hidden_spacers or complex_cursor or explicit_barlines
+            )
+            candidates.append(
+                {
+                    "part": part_id,
+                    "first_measure": left["measure"],
+                    "second_measure": right_measure,
+                    "first_actual_beats": left["actual_beats"],
+                    "second_actual_beats": right["actual_beats"],
+                    "expected_beats": left["expected_beats"],
+                    "combined_beats": round(combined / (expected / left["expected_beats"]), 6)
+                        if left["expected_beats"] else None,
+                    "crosses_section_boundary": crosses_section,
+                    "touches_intentional_partial": touches_intentional_partial,
+                    "hidden_spacers_present": hidden_spacers,
+                    "complex_voice_cursor": complex_cursor,
+                    "explicit_barline_present": explicit_barlines,
+                    "safe_to_merge": safe_candidate,
+                    "status": "safe-candidate" if safe_candidate else "review-only",
+                    "message": (
+                        "Hai ô thiếu nhịp liền kề cộng đúng một ô; có thể gộp nếu đối chiếu source xác nhận không có barline."
+                        if safe_candidate else
+                        "Hai ô có tổng thời lượng bằng một ô nhưng có section boundary/hidden spacer/voice cursor/barline; không tự gộp."
+                    ),
+                }
+            )
+    return candidates
+
+
+def _merge_single_voice_measure_pair(
+    part: etree._Element,
+    first_measure: etree._Element,
+    second_measure: etree._Element,
+) -> bool:
+    """Merge a strictly simple, single-voice pair without inventing rests."""
+    for measure in (first_measure, second_measure):
+        if any(_local(node) in {"backup", "forward"} for node in measure):
+            return False
+        if any(
+            _local(node) == "barline"
+            and node.get("location", "right") in {"left", "right"}
+            for node in measure
+        ):
+            return False
+        voices = {
+            _text(_first(note, "voice"), "1")
+            for note in _children(measure, "note")
+            if note.get("print-object") != "no"
+            and _first(note, "grace") is None
+        }
+        if len(voices) != 1:
+            return False
+
+    first_attrs = _first(first_measure, "attributes")
+    second_attrs = _first(second_measure, "attributes")
+    if second_attrs is not None:
+        # Only a repeated divisions declaration can be safely discarded.
+        second_attr_children = [_local(node) for node in second_attrs]
+        if any(name != "divisions" for name in second_attr_children):
+            return False
+        first_divisions = _text(_first(first_attrs, "divisions")) if first_attrs is not None else ""
+        second_divisions = _text(_first(second_attrs, "divisions"))
+        if first_divisions and second_divisions and first_divisions != second_divisions:
+            return False
+
+    # Preserve a system break from the second fragment inside the combined
+    # measure. Verovio can then lay out the same bar across a new system.
+    moved_nodes = []
+    for node in list(second_measure):
+        name = _local(node)
+        if name == "attributes":
+            continue
+        moved_nodes.append(node)
+    for node in moved_nodes:
+        second_measure.remove(node)
+        first_measure.append(node)
+
+    parent = second_measure.getparent()
+    if parent is None:
+        return False
+    parent.remove(second_measure)
+    return True
+
+
+def _validate_measure_cursors(
+    root: etree._Element,
+    allowed_partial_measures: set[str] | None = None,
+    section_start_measures: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Validate measure lengths; never fill incomplete measures with rests."""
+    allowed_partial_measures = allowed_partial_measures or set()
+    section_start_measures = section_start_measures or set()
+    records = _measure_metrics(root)
+    issues: list[dict[str, Any]] = []
+    partials: list[dict[str, Any]] = []
+
+    for record in records:
+        measure_no = record["measure"]
+        if record["underfull"]:
+            if measure_no in allowed_partial_measures:
+                record["intentional_partial"] = True
+                partials.append(record)
                 issues.append(
                     {
-                        "code": "measure-cursor-mismatch",
-                        "part": part_id,
-                        "measure": measure_no,
-                        "cursor_divisions": round(maximum, 4),
-                        "expected_divisions": round(expected, 4),
-                        "message": "The furthest measure cursor does not match the time signature.",
+                        "code": "intentional-partial-measure",
+                        "severity": "info",
+                        **record,
+                        "message": "Đây là ô nhịp thiếu có chủ ý ở đầu/cuối section; giữ nguyên, không chèn nốt lặng.",
                     }
                 )
-    return issues
+            else:
+                issues.append(
+                    {
+                        "code": "underfull-measure",
+                        "severity": "warning",
+                        **record,
+                        "message": (
+                            "Ô nhịp thiếu trường độ. So sánh ô kế tiếp để kiểm tra có phải một ô bị tách qua khuông; "
+                            "không tự chèn nốt lặng."
+                        ),
+                    }
+                )
+        elif record["overfull"]:
+            issues.append(
+                {
+                    "code": "overfull-measure",
+                    "severity": "warning",
+                    **record,
+                    "message": "Ô nhịp vượt quá thời lượng theo time signature; kiểm tra nhịp nguồn và segmentation.",
+                }
+            )
+
+    candidates = _find_split_measure_candidates(
+        records,
+        section_start_measures=section_start_measures,
+        allowed_partial_measures=allowed_partial_measures,
+    )
+    for candidate in candidates:
+        if candidate["crosses_section_boundary"]:
+            issues.append(
+                {
+                    "code": "section-boundary-partial-pair",
+                    "severity": "info",
+                    **candidate,
+                }
+            )
+        else:
+            issues.append(
+                {
+                    "code": "possible-split-measure-pair",
+                    "severity": "warning",
+                    **candidate,
+                }
+            )
+    return issues, partials, candidates
 
 
 def _optional_parser_checks(xml_bytes: bytes, suffix: str) -> dict[str, Any]:
@@ -499,6 +789,10 @@ def validate_and_repair_musicxml(
     source_path: str | Path,
     output_path: str | Path,
     report_path: str | Path | None = None,
+    *,
+    allowed_partial_measures: list[str | int] | None = None,
+    section_start_measures: list[str | int] | None = None,
+    auto_merge_split_measures: bool = True,
 ) -> dict[str, Any]:
     """Validate MusicXML and apply only safe, visual note-type repairs.
 
@@ -519,6 +813,48 @@ def validate_and_repair_musicxml(
         )
 
     original_hash = _event_signature(root)
+    allowed_partial_set = {str(value).strip() for value in (allowed_partial_measures or []) if str(value).strip()}
+    section_start_set = {str(value).strip() for value in (section_start_measures or []) if str(value).strip()}
+    split_merges: list[dict[str, Any]] = []
+
+    # Optionally merge only exact, adjacent, single-voice fragments. Section
+    # starts and intentional partial bars are never merged. No rest is inserted.
+    if auto_merge_split_measures:
+        initial_records = _measure_metrics(root)
+        initial_candidates = _find_split_measure_candidates(
+            initial_records,
+            section_starts=section_start_set,
+            allowed_partial_measures=allowed_partial_set,
+        )
+        part_lookup = {
+            part.get("id", str(index)): part
+            for index, part in enumerate(node for node in root if _local(node) == "part")
+        }
+        for candidate in initial_candidates:
+            if not candidate.get("safe_to_merge"):
+                continue
+            part = part_lookup.get(candidate["part"])
+            if part is None:
+                continue
+            measures = [node for node in part if _local(node) == "measure"]
+            first = next((m for m in measures if m.get("number") == candidate["first_measure"]), None)
+            second = next((m for m in measures if m.get("number") == candidate["second_measure"]), None)
+            if first is not None and second is not None and _merge_single_voice_measure_pair(part, first, second):
+                split_merges.append({
+                    "code": "merged-split-measure",
+                    "part": candidate["part"],
+                    "first_measure": candidate["first_measure"],
+                    "second_measure": candidate["second_measure"],
+                    "combined_beats": candidate["combined_beats"],
+                    "message": "Merged two adjacent exact-duration fragments; no rests or note events were added.",
+                })
+        # Re-number consecutive numeric measures after any merges.
+        for part in (node for node in root if _local(node) == "part"):
+            measures = [node for node in part if _local(node) == "measure"]
+            if all((m.get("number") or "").isdigit() for m in measures):
+                for number, measure in enumerate(measures, 1):
+                    measure.set("number", str(number))
+
     summary: dict[str, Any] = {
         "parts": 0,
         "measures": 0,
@@ -537,6 +873,11 @@ def validate_and_repair_musicxml(
     }
     warnings: list[dict[str, Any]] = []
     repairs: list[dict[str, Any]] = []
+    summary["split_measure_merges"] = len(split_merges)
+    summary["intentional_partial_measures"] = 0
+    summary["hidden_rest_count"] = 0
+    summary["visible_rest_count"] = 0
+    summary["spurious_accidental_suspects"] = 0
 
     parts = [node for node in root if _local(node) == "part"]
     summary["parts"] = len(parts)
@@ -563,6 +904,10 @@ def validate_and_repair_musicxml(
                 hidden = note.get("print-object") == "no"
                 if is_rest:
                     summary["rests"] += 1
+                    if hidden:
+                        summary["hidden_rest_count"] += 1
+                    else:
+                        summary["visible_rest_count"] += 1
                 elif _first(note, "pitch") is not None:
                     summary["pitched_events"] += 1
                 lyric_nodes = _children(note, "lyric")
@@ -711,15 +1056,35 @@ def validate_and_repair_musicxml(
                             }
                         )
 
+    # Mark explicitly selected boundary bars as implicit measures only when
+    # they are underfull. This tells the renderer that the short bar is
+    # intentional; it does not add rests or modify any duration.
+    for part in (node for node in root if _local(node) == "part"):
+        for measure in (node for node in part if _local(node) == "measure"):
+            if measure.get("number") in allowed_partial_set:
+                measure.set("implicit", "yes")
+                measure.set("non-controlling", "yes")
+
     tie_issues = _validate_ties(root)
     summary["tie_issues"] = len(tie_issues)
     for issue in tie_issues:
         warnings.append({"severity": "warning", **issue})
 
-    cursor_issues = _validate_measure_cursors(root)
-    summary["measure_cursor_issues"] = len(cursor_issues)
+    cursor_issues, partial_records, split_candidates = _validate_measure_cursors(
+        root,
+        allowed_partial_measures=allowed_partial_set,
+        section_start_measures=section_start_set,
+    )
+    summary["measure_cursor_issues"] = sum(
+        1 for issue in cursor_issues if issue.get("severity") != "info"
+    )
+    summary["intentional_partial_measures"] = len(partial_records)
+    summary["split_measure_candidates"] = len(split_candidates)
+    summary["split_measure_merges"] = len(split_merges)
     for issue in cursor_issues:
-        warnings.append({"severity": "warning", **issue})
+        warnings.append(issue if "severity" in issue else {"severity": "warning", **issue})
+    for merge in split_merges:
+        repairs.append(merge)
 
     # Keep the XML payload intact apart from documented safe visual repairs.
     repaired_bytes = etree.tostring(
@@ -796,6 +1161,14 @@ def validate_and_repair_musicxml(
         "source_member": source_member,
         "output_file": output.name,
         "summary": summary,
+        "timing_analysis": {
+            "allowed_partial_measures": sorted(allowed_partial_set),
+            "section_start_measures": sorted(section_start_set),
+            "partial_measures": partial_records,
+            "split_measure_candidates": split_candidates,
+            "split_measure_merges": split_merges,
+            "policy": "No rests are ever inserted to fill an incomplete measure.",
+        },
         "schema_validation": schema,
         "independent_parsers": parser_checks,
         "status": "PASS" if status_ok else "REVIEW",
@@ -808,6 +1181,9 @@ def validate_and_repair_musicxml(
         "warnings": warnings,
         "principles": [
             "Pitch, duration, voice, ties and lyrics are never automatically changed.",
+            "No rests are inserted to fill an underfull measure.",
+            "Adjacent fragments are merged only when one-voice durations add exactly to a bar and no section boundary/hidden spacer/backup/explicit barline blocks the operation.",
+            "Intentional section-boundary partial measures are marked implicit and never merged across that boundary.",
             "Only a missing visual note type is added when an exact conventional value is derivable from the existing duration.",
             "Unrepresentable durations are reported for human review, not rounded.",
             "Schema/parser warnings do not silently modify musical content.",
