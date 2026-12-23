@@ -35,6 +35,25 @@ OMR_STATUS = score_reader_diagnostics()
 MAX_OMR_PAGES = int(os.environ.get("SCOREFLOW_MAX_OMR_PAGES", "12"))
 MAX_UPLOAD_BYTES = int(os.environ.get("SCOREFLOW_MAX_UPLOAD_MB", "50")) * 1024 * 1024
 
+# Keep generated downloads in this browser session. Streamlit reruns the script
+# after normal widget interactions, while TemporaryDirectory is cleaned up.
+DOWNLOADS_KEY = "scoreflow_download_files"
+if DOWNLOADS_KEY not in st.session_state:
+    st.session_state[DOWNLOADS_KEY] = []
+
+
+def _store_download(files: list[dict], label: str, path: Path, mime: str) -> None:
+    """Copy a generated artifact into session memory before its temp folder closes."""
+    if path.is_file():
+        files.append(
+            {
+                "label": label,
+                "file_name": path.name,
+                "mime": mime,
+                "data": path.read_bytes(),
+            }
+        )
+
 st.set_page_config(page_title="ScoreFlow – Sheet Music Studio", page_icon="🎼", layout="wide")
 st.title("🎼 ScoreFlow – Sheet Music Studio")
 st.caption("Cloud edition · PDF/ảnh → Score Reader OMR → MusicXML → Verovio → PDF vector")
@@ -278,18 +297,75 @@ if run and uploaded:
                                 "renderer", "verovio_version", "pages", "systems", "systems_per_page",
                                 "noteheads", "lyrics", "all_pages_match_target_size", "music_content_hash_preserved", "warnings",
                             ] if k in report_data})
-                        st.download_button("⬇️ Tải PDF", out_pdf.read_bytes(), file_name=out_pdf.name, mime="application/pdf", use_container_width=True)
-                        st.download_button("Tải MusicXML cuối", musicxml_out.read_bytes(), file_name=musicxml_out.name, mime="application/vnd.recordare.musicxml+xml")
-                        if not is_musicxml and omr_json.is_file():
-                            st.download_button("Tải OMR recognition JSON", omr_json.read_bytes(), file_name=omr_json.name, mime="application/json")
+                        # Save bytes before TemporaryDirectory is removed. The download
+                        # panel below is rendered on every rerun from Session State.
+                        download_files = []
+                        _store_download(download_files, "⬇️ Tải PDF", out_pdf, "application/pdf")
+                        _store_download(
+                            download_files,
+                            "Tải MusicXML cuối",
+                            musicxml_out,
+                            "application/vnd.recordare.musicxml+xml",
+                        )
+                        if not is_musicxml:
+                            _store_download(
+                                download_files,
+                                "Tải OMR recognition JSON",
+                                omr_json,
+                                "application/json",
+                            )
                         if omr_report:
                             omr_report_path = work / f"{output_stem}.omr_report.json"
-                            omr_report_path.write_text(json.dumps(omr_report, ensure_ascii=False, indent=2), encoding="utf-8")
-                            st.download_button("Tải OMR report", omr_report_path.read_bytes(), file_name=omr_report_path.name, mime="application/json")
-                        if layout_json.is_file():
-                            st.download_button("Tải Layout report", layout_json.read_bytes(), file_name=layout_json.name, mime="application/json")
-                        if render_json.is_file():
-                            st.download_button("Tải Render report", render_json.read_bytes(), file_name=render_json.name, mime="application/json")
+                            omr_report_path.write_text(
+                                json.dumps(omr_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải OMR report",
+                                omr_report_path,
+                                "application/json",
+                            )
+                        _store_download(
+                            download_files,
+                            "Tải Layout report",
+                            layout_json,
+                            "application/json",
+                        )
+                        _store_download(
+                            download_files,
+                            "Tải Render report",
+                            render_json,
+                            "application/json",
+                        )
+                        st.session_state[DOWNLOADS_KEY] = download_files
+                        st.info(
+                            f"Đã lưu {len(download_files)} file đầu ra trong phiên làm việc hiện tại. "
+                            "Bạn có thể tải từng file mà không cần chạy OMR lại."
+                        )
+
+saved_downloads = st.session_state.get(DOWNLOADS_KEY, [])
+if saved_downloads:
+    st.markdown("---")
+    st.subheader("📦 File đầu ra đã tạo")
+    total_download_bytes = sum(len(item["data"]) for item in saved_downloads)
+    st.caption(
+        f"{len(saved_downloads)} file · {total_download_bytes / (1024 * 1024):.1f} MB. "
+        "File được giữ trong phiên hiện tại; refresh trang hoặc kết thúc phiên sẽ xóa bộ nhớ tạm."
+    )
+    for index, item in enumerate(saved_downloads):
+        st.download_button(
+            label=item["label"],
+            data=item["data"],
+            file_name=item["file_name"],
+            mime=item["mime"],
+            key=f"scoreflow_saved_download_{index}_{item['file_name']}",
+            on_click="ignore",
+            use_container_width=True,
+        )
+    if st.button("🗑️ Xóa các file đầu ra", key="scoreflow_clear_saved_downloads"):
+        st.session_state[DOWNLOADS_KEY] = []
+        st.rerun()
 
 st.markdown("---")
 st.markdown(
