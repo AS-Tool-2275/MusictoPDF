@@ -32,8 +32,8 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
 5. **Measure timing and section rules**
    - Không bao giờ tự thêm rest để lấp ô thiếu.
    - Ô đầu/cuối phiên khúc hoặc điệp khúc có thể được allowlist từ lyric alignment hoặc nhập thủ công; ô thiếu được đánh dấu implicit, không được padding.
-   - Hai fragment chỉ tự gộp khi liền kề, cùng source system theo OMR geometry, cùng một voice, tổng duration hiển thị khớp chính xác một bar, và không có hidden spacer, backup/forward, explicit barline hoặc section boundary.
-   - Nếu không đủ bằng chứng cùng source system thì chỉ báo REVIEW, không merge.
+   - Hai fragment chỉ tự gộp khi liền kề, thuộc hai system nguồn liền kề trên cùng trang theo OMR geometry, cùng một voice, tổng duration hiển thị khớp chính xác một bar, và không có hidden spacer, backup/forward, explicit barline hoặc section boundary.
+   - Nếu không đủ bằng chứng hai system nguồn liền kề thì chỉ báo REVIEW, không merge.
 
 6. **PDF Visual QA** (pdf_visual_qa.py)
    - Rasterize PDF đầu ra và tự đếm staff systems bằng OpenCV, độc lập với Verovio SVG/layout report.
