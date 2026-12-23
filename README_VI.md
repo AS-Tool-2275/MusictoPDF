@@ -61,6 +61,12 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
 - **PDF Visual QA 1.2:** đọc lại PDF cuối sau engraving, đếm system thật trên từng page và kiểm tra text boxes bị giao nhau, khoảng cách giữa từ quá hẹp, hoặc text vượt biên trang. Không chỉ dựa vào render report.
 - PDF chỉ đạt release-ready khi MusicXML QA, spacing optimizer và PDF Visual QA đều PASS. Các cảnh báo từ OMR vẫn cần kiểm tra với bản nguồn trước khi phát hành.
 
+## Direct Verovio renderer
+
+When Verovio is available, the Cloud UI renders the optimized MusicXML through `scoreflow_direct_verovio.py` instead of sending it through another layout engine. It sets `breaks=encoded`, reads the system/page directives written by the content-aware optimizer, and converts each Verovio SVG page to vector PDF with CairoSVG. The actual result is then checked by PDF Visual QA. If this direct renderer is bypassed, the UI marks the PDF as preview-only because a fallback renderer may reflow systems.
+
+The renderer supports an optional text-font file configured with `SCOREFLOW_LYRIC_FONT` and an optional family alias with `SCOREFLOW_LYRIC_FONT_FAMILY`. MusicXML lyric font size remains the primary size setting; Verovio does not apply a second automatic lyric-size override.
+
 ## Renderer và định dạng
 
 - Verovio 6.5.0: SVG vector → PDF.
