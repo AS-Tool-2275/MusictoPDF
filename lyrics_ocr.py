@@ -365,10 +365,6 @@ def _add_spatial_lyric_extenders(
     if not lyrics:
         return 0
     start_lyric = lyrics[-1]
-    if not any(_local(child) == "extend" for child in start_lyric):
-        namespace = etree.QName(start_lyric).namespace
-        tag = f"{{{namespace}}}extend" if namespace else "extend"
-        start_lyric.append(etree.Element(tag, type="start"))
 
     eligible = []
     for note in continuation_notes:
@@ -382,6 +378,12 @@ def _add_spatial_lyric_extenders(
             # through it, as that would overlap two syllables.
             break
         eligible.append(note)
+    if not eligible:
+        return 0
+    if not any(_local(child) == "extend" for child in start_lyric):
+        namespace = etree.QName(start_lyric).namespace
+        tag = f"{{{namespace}}}extend" if namespace else "extend"
+        start_lyric.append(etree.Element(tag, type="start"))
     added = 0
     for index, note in enumerate(eligible):
         namespace = etree.QName(note).namespace
