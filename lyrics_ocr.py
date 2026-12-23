@@ -370,20 +370,24 @@ def _add_spatial_lyric_extenders(
         tag = f"{{{namespace}}}extend" if namespace else "extend"
         start_lyric.append(etree.Element(tag, type="start"))
 
-    added = 0
-    for index, note in enumerate(continuation_notes):
+    eligible = []
+    for note in continuation_notes:
         if _first(note, "rest") is not None:
             break
         if any(
             _local(node) == "lyric" and (node.get("number") or "1") == str(number)
             for node in note
         ):
-            continue
+            # A different lyric already occupies this note; do not extend
+            # through it, as that would overlap two syllables.
+            break
+        eligible.append(note)
+    added = 0
+    for index, note in enumerate(eligible):
         namespace = etree.QName(note).namespace
         tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
         lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
-        is_last = index == len(continuation_notes) - 1
-        etree.SubElement(lyric, tag("extend"), type="stop" if is_last else "continue")
+        etree.SubElement(lyric, tag("extend"), type="stop" if index == len(eligible) - 1 else "continue")
         note.insert(len(note), lyric)
         added += 1
     return added
@@ -495,6 +499,10 @@ def recover_lyrics_from_source(
             if crop_bottom <= crop_top + 10:
                 continue
             lines = _ocr_lines(image.crop((0, crop_top, image.width, crop_bottom)), language)
+            # The section marker may be printed alone on its own line and fail
+            # the lyric-line word-count filter. Preserve it as section metadata.
+            if any(_SECTION_MARKER.match(line["text"].strip()) for line in lines):
+                chorus_active = True
             lyric_lines = [line for line in lines if _is_lyric_line(line)]
             # Restore page-relative y coordinates from crop-relative OCR.
             for line in lyric_lines:
@@ -544,7 +552,25 @@ def recover_lyrics_from_source(
                     if distance > max_alignment_distance:
                         unaligned.append(word["text"])
                         continue
-                    if _append_lyric(anchor["note"], word["text"], verse):
+                    existing_lyric = next(
+                        (
+                            node for node in anchor["note"]
+                            if _local(node) == "lyric"
+                            and (node.get("number") or "1") == str(verse)
+                        ),
+                        None,
+                    )
+                    if existing_lyric is not None:
+                        existing_text = _text(_first(existing_lyric, "text"))
+                        if unicodedata.normalize("NFC", existing_text) != unicodedata.normalize("NFC", word["text"]):
+                            # A different syllable already occupies this note.
+                            # Do not overwrite it or shift the remaining mapping.
+                            unaligned.append(word["text"])
+                            continue
+                    else:
+                        if not _append_lyric(anchor["note"], word["text"], verse):
+                            unaligned.append(word["text"])
+                            continue
                         total_inserted += 1
                         insertions.append({
                             "word": word["text"], "verse": verse,
@@ -558,7 +584,9 @@ def recover_lyrics_from_source(
                         "anchor": anchor,
                         "word": word["text"],
                     })
-                    section_measures[verse].update(measure_numbers)
+                    # Associate the section with the measure containing the
+                    # actual matched note, not every bar in the full system.
+                    section_measures[verse].add(anchor["measure"])
                     cursor = index + 1
                 # If two recognized syllables are separated by one or more
                 # unmatched noteheads in the same source system, treat those
