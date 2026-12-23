@@ -655,10 +655,84 @@ def _measure_metrics(root: etree._Element) -> list[dict[str, Any]]:
     return records
 
 
+
+def _apply_source_notation_overrides(
+    root: etree._Element,
+    time_signature: tuple[int, int] | None,
+    key_fifths: int | None,
+) -> dict[str, Any]:
+    """Apply only user-confirmed global source metadata on the first measure."""
+    applied = {"time_signature": None, "key_fifths": None}
+    if time_signature is None and key_fifths is None:
+        return applied
+    for part in (node for node in root if _local(node) == "part"):
+        measure = next((node for node in part if _local(node) == "measure"), None)
+        if measure is None:
+            continue
+        namespace = etree.QName(measure).namespace
+        tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
+        attributes = _first(measure, "attributes")
+        if attributes is None:
+            attributes = etree.Element(tag("attributes"))
+            measure.insert(0, attributes)
+        if time_signature:
+            beats, beat_type = time_signature
+            time_node = _first(attributes, "time")
+            if time_node is None:
+                time_node = etree.SubElement(attributes, tag("time"))
+            for name, value in (("beats", beats), ("beat-type", beat_type)):
+                node = _first(time_node, name)
+                if node is None:
+                    node = etree.SubElement(time_node, tag(name))
+                node.text = str(int(value))
+            applied["time_signature"] = [int(beats), int(beat_type)]
+        if key_fifths is not None:
+            key_node = _first(attributes, "key")
+            if key_node is None:
+                key_node = etree.SubElement(attributes, tag("key"))
+            fifths = _first(key_node, "fifths")
+            if fifths is None:
+                fifths = etree.SubElement(key_node, tag("fifths"))
+            fifths.text = str(int(key_fifths))
+            applied["key_fifths"] = int(key_fifths)
+    return applied
+
+
+def _omr_measure_systems(omr_json_path: str | Path | None) -> list[str] | None:
+    """Map flattened OMR measure-region indices to page/system identities."""
+    if not omr_json_path:
+        return None
+    try:
+        data = json.loads(Path(omr_json_path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    result: list[str] = []
+    for page_number, page in enumerate(data.get("pages", []), 1):
+        regions = page.get("score", {}).get("measures", [])
+        groups: list[list[int]] = []
+        for index, region in enumerate(regions):
+            top = float(region.get("top", 0))
+            average = (
+                sum(float(regions[item].get("top", 0)) for item in groups[-1]) / len(groups[-1])
+                if groups else 0.0
+            )
+            if not groups or abs(top - average) > 0.012:
+                groups.append([index])
+            else:
+                groups[-1].append(index)
+        by_index = {}
+        for system_number, group in enumerate(groups, 1):
+            for index in group:
+                by_index[index] = f"page{page_number}:system{system_number}"
+        result.extend(by_index[index] for index in range(len(regions)))
+    return result
+
+
 def _find_split_measure_candidates(
     records: list[dict[str, Any]],
     section_starts: set[str] | None = None,
     allowed_partial_measures: set[str] | None = None,
+    measure_systems: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Find adjacent underfull bars that could be one bar split by OMR.
 
@@ -704,6 +778,17 @@ def _find_split_measure_candidates(
             hidden_spacers = (
                 left["hidden_rest_count"] > 0 or right["hidden_rest_count"] > 0
             )
+            left_system = (
+                measure_systems[left["measure_index"]]
+                if measure_systems is not None and left["measure_index"] < len(measure_systems)
+                else None
+            )
+            right_system = (
+                measure_systems[right["measure_index"]]
+                if measure_systems is not None and right["measure_index"] < len(measure_systems)
+                else None
+            )
+            same_source_system = left_system is not None and left_system == right_system
             complex_cursor = (
                 left["has_backup"] or right["has_backup"]
                 or left["has_forward"] or right["has_forward"]
@@ -711,9 +796,12 @@ def _find_split_measure_candidates(
             explicit_barlines = (
                 left["has_explicit_barline"] or right["has_explicit_barline"]
             )
-            safe_candidate = not (
-                crosses_section or touches_intentional_partial
-                or hidden_spacers or complex_cursor or explicit_barlines
+            safe_candidate = (
+                same_source_system
+                and not (
+                    crosses_section or touches_intentional_partial
+                    or hidden_spacers or complex_cursor or explicit_barlines
+                )
             )
             candidates.append(
                 {
@@ -727,15 +815,21 @@ def _find_split_measure_candidates(
                         if left["expected_beats"] else None,
                     "crosses_section_boundary": crosses_section,
                     "touches_intentional_partial": touches_intentional_partial,
+                    "same_source_system": same_source_system,
+                    "source_system": left_system,
                     "hidden_spacers_present": hidden_spacers,
                     "complex_voice_cursor": complex_cursor,
                     "explicit_barline_present": explicit_barlines,
                     "safe_to_merge": safe_candidate,
                     "status": "safe-candidate" if safe_candidate else "review-only",
                     "message": (
-                        "Hai ô thiếu nhịp liền kề cộng đúng một ô; có thể gộp nếu đối chiếu source xác nhận không có barline."
+                        "Hai ô thiếu nhịp liền kề trong cùng system cộng đúng một ô; đủ điều kiện gộp an toàn."
                         if safe_candidate else
-                        "Hai ô có tổng thời lượng bằng một ô nhưng có section boundary/hidden spacer/voice cursor/barline; không tự gộp."
+                        (
+                            "Không gộp: không chứng minh được cùng system nguồn."
+                            if not same_source_system else
+                            "Không gộp: section boundary, intentional partial, hidden spacer, voice cursor hoặc explicit barline."
+                        )
                     ),
                 }
             )
@@ -915,6 +1009,9 @@ def validate_and_repair_musicxml(
     allowed_partial_measures: list[str | int] | None = None,
     section_start_measures: list[str | int] | None = None,
     auto_merge_split_measures: bool = True,
+    omr_json_path: str | Path | None = None,
+    time_signature_override: tuple[int, int] | None = None,
+    key_fifths_override: int | None = None,
 ) -> dict[str, Any]:
     """Validate MusicXML and apply only safe, visual note-type repairs.
 
@@ -934,6 +1031,11 @@ def validate_and_repair_musicxml(
             "V2.1 currently validates score-partwise documents only; score-timewise is rejected rather than silently skipped."
         )
 
+    source_overrides = _apply_source_notation_overrides(
+        root,
+        time_signature_override,
+        key_fifths_override,
+    )
     original_hash = _event_signature(root)
     allowed_partial_set = {str(value).strip() for value in (allowed_partial_measures or []) if str(value).strip()}
     section_start_set = {str(value).strip() for value in (section_start_measures or []) if str(value).strip()}
@@ -943,10 +1045,12 @@ def validate_and_repair_musicxml(
     # starts and intentional partial bars are never merged. No rest is inserted.
     if auto_merge_split_measures:
         initial_records = _measure_metrics(root)
+        measure_systems = _omr_measure_systems(omr_json_path)
         initial_candidates = _find_split_measure_candidates(
             initial_records,
             section_starts=section_start_set,
             allowed_partial_measures=allowed_partial_set,
+            measure_systems=measure_systems,
         )
         part_lookup = {
             part.get("id", str(index)): part
@@ -1293,13 +1397,15 @@ def validate_and_repair_musicxml(
         "source_member": source_member,
         "output_file": output.name,
         "summary": summary,
+        "source_notation_overrides": source_overrides,
         "timing_analysis": {
             "allowed_partial_measures": sorted(allowed_partial_set),
             "section_start_measures": sorted(section_start_set),
             "partial_measures": partial_records,
             "split_measure_candidates": split_candidates,
             "split_measure_merges": split_merges,
-            "policy": "No rests are ever inserted to fill an incomplete measure.",
+            "source_omr_system_map_available": bool(omr_json_path and measure_systems is not None),
+            "policy": "No rests are ever inserted to fill an incomplete measure. Auto-merge is allowed only for exact adjacent fragments within one OMR system and outside verse/chorus boundaries.",
         },
         "schema_validation": schema,
         "independent_parsers": parser_checks,
