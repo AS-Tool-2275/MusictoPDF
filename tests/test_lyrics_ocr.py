@@ -45,15 +45,16 @@ class LyricsOcrTests(unittest.TestCase):
         self.assertEqual(pairs, [(0, 0), (1, 1), (2, 2)])
         self.assertEqual(skipped, [])
 
-    def test_word_alignment_does_not_cross_note_order(self):
+    def test_word_alignment_preserves_source_order_when_notes_are_skipped(self):
         words = [
             {"text": "đầu", "x": 0.25, "confidence": 90},
+            {"text": "giữa", "x": 0.50, "confidence": 35},
             {"text": "cuối", "x": 0.75, "confidence": 90},
         ]
-        anchors = [{"x": 0.75}, {"x": 0.25}]
+        anchors = [{"x": 0.26}, {"x": 0.74}]
         pairs, skipped = _align_words_to_anchors(words, anchors, 0.04)
-        self.assertEqual(pairs, [])
-        self.assertEqual(skipped, [0, 1])
+        self.assertEqual(pairs, [(0, 0), (2, 1)])
+        self.assertEqual(skipped, [1])
 
     def test_melisma_extender_uses_start_continue_stop(self):
         root = etree.fromstring(
