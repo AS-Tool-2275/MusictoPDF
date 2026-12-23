@@ -87,7 +87,7 @@ def _tesseract_boxes(image: Image.Image, language: str = "vie+eng") -> list[dict
         path = Path(td) / "page.png"
         image.convert("RGB").save(path, format="PNG")
         proc = subprocess.run(
-            ["tesseract", str(path), "stdout", "-l", language, "--psm", "11", "tsv"],
+            ["tesseract", str(path), "stdout", "-l", language, "--psm", "6", "tsv"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
         )
     if proc.returncode:
@@ -123,56 +123,137 @@ def _tesseract_boxes(image: Image.Image, language: str = "vie+eng") -> list[dict
     return boxes
 
 
+def _is_lyric_token(text: str, confidence: float) -> bool:
+    """Conservative Vietnamese word filter; never treat music symbols as text."""
+    import unicodedata
+
+    value = unicodedata.normalize("NFC", (text or "").strip())
+    letters = [char for char in value if char.isalpha()]
+    if len(letters) >= 2:
+        return confidence >= 42.0
+    if len(letters) == 1:
+        # One-letter Vietnamese syllables such as "ơ", "à" are possible.
+        # Plain ASCII A-G can be a chord label or a mistaken note symbol.
+        accented = any(ord(char) > 127 for char in letters)
+        return accented and confidence >= 72.0
+    return False
+
+
+def _lyric_lanes(
+    bands: list[StaffBand],
+    image_height: int,
+    *,
+    staff_clearance: float = 2.25,
+) -> list[dict[str, float]]:
+    """Create lyric-only zones below each staff, stopping before next system."""
+    lanes = []
+    for index, band in enumerate(bands):
+        top = band.bottom + staff_clearance * band.spacing
+        next_top = bands[index + 1].top if index + 1 < len(bands) else image_height
+        bottom = next_top - staff_clearance * band.spacing
+        if bottom > top:
+            lanes.append(
+                {
+                    "system": index + 1,
+                    "top": round(top, 2),
+                    "bottom": round(bottom, 2),
+                    "staff_top": band.top,
+                    "staff_bottom": band.bottom,
+                    "spacing": round(band.spacing, 2),
+                }
+            )
+    return lanes
+
+
 def clean_page_for_omr(
     image: Image.Image,
     *,
     language: str = "vie+eng",
-    padding_px: int = 2,
+    padding_px: int = 1,
 ) -> tuple[Image.Image, dict[str, Any]]:
-    """Keep notation/key/time signature; mask title, chord labels and lyrics."""
+    """Mask only confident lyric words in lyric lanes; preserve notation/chords.
+
+    The OMR copy has exactly the same dimensions as the original. No OCR box
+    above/on the staff is erased: this preserves chord symbols, key/time
+    signatures, noteheads, ledger lines, stems, accidentals and articulations.
+    The original page remains untouched and is separately used for lyric OCR.
+    """
     bands = detect_staff_bands(image)
     if not bands:
         return image.convert("RGB"), {
-            "status": "SKIPPED", "reason": "no_staff_system_detected",
-            "staff_systems": 0, "words_removed": 0,
+            "status": "SKIPPED",
+            "reason": "no_staff_system_detected",
+            "staff_systems": 0,
+            "words_removed": 0,
         }
+
     boxes = _tesseract_boxes(image, language)
+    lanes = _lyric_lanes(bands, image.height)
     cleaned = image.convert("RGB").copy()
     draw = ImageDraw.Draw(cleaned)
-    removed, preserved = [], []
-    # The left signature gutter contains clef, key and time signature.
-    signature_gutter = image.width * 0.19
+    removed: list[dict[str, Any]] = []
+    preserved: list[dict[str, Any]] = []
+    lane_hits: list[dict[str, Any]] = []
+
     for box in boxes:
-        cx, cy = box["x_center"], box["y_center"]
-        in_staff_core = any(
-            band.top - 0.10 * band.spacing <= cy <= band.bottom + 0.10 * band.spacing
-            for band in bands
+        record = {
+            key: box[key]
+            for key in ("text", "confidence", "left", "top", "width", "height")
+        }
+        center_y = float(box["y_center"])
+        lane = next(
+            (
+                candidate for candidate in lanes
+                if candidate["top"] <= center_y <= candidate["bottom"]
+            ),
+            None,
         )
-        in_signature_gutter = cx <= signature_gutter and any(
-            band.top - 0.65 * band.spacing <= cy <= band.bottom + 0.35 * band.spacing
-            for band in bands
-        )
-        record = {k: box[k] for k in ("text", "confidence", "left", "top", "width", "height")}
-        if in_staff_core or in_signature_gutter:
+        if lane is None or not _is_lyric_token(
+            str(box["text"]), float(box["confidence"])
+        ):
             preserved.append(record)
             continue
-        left = max(0, box["left"] - padding_px)
-        top = max(0, box["top"] - padding_px)
-        right = min(image.width - 1, box["left"] + box["width"] + padding_px)
-        bottom = min(image.height - 1, box["top"] + box["height"] + padding_px)
+
+        left = max(0, int(box["left"]) - padding_px)
+        top = max(0, int(box["top"]) - padding_px)
+        right = min(
+            image.width - 1,
+            int(box["left"]) + int(box["width"]) + padding_px,
+        )
+        bottom = min(
+            image.height - 1,
+            int(box["top"]) + int(box["height"]) + padding_px,
+        )
         draw.rectangle((left, top, right, bottom), fill="white")
         removed.append(record)
+        lane_hits.append(
+            {
+                "system": lane["system"],
+                "text": record["text"],
+                "confidence": record["confidence"],
+                "box": [left, top, right, bottom],
+            }
+        )
 
+    status = "PASS" if removed else "REVIEW"
     return cleaned, {
-        "status": "PASS" if removed else "REVIEW",
+        "status": status,
         "staff_systems": len(bands),
         "staff_bands": [asdict(band) for band in bands],
+        "lyric_lanes": lanes,
         "ocr_language": language,
         "ocr_boxes": len(boxes),
         "words_removed": len(removed),
         "removed_text_preview": [item["text"] for item in removed[:120]],
-        "words_preserved_near_staff": len(preserved),
-        "note": "Chord/lyric/title text is masked only on OMR copies. Original page remains unchanged for lyric OCR.",
+        "words_preserved": len(preserved),
+        "chord_labels_preserved": True,
+        "notation_regions_modified": False,
+        "masked_lyric_boxes": lane_hits,
+        "note": (
+            "Only confident Vietnamese/English lyric-word boxes inside the lyric lane are masked. "
+            "Chord labels, title, key/time signatures and all staff-area notation are preserved. "
+            "The original source pixels are never modified."
+        ),
     }
 
 
