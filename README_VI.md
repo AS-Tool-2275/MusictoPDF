@@ -8,7 +8,8 @@ Bản đóng gói dành riêng cho **Streamlit Community Cloud**. Giải nén n�
 - **Verovio 6.5.0**: engraving MusicXML thành SVG vector.
 - **CairoSVG + pypdf**: ghép các trang SVG thành PDF vector.
 - **Python Vector**: fallback cho Format 2027/Standard khi Verovio không sẵn sàng.
-- **Java 17+**: runtime tối thiểu cho Score Reader. Streamlit Cloud trên Debian 13 Trixie cài OpenJDK 21 qua `packages.txt` để tương thích kho package hiện tại.
+- **Java 17+**: runtime tối thiểu cho Score Reader. Streamlit Cloud cài OpenJDK 21 qua `packages.txt`.
+- **OpenCV native dependency**: `libgl1` trong `packages.txt` cung cấp `libGL.so.1` cho OpenCV trên Linux Cloud.
 
 Không cần Audiveris hoặc MuseScore. Giao diện Cloud không cung cấp LilyPond/MuseScore CLI.
 
