@@ -38,8 +38,6 @@ MAX_UPLOAD_BYTES = int(os.environ.get("SCOREFLOW_MAX_UPLOAD_MB", "50")) * 1024 *
 # Keep generated downloads in this browser session. Streamlit reruns the script
 # after normal widget interactions, while TemporaryDirectory is cleaned up.
 DOWNLOADS_KEY = "scoreflow_download_files"
-if DOWNLOADS_KEY not in st.session_state:
-    st.session_state[DOWNLOADS_KEY] = []
 
 
 def _store_download(files: list[dict], label: str, path: Path, mime: str) -> None:
@@ -54,7 +52,10 @@ def _store_download(files: list[dict], label: str, path: Path, mime: str) -> Non
             }
         )
 
+
 st.set_page_config(page_title="ScoreFlow – Sheet Music Studio", page_icon="🎼", layout="wide")
+if DOWNLOADS_KEY not in st.session_state:
+    st.session_state[DOWNLOADS_KEY] = []
 st.title("🎼 ScoreFlow – Sheet Music Studio")
 st.caption("Cloud edition · PDF/ảnh → Score Reader OMR → MusicXML → Verovio → PDF vector")
 st.caption(f"Giới hạn Cloud mặc định: {MAX_UPLOAD_BYTES // (1024 * 1024)} MB tổng upload/lượt · tối đa {MAX_OMR_PAGES} trang OMR mỗi lượt.")
