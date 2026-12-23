@@ -28,6 +28,7 @@ from score_reader_omr import (  # noqa: E402
 from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
 from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
 from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
+from chord_ocr import recover_chords_from_source  # noqa: E402
 from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
@@ -368,6 +369,7 @@ if run and uploaded:
             omr_report = None
             source_preprocess_report = None
             lyrics_report = None
+            chords_report = None
             source_for_render: Path
             source_system_count: int | None = None
             source_systems_per_page: list[int] | None = None
@@ -499,7 +501,44 @@ if run and uploaded:
                         source_for_render = musicxml_out
                         st.warning(f"Lyrics OCR chưa hoàn tất: {type(lyric_exc).__name__}: {lyric_exc}")
 
-                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer và Lyrics OCR đã chạy.")
+                    chords_musicxml = work / f"{output_stem}.chords.musicxml"
+                    chords_json = work / f"{output_stem}.chord_ocr.json"
+                    try:
+                        with st.spinner("Đang OCR hợp âm trên vùng phía trên từng khuông và gắn vào MusicXML..."):
+                            chords_report = recover_chords_from_source(
+                                lyric_sources,
+                                omr_json,
+                                source_for_render,
+                                chords_musicxml,
+                                chords_json,
+                                selected_pdf_pages=source_preprocess_report.get("lyric_source_pdf_pages"),
+                                language="vie+eng",
+                                dpi=300,
+                            )
+                        if chords_musicxml.is_file():
+                            source_for_render = chords_musicxml
+                        st.write("**Chord OCR / Harmony Reconstruction**")
+                        st.json({
+                            "status": chords_report.get("status"),
+                            "chords_detected": chords_report.get("chords_detected"),
+                            "chords_inserted": chords_report.get("chords_inserted"),
+                            "unresolved": chords_report.get("unresolved"),
+                            "error": chords_report.get("error"),
+                        })
+                        if chords_report.get("status") == "REVIEW":
+                            st.warning("Một số hợp âm chưa parse/map chắc chắn. Các mục này được giữ trong Chord OCR report và không tự suy diễn.")
+                    except Exception as chord_exc:
+                        chords_report = {
+                            "engine": "ScoreFlow Chord OCR",
+                            "status": "REVIEW",
+                            "error": f"{type(chord_exc).__name__}: {chord_exc}",
+                            "chords_detected": 0,
+                            "chords_inserted": 0,
+                            "unresolved": [],
+                        }
+                        st.warning(f"Chord OCR chưa hoàn tất: {type(chord_exc).__name__}: {chord_exc}")
+
+                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Lyrics OCR và Chord OCR đã chạy.")
                     st.json({k: omr_report.get(k) for k in [
                         "engine", "engine_version", "pages", "measures", "events",
                         "lyric_elements", "lyric_text_count", "lyrics_detected",
@@ -764,6 +803,13 @@ if run and uploaded:
                             qa_json,
                             "application/json",
                         )
+                        if chords_report is not None and chords_json.is_file():
+                            _store_download(
+                                download_files,
+                                "Tải Chord OCR report",
+                                chords_json,
+                                "application/json",
+                            )
                         if source_preprocess_report:
                             source_preprocess_json = work / f"{output_stem}.source_preprocess.json"
                             source_preprocess_json.write_text(
