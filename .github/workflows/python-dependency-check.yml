@@ -80,59 +80,35 @@ jobs:
         run: |
           python - <<'PY'
           import base64
-          import io
-          import re
-          import zipfile
-          from pathlib import Path
-
-          parts = [Path(f".runtime_bundle/part{i:02d}.txt").read_text().strip() for i in range(12)]
-          archive = zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(parts), validate=True)))
-          matches = [n for n in archive.namelist() if n.endswith("score_reader_omr.py")]
-          if not matches:
-              raise SystemExit("score_reader_omr.py not found in runtime bundle")
-          source = archive.read(matches[0]).decode("utf-8", errors="replace")
-          print("RUNTIME_MODULE:", matches[0])
-          for name in ("recognize_to_musicxml", "writtenAccidental", "initialMeter", "initial_meter", "hidden", "rest"):
-              positions = [m.start() for m in re.finditer(re.escape(name), source, re.IGNORECASE)]
-              print(f"\n### {name}: {len(positions)} occurrence(s)")
-              for pos in positions[:3]:
-                  print(source[max(0, pos-700):min(len(source), pos+1200)])
-          PY
-
-
-      - name: Dump pinned runtime measure and accidental logic
-        run: |
-          python - <<'PY'
-          import ast
-          import base64
+          import importlib
+          import inspect
           import io
           import zipfile
           from pathlib import Path
 
           parts = [Path(f".runtime_bundle/part{i:02d}.txt").read_text().strip() for i in range(12)]
           archive = zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(parts), validate=True)))
-          for filename in archive.namelist():
-              if not filename.endswith(".py") or "/core/" not in filename.replace("\\", "/"):
-                  continue
-              source = archive.read(filename).decode("utf-8", errors="replace")
+          names = archive.namelist()
+          wrapper_name = next(n for n in names if n.endswith("score_reader_omr.py"))
+          source = archive.read(wrapper_name).decode("utf-8", errors="replace")
+          print("=== WRAPPER SOURCE START ===")
+          print(source[:24000])
+          print("=== WRAPPER SOURCE END ===")
+          modules = ["score_reader", "score_reader.interpreter", "score_reader.config", "score_reader.models"]
+          for module_name in modules:
               try:
-                  tree = ast.parse(source)
-              except SyntaxError:
-                  continue
-              funcs = []
-              for node in ast.walk(tree):
-                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                      name = node.name.lower()
-                      if any(key in name for key in ("recogn", "measure", "duration", "accident", "meter", "rest", "note", "time", "musicxml")):
-                          funcs.append(node.name)
-              if funcs:
-                  print(f"\\n===== {filename} =====")
-                  print("SYMBOLS:", ", ".join(sorted(set(funcs))))
-              if filename.endswith("score_reader_omr.py"):
-                  for node in ast.walk(tree):
-                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "recognize_to_musicxml":
-                          print("\\n--- FULL recognize_to_musicxml ---")
-                          print(ast.get_source_segment(source, node))
+                  module = importlib.import_module(module_name)
+                  print(f"\n=== MODULE {module_name}: {getattr(module, '__file__', '')} ===")
+                  for name, obj in inspect.getmembers(module):
+                      if (inspect.isclass(obj) or inspect.isfunction(obj)) and not name.startswith("_"):
+                          try:
+                              signature = inspect.signature(obj)
+                          except Exception:
+                              signature = "(signature unavailable)"
+                          doc = (inspect.getdoc(obj) or "").splitlines()[:5]
+                          print(name, signature, "DOC:", " | ".join(doc))
+              except Exception as exc:
+                  print(f"MODULE {module_name} unavailable: {type(exc).__name__}: {exc}")
           PY
 
       - name: Run MusicXML QA tests
