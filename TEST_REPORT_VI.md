@@ -1,40 +1,49 @@
 # ScoreFlow Community Cloud 1.6.0 / MusicXML QA Engine 2.1.0 – Test Report
 
-## Môi trường đóng gói
+## Môi trường CI đã kiểm tra
 
-- Python tại container hiện tại: 3.13.5.
-- Java hiện tại: OpenJDK 21.0.12.
-- Score Reader: không cài trong container đóng gói.
-- Verovio: không cài trong container đóng gói.
-- Streamlit: không chạy UI/browser trong container đóng gói.
+- Python 3.11.18.
+- Java 21.
+- Ubuntu 22.04.
+- Dependencies: Streamlit 1.60.0, Score Reader 0.2.5, TensorFlow 2.15.1, NumPy 1.26.4, Protobuf 4.25.8, OpenCV 4.11.0.86, Verovio 6.5.0, lxml 6.2.1, Partitura 1.9.0, music21 10.5.3.
 
-## Kiểm tra đã chạy
+## Kết quả CI đã xác nhận
 
-- `python -m py_compile app.py streamlit_app.py core/*.py scripts/*.py`: PASS.
-- `python scripts/package_smoke_test.py`: PASS.
-- Kiểm tra cấu hình Cloud: Python 3.11; OpenJDK 21, libcairo2, libgl1; dependency pins cho Score Reader, Verovio, Partitura và music21.
-- Kiểm tra source: giao diện Cloud không còn tùy chọn/cấu hình Audiveris, MuseScore hoặc LilyPond.
-- Kiểm tra privacy: user-specific example MusicXML đã được loại khỏi package public/deploy; không đưa source sheet nhạc của người dùng lên GitHub.
+GitHub Actions run \`51268436160\`, commit \`4a87d2663c221dfe04b532c3b6571666412ccea0\`:
 
-## V2.1 MusicXML QA
+- Install Python dependencies: PASS.
+- \`pip check\`: PASS – No broken requirements found.
+- Native runtime: \`ctypes.CDLL("libGL.so.1")\` và OpenCV import: PASS.
+- Import smoke test cho Score Reader, Streamlit, Verovio, CairoSVG, Partitura, music21 và lxml: PASS.
+- Python compile cho entrypoints/UI/QA module: PASS.
+- MusicXML QA unit tests: 3/3 PASS.
+- XSD validation qua MusicXML schema được Partitura đóng gói: checked + valid.
+- Partitura và music21 parse cùng MusicXML sample: PASS.
 
-- QA engine source: musicxml_qa.py.
-- Unit tests: safe note-type inference, preserving non-standard duration, preserving hidden rests.
-- GitHub Actions: cài dependencies, pip check, parser imports, compile và chạy unit tests; kết quả cuối sẽ được ghi sau khi workflow hoàn tất.
+## V2.1 MusicXML QA coverage
 
-## Chưa thể nghiệm thu trong phiên này
+1. Thêm note type khi duration/divisions khớp chính xác giá trị nốt chuẩn.
+2. Không làm tròn duration không thể biểu diễn chính xác; tạo warning REVIEW.
+3. Giữ nguyên hidden rest dùng làm timing spacer.
+4. Kiểm tra duration/type, dots, tuplet ratio, tie start/stop và measure cursor.
+5. Hash musical event trước/sau repair để bảo đảm pitch, duration, voice, ties và lyric text không bị thay đổi.
+6. Xuất \`*.musicxml_qa.json\` và hiển thị kết quả trên UI trước engraving.
 
-- Live Score Reader OMR trên PDF scan.
-- Live Verovio render SVG và PDF trên Linux Cloud runtime.
-- Deploy Streamlit Community Cloud và kiểm tra URL thực tế (cần GitHub repository và workspace của người dùng).
+**Phạm vi XSD:** Partitura hiện đóng gói MusicXML 3.1 XSD. Đây là kiểm tra tương thích cấu trúc bằng schema 3.1, không được mô tả là full MusicXML 4.0 XSD validation.
 
-## Các test cần chạy sau deploy
+## Chưa nghiệm thu live
 
-1. Sidebar báo Score Reader/Java sẵn sàng.
-2. Sidebar báo Verovio 6.5.0 sẵn sàng.
-3. Upload ảnh một trang để test OMR.
-4. Upload PDF 2–4 trang và chọn trang.
-5. Upload MusicXML/MXL để test bỏ qua OMR.
-6. Tải PDF, MusicXML, OMR JSON và render report; kiểm tra MediaBox PDF đúng profile.
+- OMR live trên ảnh/PDF thực tế của Streamlit Community Cloud.
+- Verovio live rendering và cảnh báo font/duration của runtime archive.
+- OCR lời ca tiếng Việt và căn lyric–note (dự kiến V2.2/V2.3).
+- UI/browser test trên URL sau lần redeploy mới nhất.
 
-Không tuyên bố OMR/Verovio live đã chạy thành công trước khi các bước trên được xác nhận từ Cloud logs.
+CI xanh xác nhận dependencies và unit tests trong môi trường Linux/Python 3.11; không thay thế nghiệm thu OMR và PDF thực tế trên Streamlit Cloud.
+
+## Test sau deploy
+
+1. Upload một ảnh bản nhạc.
+2. Upload PDF một trang và PDF 2–4 trang.
+3. Upload MusicXML/MXL trực tiếp.
+4. Kiểm tra QA summary và file MusicXML QA JSON.
+5. Đối chiếu pitch, duration, tie, lyrics và output PDF với source trước khi phát hành.
