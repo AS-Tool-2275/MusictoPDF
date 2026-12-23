@@ -699,6 +699,7 @@ def validate_and_repair_musicxml(
     )
     status_ok = (
         error_count == 0
+        and warning_count == 0
         and summary["core_music_hash_preserved"]
         and schema_ok
         and parsers_ok
