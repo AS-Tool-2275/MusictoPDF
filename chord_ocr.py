@@ -58,7 +58,7 @@ def parse_chord_symbol(raw: str) -> dict[str, Any] | None:
     value = (raw or "").strip()
     value = value.replace("♭", "b").replace("♯", "#").replace("−", "-")
     value = re.sub(r"^[\[\(\{]+|[\]\)\},;:]+$", "", value)
-    if re.fullmatch(r"([A-Ga-g])\\1", value):
+    if re.fullmatch(r"([A-Ga-g])\1", value):
         value = value[0].upper()
     elif value and value[0].lower() in "abcdefg":
         value = value[0].upper() + value[1:]
@@ -440,11 +440,28 @@ def recover_chords_from_source(
 
             # Record only unresolved chord-like tokens from the PSM 6 chord row.
             for box in unknown_boxes:
+                if float(box.get("confidence", 0)) < min_confidence:
+                    continue
                 x = float(box["x"])
                 local_measure, distance = _measure_for_x(
                     x, system["measure_indices"], regions
                 )
-                if local_measure is not None:
+                if local_measure is None:
+                    continue
+                recognized_nearby = any(
+                    abs(float(candidate["x"]) - x) <= 0.025
+                    for candidate in mapped_candidates.get(local_measure, [])
+                )
+                if recognized_nearby:
+                    system_result.setdefault("ocr_alternates", []).append(
+                        {
+                            "text": box["text"],
+                            "measure": str(offset + local_measure + 1),
+                            "confidence": round(float(box["confidence"]), 1),
+                            "reason": "alternate_ocr_mode_disagreed_with_recognized_chord",
+                        }
+                    )
+                else:
                     system_result["unresolved"].append(
                         {
                             "text": box["text"],
