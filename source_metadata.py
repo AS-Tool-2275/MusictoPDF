@@ -53,6 +53,7 @@ def _metadata_from_lines(lines: list[dict[str, Any]], document_metadata: dict[st
     source_url = None
     email = None
     channels = []
+    links = []
     credits = []
     copyright_lines = []
     other_lines = []
@@ -92,6 +93,18 @@ def _metadata_from_lines(lines: list[dict[str, Any]], document_metadata: dict[st
             credits.append({**record, "field": "channel"})
             continue
 
+        url_match = _URL_RE.search(raw)
+        if url_match:
+            label = raw[:url_match.start()].strip(" -*:•") or "Source link"
+            links.append({
+                "label": label,
+                "url": url_match.group(0).rstrip(".,;)"),
+                "raw": raw,
+                "page": record.get("page"),
+            })
+            credits.append({**record, "field": "extra_link"})
+            continue
+
         emails = _EMAIL_RE.findall(raw)
         if emails and not email:
             email = emails[0].rstrip(".,;)")
@@ -126,6 +139,7 @@ def _metadata_from_lines(lines: list[dict[str, Any]], document_metadata: dict[st
         "source_url": source_url,
         "email": email,
         "channels": channels,
+        "links": links,
         "copyright_disclaimer": " ".join(copyright_lines).strip() or None,
         "credits": credits,
         "other_text": other_lines,
@@ -404,6 +418,10 @@ def apply_source_metadata_to_musicxml(
         label = re.sub(r"[^a-z0-9]+", "_", str(channel.get("label", "")).lower()).strip("_")
         if channel.get("url"):
             misc_fields.append((f"channel_{label or index}", channel["url"]))
+    for index, link in enumerate(metadata_report.get("links", []), 1):
+        label = re.sub(r"[^a-z0-9]+", "_", str(link.get("label", "")).lower()).strip("_")
+        if link.get("url"):
+            misc_fields.append((f"source_link_{label or index}", link["url"]))
     if metadata_report.get("copyright_disclaimer"):
         misc_fields.append(("copyright_disclaimer", metadata_report["copyright_disclaimer"]))
 
