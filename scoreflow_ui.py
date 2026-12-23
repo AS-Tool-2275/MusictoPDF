@@ -17,6 +17,7 @@ from pypdf import PdfReader
 ROOT = Path(__file__).resolve().parent
 CORE = ROOT / "core"
 ENGINE = CORE / "score_to_pdf_flexible.py"
+DIRECT_VEROVIO_RENDERER = ROOT / "scoreflow_direct_verovio.py"
 sys.path.insert(0, str(CORE))
 
 from score_reader_omr import (  # noqa: E402
@@ -897,15 +898,49 @@ if run and uploaded:
                     )
                     qa_report = None
 
-                cmd = [
-                    sys.executable, str(ENGINE), str(source_for_render),
-                    "--out", str(out_pdf), "--profile", profile, "--renderer", renderer,
-                    "--musicxml-out", str(musicxml_out), "--layout-json", str(layout_json),
-                    "--render-report", str(render_json),
-                ]
-                if lyric_font.strip() and renderer in {"auto", "verovio", "python"}:
+                direct_verovio = bool(
+                    renderer in {"auto", "verovio"}
+                    and VEROVIO_STATUS.get("available")
+                    and DIRECT_VEROVIO_RENDERER.is_file()
+                )
+                if direct_verovio:
+                    # The direct renderer consumes the already optimized MusicXML
+                    # and sets Verovio breaks=encoded. It must not run a second
+                    # system-break optimizer after ScoreFlow's content-aware DP.
+                    shutil.copy2(source_for_render, musicxml_out)
+                    if spacing_report is not None:
+                        layout_json.write_text(
+                            json.dumps(spacing_report, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                    elif layout_preserve_report is not None:
+                        layout_json.write_text(
+                            json.dumps(layout_preserve_report, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                    page_width_mm = 210.0 if profile == "2026" else 406.4
+                    page_height_mm = 297.0 if profile == "2026" else 228.6
+                    margin_mm = 10.0 if profile == "standard" or profile == "2026" else 6.35
+                    cmd = [
+                        sys.executable, str(DIRECT_VEROVIO_RENDERER), str(source_for_render),
+                        "--out", str(out_pdf), "--report", str(render_json),
+                        "--page-width-mm", str(page_width_mm),
+                        "--page-height-mm", str(page_height_mm),
+                        "--margin-mm", str(margin_mm),
+                        "--systems-per-page", str(target_systems_per_page),
+                    ]
+                    if lyric_font.strip():
+                        cmd += ["--text-font-family", Path(lyric_font.strip()).stem]
+                else:
+                    cmd = [
+                        sys.executable, str(ENGINE), str(source_for_render),
+                        "--out", str(out_pdf), "--profile", profile, "--renderer", renderer,
+                        "--musicxml-out", str(musicxml_out), "--layout-json", str(layout_json),
+                        "--render-report", str(render_json),
+                    ]
+                if not direct_verovio and lyric_font.strip() and renderer in {"auto", "verovio", "python"}:
                     cmd += ["--lyric-font-file", lyric_font.strip()]
-                if music_font.strip() and renderer == "python":
+                if not direct_verovio and music_font.strip() and renderer == "python":
                     cmd += ["--music-font-file", music_font.strip()]
                 if profile == "standard":
                     cmd += ["--systems-per-page", str(systems)]
