@@ -91,5 +91,23 @@ class SourcePreprocessorTests(unittest.TestCase):
         self.assertEqual(lanes[-1]["bottom"], bands[-1].bottom + 8.0 * bands[-1].spacing)
 
 
+    def test_verse_number_marker_in_lyric_lane_is_masked(self):
+        image = self._page_with_one_staff()
+        boxes = [
+            {"text": "1.", "confidence": 92, "left": 160, "top": 310, "width": 18, "height": 16,
+             "x_center": 169, "y_center": 318},
+            {"text": "F", "confidence": 95, "left": 610, "top": 330, "width": 10, "height": 15,
+             "x_center": 615, "y_center": 337.5},
+        ]
+        with patch("source_preprocessor._tesseract_boxes", return_value=boxes):
+            cleaned, report = clean_page_for_omr(image)
+
+        self.assertEqual(report["words_removed"], 1)
+        self.assertEqual(report["removed_text_preview"], ["1."])
+        self.assertNotEqual(cleaned.getpixel((165, 315)), image.getpixel((165, 315)))
+        self.assertEqual(cleaned.getpixel((615, 337)), image.getpixel((615, 337)))
+
+
+
 if __name__ == "__main__":
     unittest.main()
