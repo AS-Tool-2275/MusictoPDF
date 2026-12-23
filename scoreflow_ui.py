@@ -25,6 +25,8 @@ from score_reader_omr import (  # noqa: E402
     score_reader_diagnostics,
 )
 
+from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
+
 try:
     from verovio_renderer import verovio_diagnostics  # noqa: E402
     VEROVIO_STATUS = verovio_diagnostics()
@@ -251,7 +253,48 @@ if run and uploaded:
                     st.error(f"OMR thất bại: {type(exc).__name__}: {exc}")
                     source_for_render = None
 
+            qa_report = None
+            qa_json = work / f"{output_stem}.musicxml_qa.json"
             if source_for_render is not None:
+                qa_xml = work / f"{output_stem}.qa.musicxml"
+                try:
+                    with st.spinner("ScoreFlow đang kiểm tra MusicXML (schema, duration, tie, tuplet)..."):
+                        qa_report = validate_and_repair_musicxml(
+                            source_for_render,
+                            qa_xml,
+                            qa_json,
+                        )
+                    source_for_render = qa_xml
+                    summary = qa_report.get("summary", {})
+                    counts = qa_report.get("counts", {})
+                    if qa_report.get("status") == "PASS":
+                        st.success(
+                            f"MusicXML QA: PASS · {summary.get('parts', 0)} part · "
+                            f"{summary.get('measures', 0)} measures · "
+                            f"{summary.get('safe_repairs', 0)} safe repairs."
+                        )
+                    else:
+                        st.warning(
+                            f"MusicXML QA cần review: {counts.get('errors', 0)} lỗi, "
+                            f"{counts.get('warnings', 0)} cảnh báo, "
+                            f"{summary.get('unrepresentable_missing_type', 0)} duration không thể suy ra an toàn."
+                        )
+                    with st.expander("Chi tiết MusicXML QA", expanded=qa_report.get("status") != "PASS"):
+                        st.json({
+                            "summary": summary,
+                            "schema_validation": qa_report.get("schema_validation"),
+                            "independent_parsers": qa_report.get("independent_parsers"),
+                            "counts": counts,
+                            "repairs": qa_report.get("repairs"),
+                            "warnings": qa_report.get("warnings"),
+                        })
+                except Exception as exc:
+                    st.warning(
+                        f"MusicXML QA không hoàn tất ({type(exc).__name__}: {exc}). "
+                        "ScoreFlow giữ nguyên MusicXML nguồn và tiếp tục render; hãy review thủ công."
+                    )
+                    qa_report = None
+
                 cmd = [
                     sys.executable, str(ENGINE), str(source_for_render),
                     "--out", str(out_pdf), "--profile", profile, "--renderer", renderer,
@@ -337,6 +380,12 @@ if run and uploaded:
                             download_files,
                             "Tải Render report",
                             render_json,
+                            "application/json",
+                        )
+                        _store_download(
+                            download_files,
+                            "Tải MusicXML QA report",
+                            qa_json,
                             "application/json",
                         )
                         st.session_state[DOWNLOADS_KEY] = download_files
