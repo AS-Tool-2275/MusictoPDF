@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Vietnamese lyric OCR with conservative notehead alignment.
+
+OCR reads only lyric bands from the untouched source. Chord-symbol rows are
+filtered out. Words are attached only when source and OMR geometry match and
+the OMR note sequence can be aligned to MusicXML pitches in order.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+import tempfile
+import unicodedata
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Iterable
+
+import fitz
+from lxml import etree
+from PIL import Image
+
+_STEP = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
+_CHORD = re.compile(r"^[A-G](?:#|b|♯|♭)?(?:maj|min|m|M|dim|aug|sus|add|\d|\+|-)*(?:/[A-G](?:#|b)?)?$", re.I)
+_SECTION_MARKER = re.compile(r"^\s*(?:ĐK|D\.?K\.?|ĐIỆP\s*KHÚC)\s*[:.)-]?\s*", re.I)
+_VERSE_MARKER = re.compile(r"^\s*(\d{1,2})[.)]\s*")
+
+
+def _local(node: etree._Element) -> str:
+    return etree.QName(node).localname
+
+
+def _child(node: etree._Element, name: str) -> etree._Element | None:
+    return next((item for item in node if _local(item) == name), None)
+
+
+def _text(node: etree._Element | None) -> str:
+    return (node.text or "").strip() if node is not None else ""
+
+
+def _pitch_index(note: etree._Element) -> int | None:
+    pitch = _child(note, "pitch")
+    if pitch is None:
+        return None
+    step = _text(_child(pitch, "step")).upper()
+    octave = _text(_child(pitch, "octave"))
+    if step not in _STEP:
+        return None
+    try:
+        return int(octave) * 7 + _STEP[step]
+    except ValueError:
+        return None
+
+
+def _render_pages(
+    sources: list[Path],
+    selected_pdf_pages: list[int] | None,
+    dpi: int,
+) -> list[Image.Image]:
+    pages: list[Image.Image] = []
+    selected = set(selected_pdf_pages or [])
+    for source in sources:
+        if source.suffix.lower() == ".pdf":
+            with fitz.open(source) as document:
+                for number, page in enumerate(document, 1):
+                    if selected and number not in selected:
+                        continue
+                    pix = page.get_pixmap(
+                        matrix=fitz.Matrix(dpi / 72.0, dpi / 72.0),
+                        alpha=False,
+                        colorspace=fitz.csRGB,
+                    )
+                    pages.append(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
+        else:
+            with Image.open(source) as image:
+                pages.append(image.convert("RGB"))
+    return pages
+
+
+def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, Any]]:
+    with tempfile.TemporaryDirectory(prefix="scoreflow_lyrics_") as td:
+        path = Path(td) / "lyric-band.png"
+        image.convert("RGB").save(path, format="PNG")
+        proc = subprocess.run(
+            ["tesseract", str(path), "stdout", "-l", language, "--psm", "6", "tsv"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or "Tesseract Vietnamese OCR failed.")
+    raw_lines = proc.stdout.splitlines()
+    if not raw_lines:
+        return []
+    header = raw_lines[0].split("\t")
+    positions = {name: index for index, name in enumerate(header)}
+    required = {"level", "block_num", "par_num", "line_num", "left", "top", "width", "height", "conf", "text"}
+    if not required.issubset(positions):
+        raise RuntimeError("Unexpected Tesseract TSV format.")
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for raw in raw_lines[1:]:
+        cells = raw.split("\t")
+        if len(cells) < len(header):
+            continue
+        try:
+            if int(cells[positions["level"]]) != 5:
+                continue
+            word = unicodedata.normalize("NFC", cells[positions["text"]].strip())
+            confidence = float(cells[positions["conf"]])
+            left, top = int(cells[positions["left"]]), int(cells[positions["top"]])
+            width, height = int(cells[positions["width"]]), int(cells[positions["height"]])
+        except (ValueError, IndexError):
+            continue
+        if not word or confidence < 18 or width <= 0 or height <= 0:
+            continue
+        key = tuple(cells[positions[name]] for name in ("block_num", "par_num", "line_num"))
+        grouped[key].append({
+            "text": word,
+            "confidence": confidence,
+            "x": (left + width / 2) / image.width,
+            "left": left,
+        })
+    output = []
+    for words in grouped.values():
+        words.sort(key=lambda item: item["left"])
+        text = " ".join(item["text"] for item in words).strip()
+        if text:
+            output.append({
+                "text": text,
+                "words": words,
+                "confidence": sum(item["confidence"] for item in words) / len(words),
+            })
+    return sorted(output, key=lambda item: item["words"][0]["left"] if item["words"] else 0)
+
+
+def _is_chord_line(line: dict[str, Any]) -> bool:
+    tokens = [re.sub(r"[^A-Za-z0-9#b♭♯/+\-]", "", word["text"]) for word in line["words"]]
+    tokens = [value for value in tokens if value]
+    if len(tokens) < 3:
+        return False
+    return sum(1 for value in tokens if _CHORD.fullmatch(value)) / len(tokens) >= 0.6
+
+
+def _is_lyric_line(line: dict[str, Any]) -> bool:
+    text = line["text"].lower()
+    words = line["words"]
+    if len(words) < 4 or _is_chord_line(line):
+        return False
+    if any(value in text for value in ("http://", "https://", "midi", ".pdf")):
+        return False
+    alpha = sum(any(char.isalpha() for char in word["text"]) for word in words)
+    return alpha >= max(3, math.ceil(len(words) * 0.65))
+
+
+def _systems(measures: list[dict[str, Any]], tolerance: float = 0.012) -> list[dict[str, Any]]:
+    indexed = sorted(enumerate(measures), key=lambda item: (float(item[1].get("top", 0)), float(item[1].get("left", 0))))
+    groups: list[list[tuple[int, dict[str, Any]]]] = []
+    for item in indexed:
+        top = float(item[1].get("top", 0))
+        average = sum(float(entry[1].get("top", 0)) for entry in groups[-1]) / len(groups[-1]) if groups else 0
+        if not groups or abs(top - average) > tolerance:
+            groups.append([item])
+        else:
+            groups[-1].append(item)
+    return [
+        {
+            "measure_indices": [index for index, _ in group],
+            "top": min(float(m.get("top", 0)) for _, m in group),
+            "bottom": max(float(m.get("bottom", 0)) for _, m in group),
+            "left": min(float(m.get("left", 0)) for _, m in group),
+            "right": max(float(m.get("right", 1)) for _, m in group),
+        }
+        for group in groups
+    ]
+
+
+def _match_notes(
+    score: dict[str, Any],
+    offset: int,
+    measures: list[etree._Element],
+) -> tuple[dict[int, list[dict[str, Any]]], list[dict[str, Any]]]:
+    by_measure: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for item in score.get("notes", []):
+        try:
+            by_measure[int(item["measureIndex"])].append(item)
+        except (KeyError, TypeError, ValueError):
+            continue
+    anchors: dict[int, list[dict[str, Any]]] = {}
+    issues = []
+    for local_index, region in enumerate(score.get("measures", [])):
+        global_index = offset + local_index
+        if global_index >= len(measures):
+            continue
+        xml_notes = [
+            node for node in measures[global_index]
+            if _local(node) == "note" and _child(node, "pitch") is not None
+        ]
+        omr_notes = sorted(
+            by_measure.get(local_index, []),
+            key=lambda item: float(item.get("positionInMeasure", 0)),
+        )
+        if not xml_notes or not omr_notes:
+            anchors[global_index] = []
+            continue
+        if abs(len(xml_notes) - len(omr_notes)) > 2:
+            issues.append({
+                "code": "note_count_disagreement",
+                "measure": global_index + 1,
+                "omr_notes": len(omr_notes),
+                "musicxml_notes": len(xml_notes),
+            })
+            anchors[global_index] = []
+            continue
+
+        n, m = len(omr_notes), len(xml_notes)
+        inf = 1e9
+        dp = [[inf] * (m + 1) for _ in range(n + 1)]
+        back: list[list[tuple[int, int, str] | None]] = [[None] * (m + 1) for _ in range(n + 1)]
+        dp[0][0] = 0.0
+        for i in range(n + 1):
+            for j in range(m + 1):
+                base = dp[i][j]
+                if base >= inf:
+                    continue
+                if i < n and base + 1.4 < dp[i + 1][j]:
+                    dp[i + 1][j], back[i + 1][j] = base + 1.4, (i, j, "skip_omr")
+                if j < m and base + 1.4 < dp[i][j + 1]:
+                    dp[i][j + 1], back[i][j + 1] = base + 1.4, (i, j, "skip_xml")
+                if i < n and j < m:
+                    expected = int(omr_notes[i].get("clefBottomDiatonic", 0)) + int(omr_notes[i].get("staffStep", 0))
+                    actual = _pitch_index(xml_notes[j])
+                    if actual is not None:
+                        cost = min(3.5, abs(expected - actual))
+                        if base + cost < dp[i + 1][j + 1]:
+                            dp[i + 1][j + 1], back[i + 1][j + 1] = base + cost, (i, j, "match")
+        pairs = []
+        i, j = n, m
+        while i or j:
+            step = back[i][j]
+            if step is None:
+                break
+            pi, pj, op = step
+            if op == "match":
+                pairs.append((pi, pj))
+            i, j = pi, pj
+        pairs.reverse()
+        region_left = float(region.get("left", 0))
+        region_width = float(region.get("right", 1)) - region_left
+        mapped = []
+        for oi, xi in pairs:
+            omr_note, xml_note = omr_notes[oi], xml_notes[xi]
+            expected = int(omr_note.get("clefBottomDiatonic", 0)) + int(omr_note.get("staffStep", 0))
+            actual = _pitch_index(xml_note)
+            if actual is None or abs(expected - actual) > 1:
+                continue
+            x = region_left + max(0.0, min(1.0, float(omr_note.get("positionInMeasure", 0)))) * region_width
+            tie = any(
+                _local(child) == "tie" and child.get("type") == "stop"
+                for child in xml_note
+            )
+            mapped.append({"x": x, "note": xml_note, "measure": global_index + 1, "tie_continuation": tie})
+        anchors[global_index] = sorted(mapped, key=lambda item: item["x"])
+    return anchors, issues
+
+
+def _append_lyric(note: etree._Element, text: str, number: int) -> bool:
+    if any(_local(node) == "lyric" and (node.get("number") or "1") == str(number) for node in note):
+        return False
+    namespace = etree.QName(note).namespace
+    tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
+    lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
+    etree.SubElement(lyric, tag("syllabic")).text = "single"
+    etree.SubElement(lyric, tag("text")).text = unicodedata.normalize("NFC", text)
+    insert = next((i for i, child in enumerate(note) if _local(child) in {"play", "listen"}), len(note))
+    note.insert(insert, lyric)
+    return True
+
+
+def _tie_types(note: etree._Element) -> set[str]:
+    result = {child.get("type", "") for child in note if _local(child) == "tie"}
+    for item in [child for child in note if _local(child) == "notations"]:
+        result.update(child.get("type", "") for child in item if _local(child) == "tied")
+    return result
+
+
+def _add_tie_extenders(part: etree._Element, note: etree._Element, number: int) -> int:
+    if "start" not in _tie_types(note):
+        return 0
+    notes = [node for node in part.iter() if _local(node) == "note"]
+    try:
+        start = next(i for i, item in enumerate(notes) if item is note)
+    except StopIteration:
+        return 0
+    voice = _text(_child(note, "voice")) or "1"
+    pitch = _pitch_index(note)
+    chain = []
+    for candidate in notes[start + 1:]:
+        if (_text(_child(candidate, "voice")) or "1") != voice:
+            continue
+        if _child(candidate, "rest") is not None or _pitch_index(candidate) != pitch or "stop" not in _tie_types(candidate):
+            break
+        chain.append(candidate)
+        if "start" not in _tie_types(candidate):
+            break
+    if not chain:
+        return 0
+    lyrics = [node for node in note if _local(node) == "lyric" and (node.get("number") or "1") == str(number)]
+    if not lyrics:
+        return 0
+    namespace = etree.QName(note).namespace
+    tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
+    etree.SubElement(lyrics[-1], tag("extend"), type="start")
+    for index, continuation in enumerate(chain):
+        lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
+        etree.SubElement(lyric, tag("extend"), type="stop" if index == len(chain) - 1 else "continue")
+        continuation.insert(len(continuation), lyric)
+    return len(chain)
+
+
+def recover_lyrics_from_source(
+    source_paths: Iterable[str | Path],
+    omr_json_path: str | Path,
+    musicxml_path: str | Path,
+    output_path: str | Path,
+    *,
+    selected_pdf_pages: list[int] | None = None,
+    language: str = "vie+eng",
+    dpi: int = 300,
+    min_confidence: float = 42.0,
+    max_alignment_distance: float = 0.060,
+) -> dict[str, Any]:
+    sources = [Path(value) for value in source_paths]
+    omr = json.loads(Path(omr_json_path).read_text(encoding="utf-8"))
+    images = _render_pages(sources, selected_pdf_pages, dpi)
+    pages = omr.get("pages", [])
+    if len(images) != len(pages):
+        return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "source_omr_page_count_mismatch", "lyrics_inserted": 0}
+    tree = etree.parse(str(musicxml_path), etree.XMLParser(resolve_entities=False, no_network=True))
+    root = tree.getroot()
+    parts = [node for node in root if _local(node) == "part"]
+    if len(parts) != 1:
+        return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "multi_part_alignment_requires_review", "lyrics_inserted": 0}
+    part = parts[0]
+    measures = [node for node in part if _local(node) == "measure"]
+    total_regions = sum(len(page.get("score", {}).get("measures", [])) for page in pages)
+    if total_regions != len(measures):
+        return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "omr_musicxml_measure_count_mismatch", "omr_regions": total_regions, "musicxml_measures": len(measures), "lyrics_inserted": 0}
+
+    insertions, unresolved, page_reports = [], [], []
+    section_measures: dict[int, set[int]] = defaultdict(set)
+    offset = 0
+    chorus_active = False
+    total_detected = total_inserted = 0
+    for page_number, (image, page) in enumerate(zip(images, pages), 1):
+        width, height = int(page.get("width", 0)), int(page.get("height", 0))
+        score = page.get("score", {})
+        regions = score.get("measures", [])
+        if not regions:
+            page_reports.append({"page": page_number, "status": "SKIPPED", "reason": "no_measure_regions"})
+            continue
+        if not width or not height or abs(image.width / image.height - width / height) > 0.025:
+            page_reports.append({"page": page_number, "status": "REVIEW", "reason": "source_omr_geometry_mismatch"})
+            offset += len(regions)
+            continue
+        systems = _systems(regions)
+        anchors_by_measure, anchor_issues = _match_notes(score, offset, measures)
+        page_systems = []
+        page_unresolved = 0
+        for system_index, system in enumerate(systems):
+            next_top = systems[system_index + 1]["top"] if system_index + 1 < len(systems) else 0.985
+            crop_top = int(max(0, system["bottom"] * height + 4))
+            crop_bottom = int(min(image.height, next_top * height - 4))
+            if crop_bottom <= crop_top + 10:
+                continue
+            lines = _ocr_lines(image.crop((0, crop_top, image.width, crop_bottom)), language)
+            lyric_lines = [line for line in lines if _is_lyric_line(line)]
+            # Restore page-relative y coordinates from crop-relative OCR.
+            for line in lyric_lines:
+                line["words"] = [
+                    {**word, "y": (crop_top + 0.0) / image.height}
+                    for word in line["words"]
+                ]
+            anchors = []
+            measure_numbers = [offset + index + 1 for index in system["measure_indices"]]
+            for local_index in system["measure_indices"]:
+                anchors.extend(
+                    item for item in anchors_by_measure.get(offset + local_index, [])
+                    if not item["tie_continuation"]
+                )
+            anchors.sort(key=lambda item: item["x"])
+            system_result = {"system": system_index + 1, "measures": measure_numbers, "lines": []}
+            for line_index, line in enumerate(lyric_lines):
+                raw = line["text"].strip()
+                chorus_marker = bool(_SECTION_MARKER.match(raw))
+                if chorus_marker:
+                    chorus_active = True
+                verse_match = _VERSE_MARKER.match(raw)
+                if verse_match:
+                    verse = int(verse_match.group(1))
+                elif chorus_active:
+                    verse = 4
+                elif len(lyric_lines) >= 2:
+                    verse = min(3, line_index + 1)
+                else:
+                    verse = 1
+                words = list(line["words"])
+                if words and re.fullmatch(r"\d{1,2}[.)]?", words[0]["text"]):
+                    words.pop(0)
+                if chorus_marker and words and re.match(r"^(?:ĐK|D\.?K\.?)", words[0]["text"], re.I):
+                    words.pop(0)
+                words = [word for word in words if word["confidence"] >= min_confidence]
+                cursor = 0
+                matches = []
+                unaligned = []
+                for word in sorted(words, key=lambda item: item["x"]):
+                    if cursor >= len(anchors):
+                        unaligned.append(word["text"])
+                        continue
+                    choices = [(abs(item["x"] - word["x"]), index, item) for index, item in enumerate(anchors[cursor:], cursor)]
+                    distance, index, anchor = min(choices, key=lambda value: value[0])
+                    if distance > max_alignment_distance:
+                        unaligned.append(word["text"])
+                        continue
+                    if _append_lyric(anchor["note"], word["text"], verse):
+                        total_inserted += 1
+                        insertions.append({
+                            "word": word["text"], "verse": verse,
+                            "measure": anchor["measure"],
+                            "distance": round(distance, 5),
+                            "confidence": round(word["confidence"], 1),
+                        })
+                    matches.append(word["text"])
+                    section_measures[verse].update(measure_numbers)
+                    cursor = index + 1
+                page_unresolved += len(unaligned)
+                total_detected += len(line["words"])
+                unresolved.extend({"page": page_number, "system": system_index + 1, "verse": verse, "word": value} for value in unaligned)
+                system_result["lines"].append({
+                    "verse": verse, "text": raw, "words_detected": len(line["words"]),
+                    "words_aligned": len(matches), "words_unaligned": unaligned,
+                    "confidence": round(line["confidence"], 1),
+                })
+            page_systems.append(system_result)
+        page_reports.append({
+            "page": page_number,
+            "status": "PASS" if page_systems and page_unresolved == 0 else "REVIEW",
+            "systems": page_systems,
+            "note_alignment_issues": anchor_issues,
+            "words_unaligned": page_unresolved,
+        })
+        offset += len(regions)
+
+    extenders = 0
+    for verse in sorted(section_measures):
+        for note in list(part.iter()):
+            if _local(note) == "note" and any(_local(child) == "lyric" and (child.get("number") or "1") == str(verse) for child in note):
+                extenders += _add_tie_extenders(part, note, verse)
+    sections = []
+    allowed = set()
+    for verse, numbers in sorted(section_measures.items()):
+        if not numbers:
+            continue
+        start, end = min(numbers), max(numbers)
+        sections.append({
+            "section_id": "chorus" if verse == 4 else f"verse_{verse}",
+            "label": "Điệp khúc" if verse == 4 else f"Phiên khúc {verse}",
+            "lyric_number": verse,
+            "start_measure": start,
+            "end_measure": end,
+            "boundary_measures_may_be_incomplete": [start, end] if start != end else [start],
+        })
+        allowed.update((start, end))
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(out), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    lyric_text_count = sum(1 for node in root.iter() if _local(node) == "text" and _text(node) and any(_local(parent) == "lyric" for parent in node.getparent().iterancestors()))
+    alignment_ratio = total_inserted / max(1, total_detected)
+    status = "PASS" if total_inserted > 0 and not unresolved and page_reports and all(item.get("status") == "PASS" for item in page_reports if item.get("status") != "SKIPPED") else "REVIEW"
+    return {
+        "engine": "ScoreFlow Vietnamese Lyrics OCR",
+        "version": "2.3.0",
+        "status": status,
+        "ocr_engine": "Tesseract",
+        "ocr_language": language,
+        "source_pages": len(images),
+        "omr_pages": len(pages),
+        "lyric_words_detected": total_detected,
+        "lyric_words_inserted": total_inserted,
+        "lyric_text_count": lyric_text_count,
+        "alignment_ratio": round(alignment_ratio, 4),
+        "melisma_extenders_added": extenders,
+        "unresolved_words": unresolved,
+        "sections": sections,
+        "allowed_incomplete_measures": sorted(allowed),
+        "pages": page_reports,
+        "review_required": status != "PASS",
+        "note": "Không sinh lyric nếu không căn được với notehead. Lyric extender tự động chỉ áp dụng khi MusicXML có tie start/stop rõ ràng; slur không tự coi là tie.",
+    }
