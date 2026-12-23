@@ -789,6 +789,15 @@ def _find_split_measure_candidates(
                 else None
             )
             same_source_system = left_system is not None and left_system == right_system
+            adjacent_source_systems = False
+            if left_system and right_system:
+                left_match = re.fullmatch(r"page(\\d+):system(\\d+)", left_system)
+                right_match = re.fullmatch(r"page(\\d+):system(\\d+)", right_system)
+                adjacent_source_systems = bool(
+                    left_match and right_match
+                    and left_match.group(1) == right_match.group(1)
+                    and int(right_match.group(2)) == int(left_match.group(2)) + 1
+                )
             complex_cursor = (
                 left["has_backup"] or right["has_backup"]
                 or left["has_forward"] or right["has_forward"]
@@ -796,8 +805,11 @@ def _find_split_measure_candidates(
             explicit_barlines = (
                 left["has_explicit_barline"] or right["has_explicit_barline"]
             )
+            # OMR split-bar repair is intended for a bar fragmented at a
+            # source system break. Adjacent fragments within one system are
+            # not merged automatically: they may be two genuine short bars.
             safe_candidate = (
-                same_source_system
+                adjacent_source_systems
                 and not (
                     crosses_section or touches_intentional_partial
                     or hidden_spacers or complex_cursor or explicit_barlines
@@ -818,6 +830,9 @@ def _find_split_measure_candidates(
                     "crosses_section_boundary": crosses_section,
                     "touches_intentional_partial": touches_intentional_partial,
                     "same_source_system": same_source_system,
+                    "adjacent_source_systems": adjacent_source_systems,
+                    "first_source_system": left_system,
+                    "second_source_system": right_system,
                     "source_system": left_system,
                     "hidden_spacers_present": hidden_spacers,
                     "complex_voice_cursor": complex_cursor,
@@ -1043,6 +1058,13 @@ def validate_and_repair_musicxml(
     original_hash = _event_signature(root)
     allowed_partial_set = {str(value).strip() for value in (allowed_partial_measures or []) if str(value).strip()}
     section_start_set = {str(value).strip() for value in (section_start_measures or []) if str(value).strip()}
+    # A section's first bar and the previous section's last bar may both be
+    # incomplete. Protect both sides of every declared section boundary.
+    for section_start in list(section_start_set):
+        if section_start.isdigit():
+            allowed_partial_set.add(section_start)
+            if int(section_start) > 1:
+                allowed_partial_set.add(str(int(section_start) - 1))
     split_merges: list[dict[str, Any]] = []
     measure_systems = _omr_measure_systems(omr_json_path)
     merged_source_indices: list[int] = []
