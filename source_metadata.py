@@ -422,6 +422,10 @@ def apply_source_metadata_to_musicxml(
         label = re.sub(r"[^a-z0-9]+", "_", str(link.get("label", "")).lower()).strip("_")
         if link.get("url"):
             misc_fields.append((f"source_link_{label or index}", link["url"]))
+    for index, note in enumerate(metadata_report.get("other_text", []), 1):
+        value = re.sub(r"\s+", " ", str(note)).strip()
+        if value:
+            misc_fields.append((f"source_note_{index}", value))
     if metadata_report.get("copyright_disclaimer"):
         misc_fields.append(("copyright_disclaimer", metadata_report["copyright_disclaimer"]))
 
