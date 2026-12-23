@@ -51,17 +51,21 @@ jobs:
 
           import cairosvg
           import cv2
+          import music21
           import numpy
+          import partitura
           import pypdf
           import reportlab
           import score_reader
           import streamlit
           import verovio
+          from lxml import etree
 
           print("Native OpenGL and Python dependency smoke test passed")
           for package in (
               "numpy", "opencv-python", "score-reader", "streamlit",
               "verovio", "CairoSVG", "pypdf", "reportlab",
+              "lxml", "partitura", "music21",
           ):
               print(f"{package}: {version(package)}")
           print(f"OpenCV runtime: {cv2.__version__}")
@@ -69,4 +73,7 @@ jobs:
 
       - name: Compile application entrypoints
         run: |
-          python -m py_compile app.py streamlit_app.py scoreflow_ui.py
+          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py
+
+      - name: Run MusicXML QA tests
+        run: python -m unittest discover -s tests -v
