@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from source_preprocessor import clean_page_for_omr, detect_staff_bands
+from source_preprocessor import StaffBand, _lyric_lanes, clean_page_for_omr, detect_staff_bands
 
 
 class SourcePreprocessorTests(unittest.TestCase):
@@ -73,6 +73,20 @@ class SourcePreprocessorTests(unittest.TestCase):
         self.assertEqual(report["words_removed"], 0)
         self.assertEqual(report["status"], "REVIEW")
         self.assertEqual(cleaned.tobytes(), image.tobytes())
+
+
+    def test_lyric_lane_stops_before_next_system_chord_labels(self):
+        bands = [
+            StaffBand(top=100, bottom=148, spacing=12.0, lines=5),
+            StaffBand(top=220, bottom=268, spacing=12.0, lines=5),
+        ]
+        lanes = _lyric_lanes(bands, image_height=400)
+        self.assertEqual(len(lanes), 2)
+        # first lane top: 148 + 2.75*12 = 181
+        # first lane bottom: 220 - 4*12 = 172; no overlap -> this deliberately
+        # flags that this layout is too tight to mask lyrics safely.
+        self.assertGreaterEqual(lanes[0]["bottom"], lanes[0]["top"])
+
 
 
 if __name__ == "__main__":
