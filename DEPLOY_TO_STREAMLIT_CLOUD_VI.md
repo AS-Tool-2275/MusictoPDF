@@ -26,7 +26,19 @@ git push -u origin main
 4. Mở **Advanced settings** và chọn **Python 3.11**.
 5. Nhấn Deploy. Streamlit sẽ tạo URL dạng `https://<subdomain>.streamlit.app/`.
 
-**Quan trọng:** Streamlit Community Cloud mặc định chọn Python 3.12 tại thời điểm viết hướng dẫn. Score Reader 0.2.5 yêu cầu Python 3.10 hoặc 3.11, nên phải chọn Python 3.11 trong Advanced settings. Đổi Python version sau khi đã deploy không phải thao tác chỉnh requirements đơn giản; cần xóa và deploy lại app theo tài liệu Streamlit.
+**Quan trọng — phiên bản Python được khóa theo lần tạo app:** Score Reader 0.2.5 yêu cầu Python >=3.10 và <3.12; TensorFlow 2.15.1 trong dependency chain có wheel phù hợp với Python 3.11 nhưng không phải Python 3.14. Vì vậy phải chọn **Python 3.11** trong Advanced settings trước khi nhấn Deploy.
+
+### Nếu app hiện tại đã chạy Python 3.14.x
+
+Dấu hiệu xác nhận là log có dòng `Using Python 3.14.x environment`. Trong trường hợp này:
+
+1. **Không chỉ sửa `requirements.txt`, thêm `runtime.txt`, push commit hoặc bấm Reboot** — các thao tác đó không đổi Python runtime của app đã tạo.
+2. Trước khi xóa app, lưu lại mọi giá trị trong **Secrets**, cấu hình domain/subdomain và các thiết lập deploy cần dùng lại.
+3. Trong Streamlit Community Cloud, chọn app `musictopdf` → **Settings / Manage app** → **Delete app**.
+4. Tạo app mới từ repository `AS-Tool-2275/MusictoPDF`, branch `main`, entrypoint `app.py`.
+5. Mở **Advanced settings**, chọn **Python 3.11**, rồi Deploy. Khôi phục Secrets và cấu hình domain nếu cần. Có thể dùng lại subdomain `musictopdf` nếu Streamlit còn cho phép cấp lại tên đó; đừng giả định tên sẽ tự được giữ sau khi xóa.
+
+Tài liệu chính thức: https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app/upgrade-python — Streamlit yêu cầu delete và redeploy để thay phiên bản Python của app đã deploy.
 
 ## C. Dependencies được cài tự động
 
@@ -64,7 +76,7 @@ Nếu PDF dài, chia thành các lượt trang `1-6`, `7-12`... Nếu ứng dụ
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| Score Reader báo Python unsupported | Xóa app và deploy lại; chọn Python 3.11 trong Advanced settings. |
+| Log ghi `Using Python 3.14.x` hoặc Score Reader báo Python unsupported | Xóa app hiện tại và tạo lại; chọn Python 3.11 trong Advanced settings trước khi Deploy. Chỉ push code/Reboot không đổi Python runtime đã khóa. |
 | `java` không tìm thấy | Kiểm tra `packages.txt` ở root và có dòng `openjdk-21-jre-headless`; xem Cloud logs rồi Reboot app. |
 | Verovio không sẵn sàng | Kiểm tra `verovio==6.5.0` trong `requirements.txt`; xem Cloud logs để tìm lỗi wheel/native dependency. |
 | CairoSVG lỗi thư viện native | Kiểm tra `libcairo2` có trong `packages.txt`, sau đó Reboot/redeploy. |

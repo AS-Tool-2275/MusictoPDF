@@ -1,4 +1,5 @@
-# Streamlit Community Cloud: choose Python 3.11 in Advanced settings.
+# IMPORTANT: create/recreate the Streamlit Community Cloud app with Python 3.11 in Advanced settings.
+# This file installs packages; it does NOT select or change the app's Python interpreter.
 streamlit==1.68.0
 score-reader[pdf]==0.2.5
 verovio==6.5.0

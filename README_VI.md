@@ -29,7 +29,7 @@ Có thể thay đổi các giới hạn qua biến môi trường `SCOREFLOW_MAX
 
 ## Deploy
 
-Xem `DEPLOY_TO_STREAMLIT_CLOUD_VI.md`. **Bắt buộc chọn Python 3.11 ở Advanced settings khi tạo app**; không dựa vào `runtime.txt`. Streamlit Community Cloud mặc định có thể chọn Python 3.12, trong khi Score Reader 0.2.5 yêu cầu Python >=3.10 và <3.12.
+Xem `DEPLOY_TO_STREAMLIT_CLOUD_VI.md`. **Bắt buộc tạo app với Python 3.11 trong Advanced settings**; `requirements.txt` không chọn được Python runtime và không dùng `runtime.txt` để đổi phiên bản. Nếu app đã deploy mà log ghi `Using Python 3.14.x`, chỉ push code hoặc Reboot sẽ không đổi interpreter: phải xóa app hiện tại và tạo lại, chọn Python 3.11. Score Reader 0.2.5 yêu cầu Python >=3.10 và <3.12.
 
 ## Chạy kiểm tra local
 
