@@ -348,6 +348,31 @@ def _append_lyric(note: etree._Element, text: str, number: int) -> bool:
     return True
 
 
+def _has_rest_between(
+    part: etree._Element,
+    start_note: etree._Element,
+    end_note: etree._Element,
+) -> bool:
+    """Return True when a rest in the same voice lies between two note events."""
+    sequence = [node for node in part.iter() if _local(node) == "note"]
+    try:
+        start_index = next(i for i, node in enumerate(sequence) if node is start_note)
+        end_index = next(i for i, node in enumerate(sequence) if node is end_note)
+    except StopIteration:
+        return True
+    if end_index <= start_index:
+        return True
+    voice = _text(_child(start_note, "voice")) or "1"
+    for node in sequence[start_index + 1:end_index]:
+        node_voice = _text(_child(node, "voice")) or "1"
+        if node_voice == voice and _child(node, "rest") is not None:
+            return True
+        if node_voice != voice:
+            # Multi-voice overlap is ambiguous for syllable-to-note extension.
+            return True
+    return False
+
+
 def _add_spatial_lyric_extenders(
     start_note: etree._Element,
     continuation_notes: list[etree._Element],
@@ -469,6 +494,21 @@ def recover_lyrics_from_source(
         return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "multi_part_alignment_requires_review", "lyrics_inserted": 0}
     part = parts[0]
     measures = [node for node in part if _local(node) == "measure"]
+    voices = {
+        _text(_child(note, "voice")) or "1"
+        for note in part.iter()
+        if _local(note) == "note" and _child(note, "rest") is None
+    }
+    if len(voices) > 1:
+        return {
+            "engine": "ScoreFlow Vietnamese Lyrics OCR",
+            "version": "2.3.0",
+            "status": "REVIEW",
+            "error": "multi_voice_alignment_requires_review",
+            "voices_detected": sorted(voices),
+            "lyrics_inserted": 0,
+            "note": "Lyrics OCR note alignment is restricted to one voice per part until a voice-aware alignment model is available.",
+        }
     total_regions = sum(len(page.get("score", {}).get("measures", [])) for page in pages)
     if total_regions != len(measures):
         return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "omr_musicxml_measure_count_mismatch", "omr_regions": total_regions, "musicxml_measures": len(measures), "lyrics_inserted": 0}
@@ -598,12 +638,16 @@ def recover_lyrics_from_source(
                     left_index = left_match["anchor_index"]
                     right_index = right_match["anchor_index"]
                     if right_index > left_index + 1:
+                        start_note = left_match["anchor"]["note"]
+                        end_note = right_match["anchor"]["note"]
+                        if _has_rest_between(part, start_note, end_note):
+                            continue
                         continuation_notes = [
                             item["note"]
                             for item in anchors[left_index + 1:right_index]
                         ]
                         extenders += _add_spatial_lyric_extenders(
-                            left_match["anchor"]["note"],
+                            start_note,
                             continuation_notes,
                             verse,
                         )
