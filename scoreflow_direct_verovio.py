@@ -46,6 +46,7 @@ def build_verovio_options(
     margin_mm: float,
     systems_per_page: int,
     text_font_family: str = "Noto Sans Condensed",
+    text_font_file: str | None = None,
 ) -> dict[str, Any]:
     """Build deterministic options; encoded MusicXML controls system/page breaks."""
     if page_width_mm <= 0 or page_height_mm <= 0:
@@ -55,7 +56,7 @@ def build_verovio_options(
     if systems_per_page < 1:
         raise ValueError("systems_per_page must be at least 1.")
     # Verovio page dimensions use tenths of a millimetre (2100 x 2970 = A4).
-    return {
+    options = {
         "inputFrom": "musicxml",
         "breaks": "encoded",
         "pageWidth": int(round(page_width_mm * 10)),
@@ -80,6 +81,12 @@ def build_verovio_options(
         "lyricNoStartHyphen": False,
         "logLevel": "warning",
     }
+    if text_font_file:
+        font_path = Path(text_font_file).expanduser()
+        if not font_path.is_file():
+            raise FileNotFoundError(f"Configured lyric font file does not exist: {font_path}")
+        options["fontAddTextAs"] = f"{text_font_family}={font_path.resolve()}"
+    return options
 
 
 def render_musicxml_to_pdf(
@@ -91,6 +98,7 @@ def render_musicxml_to_pdf(
     margin_mm: float = 6.35,
     systems_per_page: int = 4,
     text_font_family: str = "Noto Sans Condensed",
+    text_font_file: str | None = None,
     report_path: str | Path | None = None,
 ) -> dict[str, Any]:
     source = Path(input_musicxml)
@@ -105,6 +113,7 @@ def render_musicxml_to_pdf(
         margin_mm=margin_mm,
         systems_per_page=systems_per_page,
         text_font_family=text_font_family,
+        text_font_file=text_font_file,
     )
 
     try:
@@ -187,6 +196,8 @@ def render_musicxml_to_pdf(
         "musicxml_counts_after": after_counts,
         "musicxml_counts_preserved": before_counts == after_counts,
         "verovio_options": options,
+        "text_font_family": text_font_family,
+        "text_font_file": str(Path(text_font_file).expanduser().resolve()) if text_font_file else None,
         "pages": page_reports,
         "principles": [
             "Verovio is explicitly set to breaks=encoded; it does not decide new system/page breaks.",
@@ -212,6 +223,7 @@ def main() -> int:
     parser.add_argument("--margin-mm", type=float, default=6.35)
     parser.add_argument("--systems-per-page", type=int, default=4)
     parser.add_argument("--text-font-family", default="Noto Sans Condensed")
+    parser.add_argument("--text-font-file", default=None)
     args = parser.parse_args()
     try:
         report = render_musicxml_to_pdf(
@@ -222,6 +234,7 @@ def main() -> int:
             margin_mm=args.margin_mm,
             systems_per_page=args.systems_per_page,
             text_font_family=args.text_font_family,
+            text_font_file=args.text_font_file,
             report_path=args.report,
         )
         print(json.dumps({
