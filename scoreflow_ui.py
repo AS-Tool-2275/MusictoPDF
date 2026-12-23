@@ -31,6 +31,7 @@ from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
 from chord_ocr import recover_chords_from_source  # noqa: E402
 from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
+from omr_rest_reconcile import reconcile_partial_boundary_rests  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
@@ -371,6 +372,7 @@ if run and uploaded:
             source_preprocess_report = None
             source_metadata_report = None
             source_metadata_apply_report = None
+            boundary_rest_report = None
             lyrics_report = None
             chords_report = None
             source_for_render: Path
@@ -403,7 +405,7 @@ if run and uploaded:
                             source_metadata_report = extract_source_metadata(
                                 input_paths,
                                 source_metadata_json,
-                                selected_pdf_pages=pages_to_process,
+                                selected_pdf_pages=None if is_pdf else pages_to_process,
                                 language="vie+eng",
                                 dpi=300,
                             )
@@ -448,7 +450,7 @@ if run and uploaded:
                         f"Source Analyzer: {source_system_count} hệ thống khuông trên "
                         f"{len(source_systems_per_page)} trang có nhạc. "
                         f"Đã tạo {source_preprocess_report.get('pages_sent_to_omr', 0)} ảnh OMR; "
-                        "lời ca được OCR riêng trên source gốc; hợp âm được giữ nguyên trong bản OMR và chưa tự suy diễn lại."
+                        "lời ca và ký hiệu hợp âm được mask trên bản sao OMR, còn source gốc được giữ cho OCR riêng."
                     )
                     with st.expander("Chi tiết Source Analyzer", expanded=False):
                         st.json({
@@ -469,7 +471,7 @@ if run and uploaded:
                         )
 
                     omr_inputs = [Path(value) for value in source_preprocess_report["omr_input_paths"]]
-                    with st.spinner("Score Reader đang nhận diện nốt trên bản sao chỉ che lyric lane; chord labels và ký hiệu khuông được giữ..."):
+                    with st.spinner("Score Reader đang nhận diện nốt trên bản sao đã mask lyric/chord labels; bản nguồn gốc được giữ nguyên..."):
                         omr_report = _recognize_with_source_notation(
                             omr_inputs,
                             musicxml_out,
@@ -507,6 +509,39 @@ if run and uploaded:
                             source_for_render = lyrics_musicxml
                         else:
                             source_for_render = musicxml_out
+
+                        # The upstream MusicXML writer may turn horizontal
+                        # whitespace into visible rests. On explicitly selected
+                        # partial boundary bars, remove only leading/trailing
+                        # rests unsupported by the OMR rest detector.
+                        if allowed_partial_measures and source_for_render.is_file():
+                            reconciled_xml = work / f"{output_stem}.boundary_reconciled.musicxml"
+                            try:
+                                boundary_rest_report = reconcile_partial_boundary_rests(
+                                    source_for_render,
+                                    omr_json,
+                                    reconciled_xml,
+                                    partial_measures=allowed_partial_measures,
+                                )
+                                if reconciled_xml.is_file():
+                                    source_for_render = reconciled_xml
+                                st.write("**Partial Measure / Boundary Rest Reconciliation**")
+                                st.json(boundary_rest_report)
+                                if boundary_rest_report.get("summary", {}).get("boundary_rests_removed", 0):
+                                    st.info(
+                                        f"Đã loại {boundary_rest_report['summary']['boundary_rests_removed']} "
+                                        "rest biên không có bằng chứng trong OMR ở các ô partial được chọn."
+                                    )
+                                if boundary_rest_report.get("status") == "REVIEW":
+                                    st.warning("Một số ô partial không đủ bằng chứng để sửa rest an toàn; các ô đó được giữ nguyên.")
+                            except Exception as rest_exc:
+                                boundary_rest_report = {
+                                    "engine": "ScoreFlow OMR Boundary Rest Reconciliation",
+                                    "status": "REVIEW",
+                                    "error": f"{type(rest_exc).__name__}: {rest_exc}",
+                                }
+                                st.warning(f"Đối chiếu rest biên không hoàn tất: {type(rest_exc).__name__}: {rest_exc}")
+
                         st.write("**Lyrics OCR / Note Alignment**")
                         st.json({
                             "status": lyrics_report.get("status"),
@@ -861,6 +896,18 @@ if run and uploaded:
                                 download_files,
                                 "Tải Chord OCR report",
                                 chords_json,
+                                "application/json",
+                            )
+                        if boundary_rest_report is not None:
+                            boundary_rest_json = work / f"{output_stem}.boundary_rest_reconcile.json"
+                            boundary_rest_json.write_text(
+                                json.dumps(boundary_rest_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải Boundary Rest Reconciliation report",
+                                boundary_rest_json,
                                 "application/json",
                             )
                         if source_metadata_report:
