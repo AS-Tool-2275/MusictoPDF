@@ -54,6 +54,11 @@ class MusicXmlQaTests(unittest.TestCase):
             self.assertEqual(first[0].xpath("string(*[local-name()='type'])"), "eighth")
             self.assertEqual(report["summary"]["safe_repairs"], 1)
             self.assertTrue(report["summary"]["core_music_hash_preserved"])
+            self.assertTrue(report["schema_validation"]["checked"])
+            self.assertTrue(report["schema_validation"]["valid"])
+            self.assertTrue(report["independent_parsers"]["partitura"]["parsed"])
+            self.assertTrue(report["independent_parsers"]["music21"]["parsed"])
+            self.assertEqual(report["status"], "PASS")
             self.assertTrue(report_path.is_file())
 
     def test_unrepresentable_duration_is_reported_not_rounded(self):
