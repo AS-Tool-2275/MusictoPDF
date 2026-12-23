@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ def _score(notes: str) -> str:
     <measure number="1">
       <attributes>
         <divisions>10080</divisions>
+        <key><fifths>0</fifths></key>
         <time><beats>4</beats><beat-type>4</beat-type></time>
         <clef><sign>G</sign><line>2</line></clef>
       </attributes>
@@ -36,6 +38,24 @@ def _eighth_notes(first_type: bool = False) -> str:
             </note>"""
         )
     return "\n".join(result)
+
+
+def _omr_system_map(path: Path, tops: list[float]) -> None:
+    path.write_text(
+        json.dumps({
+            "pages": [{
+                "width": 2000,
+                "height": 3000,
+                "score": {
+                    "measures": [
+                        {"left": 0.05 + index * 0.45, "right": 0.45 + index * 0.45, "top": top, "bottom": top + 0.05}
+                        for index, top in enumerate(tops)
+                    ]
+                }
+            }]
+        }),
+        encoding="utf-8",
+    )
 
 
 class MusicXmlQaTests(unittest.TestCase):
@@ -175,10 +195,13 @@ class MusicXmlQaTests(unittest.TestCase):
             output = Path(tmp) / "output.musicxml"
             source.write_text(score, encoding="utf-8")
 
+            omr_json = Path(tmp) / "input.omr.json"
+            _omr_system_map(omr_json, [0.10, 0.10])
             report = validate_and_repair_musicxml(
                 source,
                 output,
                 auto_merge_split_measures=True,
+                omr_json_path=omr_json,
             )
             tree = etree.parse(str(output))
             measures = tree.xpath("//*[local-name()='measure']")
@@ -191,6 +214,47 @@ class MusicXmlQaTests(unittest.TestCase):
             self.assertEqual(report["summary"]["split_measure_merges"], 1)
             self.assertTrue(report["summary"]["core_music_hash_preserved"])
             self.assertEqual(report["status"], "PASS")
+
+    def test_different_source_systems_are_not_merged(self):
+        one_quarter = """
+        <note>
+          <pitch><step>C</step><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+        </note>
+        """
+        score = _score(one_quarter).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>2</beats><beat-type>4</beat-type>",
+        )
+        score = score.replace(
+            "</measure>",
+            "</measure><measure number='2'>" + one_quarter + "</measure>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            omr_json = Path(tmp) / "input.omr.json"
+            source.write_text(score, encoding="utf-8")
+            _omr_system_map(omr_json, [0.10, 0.25])
+
+            report = validate_and_repair_musicxml(
+                source,
+                output,
+                auto_merge_split_measures=True,
+                omr_json_path=omr_json,
+            )
+            tree = etree.parse(str(output))
+
+            self.assertEqual(len(tree.xpath("//*[local-name()='measure']")), 2)
+            self.assertEqual(report["summary"]["split_measure_merges"], 0)
+            self.assertTrue(
+                any(
+                    item.get("code") == "possible-split-measure-pair"
+                    and item.get("same_source_system") is False
+                    for item in report["warnings"]
+                )
+            )
 
     def test_section_boundary_blocks_split_merge_and_keeps_partial_bars(self):
         one_quarter = """
@@ -213,12 +277,15 @@ class MusicXmlQaTests(unittest.TestCase):
             output = Path(tmp) / "output.musicxml"
             source.write_text(score, encoding="utf-8")
 
+            omr_json = Path(tmp) / "input.omr.json"
+            _omr_system_map(omr_json, [0.10, 0.10])
             report = validate_and_repair_musicxml(
                 source,
                 output,
                 allowed_partial_measures=["1", "2"],
                 section_start_measures=["2"],
                 auto_merge_split_measures=True,
+                omr_json_path=omr_json,
             )
             tree = etree.parse(str(output))
             measures = tree.xpath("//*[local-name()='measure']")
