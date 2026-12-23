@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -89,6 +91,50 @@ def build_verovio_options(
     return options
 
 
+def _discover_text_font_file(family: str, configured: str | None = None) -> Path:
+    """Resolve an installed static font and fail rather than silently substituting."""
+    if configured:
+        path = Path(configured).expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f"Configured lyric font file does not exist: {path}")
+        return path.resolve()
+
+    fc_match = shutil.which("fc-match")
+    if fc_match:
+        candidates = [family, "Liberation Sans Narrow", "DejaVu Sans Condensed"]
+        for candidate_family in candidates:
+            proc = subprocess.run(
+                [fc_match, "-f", "%{family}|%{file}", f"{candidate_family}:style=Bold"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=5, check=False,
+            )
+            if proc.returncode != 0 or "|" not in proc.stdout:
+                continue
+            resolved_family, raw_path = proc.stdout.strip().split("|", 1)
+            font_path = Path(raw_path)
+            if not font_path.is_file():
+                continue
+            if candidate_family == family and family.casefold() not in resolved_family.casefold():
+                continue
+            # Register fallback faces under the requested MusicXML family alias.
+            return font_path.resolve()
+
+    known_paths = (
+        "/usr/share/fonts/truetype/noto/NotoSansCondensed-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSansNarrow-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
+    )
+    for raw_path in known_paths:
+        path = Path(raw_path)
+        if path.is_file():
+            return path.resolve()
+    raise RuntimeError(
+        "No registerable lyric font found. Install Noto Sans Condensed or Liberation Sans Narrow, "
+        "or configure SCOREFLOW_LYRIC_FONT with a static TTF/OTF file."
+    )
+
+
 def render_musicxml_to_pdf(
     input_musicxml: str | Path,
     output_pdf: str | Path,
@@ -107,13 +153,14 @@ def render_musicxml_to_pdf(
         raise FileNotFoundError(source)
 
     before_counts = _count_musicxml(source)
+    resolved_font_path = _discover_text_font_file(text_font_family, text_font_file)
     options = build_verovio_options(
         page_width_mm=page_width_mm,
         page_height_mm=page_height_mm,
         margin_mm=margin_mm,
         systems_per_page=systems_per_page,
         text_font_family=text_font_family,
-        text_font_file=text_font_file,
+        text_font_file=str(resolved_font_path),
     )
 
     try:
@@ -197,7 +244,7 @@ def render_musicxml_to_pdf(
         "musicxml_counts_preserved": before_counts == after_counts,
         "verovio_options": options,
         "text_font_family": text_font_family,
-        "text_font_file": str(Path(text_font_file).expanduser().resolve()) if text_font_file else None,
+        "text_font_file": str(resolved_font_path),
         "pages": page_reports,
         "principles": [
             "Verovio is explicitly set to breaks=encoded; it does not decide new system/page breaks.",
