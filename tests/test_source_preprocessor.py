@@ -30,8 +30,8 @@ class SourcePreprocessorTests(unittest.TestCase):
         boxes = [
             {"text": "HONG AN CHUA", "confidence": 95, "left": 390, "top": 65, "width": 90, "height": 20,
              "x_center": 435, "y_center": 75},
-            {"text": "Dm", "confidence": 93, "left": 520, "top": 150, "width": 40, "height": 18,
-             "x_center": 540, "y_center": 159},
+            {"text": "Dm", "confidence": 93, "left": 520, "top": 170, "width": 40, "height": 18,
+             "x_center": 540, "y_center": 179},
             {"text": "Hồng", "confidence": 91, "left": 340, "top": 330, "width": 45, "height": 20,
              "x_center": 362.5, "y_center": 340},
             {"text": "ân", "confidence": 89, "left": 400, "top": 330, "width": 20, "height": 20,
@@ -48,14 +48,18 @@ class SourcePreprocessorTests(unittest.TestCase):
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["words_removed"], 2)
         self.assertEqual(report["removed_text_preview"], ["Hồng", "ân"])
-        self.assertTrue(report["chord_labels_preserved"])
+        self.assertEqual(report["chord_labels_removed"], 1)
+        self.assertTrue(report["chord_labels_masked_for_omr"])
+        self.assertTrue(report["title_key_time_and_staff_notation_preserved"])
         self.assertFalse(report["notation_regions_modified"])
-        # Only lyric boxes change. Title and chord labels remain intact.
+        # Chords and lyrics are masked only in the OMR copy. The original
+        # image remains intact for Chord OCR and Lyrics OCR.
         self.assertEqual(cleaned.getpixel((400, 70)), image.getpixel((400, 70)))
-        self.assertEqual(cleaned.getpixel((530, 158)), image.getpixel((530, 158)))
+        self.assertNotEqual(cleaned.getpixel((530, 178)), image.getpixel((530, 178)))
         self.assertNotEqual(cleaned.getpixel((345, 335)), image.getpixel((345, 335)))
         self.assertEqual(cleaned.getpixel((125, 215)), image.getpixel((125, 215)))
         self.assertEqual(image.getpixel((345, 335)), (0, 0, 0))
+        self.assertEqual(image.getpixel((530, 178)), (0, 0, 0))
         # An OCR dash in the lyric lane is not a lyric word and must remain.
         self.assertEqual(cleaned.getpixel((610, 335)), image.getpixel((610, 335)))
 
