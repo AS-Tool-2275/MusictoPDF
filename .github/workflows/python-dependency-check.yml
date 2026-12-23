@@ -31,7 +31,7 @@ jobs:
       - name: Install native runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcairo2 libgl1
+          sudo apt-get install -y libcairo2 libgl1 tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie
 
       - name: Install Python dependencies
         run: |
@@ -51,6 +51,7 @@ jobs:
 
           import cairosvg
           import cv2
+          import fitz
           import music21
           import numpy
           import partitura
@@ -61,55 +62,26 @@ jobs:
           import verovio
           from lxml import etree
 
-          print("Native OpenGL and Python dependency smoke test passed")
+          print("Native runtime and Python dependency smoke test passed")
           for package in (
               "numpy", "opencv-python", "score-reader", "streamlit",
               "verovio", "CairoSVG", "pypdf", "reportlab",
-              "lxml", "partitura", "music21",
+              "PyMuPDF", "lxml", "partitura", "music21",
           ):
               print(f"{package}: {version(package)}")
           print(f"OpenCV runtime: {cv2.__version__}")
+          print(f"PyMuPDF runtime: {fitz.VersionBind}")
           PY
 
-      - name: Compile application entrypoints
+      - name: Verify Vietnamese OCR language data
         run: |
-          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py
+          tesseract --list-langs | tee /tmp/tesseract-langs.txt
+          grep -qx "vie" /tmp/tesseract-langs.txt
+          grep -qx "eng" /tmp/tesseract-langs.txt
 
-
-      - name: Inspect pinned Score Reader runtime API
+      - name: Compile application and recognition modules
         run: |
-          python - <<'PY'
-          import base64
-          import importlib
-          import inspect
-          import io
-          import zipfile
-          from pathlib import Path
+          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py source_preprocessor.py lyrics_ocr.py pdf_visual_qa.py
 
-          parts = [Path(f".runtime_bundle/part{i:02d}.txt").read_text().strip() for i in range(12)]
-          archive = zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(parts), validate=True)))
-          names = archive.namelist()
-          wrapper_name = next(n for n in names if n.endswith("score_reader_omr.py"))
-          source = archive.read(wrapper_name).decode("utf-8", errors="replace")
-          print("=== WRAPPER SOURCE START ===")
-          print(source[:24000])
-          print("=== WRAPPER SOURCE END ===")
-          modules = ["score_reader", "score_reader.interpreter", "score_reader.config", "score_reader.models"]
-          for module_name in modules:
-              try:
-                  module = importlib.import_module(module_name)
-                  print(f"\n=== MODULE {module_name}: {getattr(module, '__file__', '')} ===")
-                  for name, obj in inspect.getmembers(module):
-                      if (inspect.isclass(obj) or inspect.isfunction(obj)) and not name.startswith("_"):
-                          try:
-                              signature = inspect.signature(obj)
-                          except Exception:
-                              signature = "(signature unavailable)"
-                          doc = (inspect.getdoc(obj) or "").splitlines()[:5]
-                          print(name, signature, "DOC:", " | ".join(doc))
-              except Exception as exc:
-                  print(f"MODULE {module_name} unavailable: {type(exc).__name__}: {exc}")
-          PY
-
-      - name: Run MusicXML QA tests
+      - name: Run package tests
         run: python -m unittest discover -s tests -v
