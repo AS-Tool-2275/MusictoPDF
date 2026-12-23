@@ -44,6 +44,24 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertFalse(options["adjustPageWidth"])
         self.assertFalse(options["adjustPageHeight"])
 
+    def test_renderer_registers_custom_text_font_alias(self):
+        with tempfile.TemporaryDirectory() as td:
+            font_file = Path(td) / "NotoSansCondensed-Bold.ttf"
+            font_file.write_bytes(b"placeholder-for-options-test")
+            options = build_verovio_options(
+                page_width_mm=406.4,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                text_font_file=str(font_file),
+            )
+            self.assertEqual(
+                options["fontAddTextAs"],
+                f"Noto Sans Condensed={font_file.resolve()}",
+            )
+            self.assertEqual(options["fontText"], "Noto Sans Condensed")
+
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
         and importlib.util.find_spec("cairosvg")
