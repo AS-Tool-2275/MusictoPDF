@@ -307,6 +307,128 @@ def _check_schema(tree: etree._ElementTree) -> dict[str, Any]:
     return result
 
 
+_ACCIDENTAL_ALTER = {
+    "flat": -1.0,
+    "natural": 0.0,
+    "sharp": 1.0,
+    "double-flat": -2.0,
+    "flat-flat": -2.0,
+    "double-sharp": 2.0,
+    "sharp-sharp": 2.0,
+    "natural-flat": -1.0,
+    "natural-sharp": 1.0,
+}
+
+
+def _key_signature_alter(fifths: int, step: str) -> float:
+    sharp_order = ("F", "C", "G", "D", "A", "E", "B")
+    flat_order = ("B", "E", "A", "D", "G", "C", "F")
+    if fifths > 0 and step in sharp_order[: min(fifths, 7)]:
+        return 1.0
+    if fifths < 0 and step in flat_order[: min(abs(fifths), 7)]:
+        return -1.0
+    return 0.0
+
+
+def _validate_accidentals(root: etree._Element) -> list[dict[str, Any]]:
+    """Report accidental glyphs that contradict pitch alter or repeat the key signature."""
+    issues: list[dict[str, Any]] = []
+    for part_index, part in enumerate(
+        node for node in root if _local(node) == "part"
+    ):
+        part_id = part.get("id", str(part_index))
+        fifths = 0
+        for measure in (node for node in part if _local(node) == "measure"):
+            measure_no = measure.get("number", "")
+            attributes = _first(measure, "attributes")
+            if attributes is not None:
+                key = _first(attributes, "key")
+                if key is not None:
+                    try:
+                        fifths = int(_text(_first(key, "fifths"), "0"))
+                    except ValueError:
+                        fifths = 0
+            accidental_state: dict[tuple[str, str], float] = {}
+            for note_index, note in enumerate(_children(measure, "note"), 1):
+                pitch = _first(note, "pitch")
+                if pitch is None:
+                    continue
+                step = _text(_first(pitch, "step"))
+                octave = _text(_first(pitch, "octave"))
+                if not step:
+                    continue
+                try:
+                    pitch_alter = float(_text(_first(pitch, "alter"), "0"))
+                except ValueError:
+                    continue
+                accidental_node = _first(note, "accidental")
+                key_alter = _key_signature_alter(fifths, step)
+                state_key = (step, octave)
+                location = {
+                    "part": part_id,
+                    "measure": measure_no,
+                    "note_index": note_index,
+                    "pitch": f"{step}{octave}",
+                    "key_fifths": fifths,
+                    "pitch_alter": pitch_alter,
+                }
+                if accidental_node is not None:
+                    accidental_text = _text(accidental_node).lower()
+                    glyph_alter = _ACCIDENTAL_ALTER.get(accidental_text)
+                    if glyph_alter is None:
+                        issues.append(
+                            {
+                                "code": "unsupported-accidental-glyph",
+                                "severity": "info",
+                                **location,
+                                "accidental": accidental_text,
+                                "message": "Accidental glyph is outside the validator's common alteration map; review visually.",
+                            }
+                        )
+                        continue
+                    if abs(glyph_alter - pitch_alter) > 1e-6:
+                        issues.append(
+                            {
+                                "code": "accidental-alter-conflict",
+                                "severity": "warning",
+                                **location,
+                                "accidental": accidental_text,
+                                "message": "Displayed accidental does not match the pitch alter in MusicXML.",
+                            }
+                        )
+                    elif (
+                        abs(glyph_alter - key_alter) < 1e-6
+                        and accidental_node.get("cautionary") != "yes"
+                        and accidental_node.get("editorial") != "yes"
+                        and accidental_node.get("parentheses") != "yes"
+                        and accidental_node.get("bracket") != "yes"
+                    ):
+                        issues.append(
+                            {
+                                "code": "redundant-accidental-in-key-signature",
+                                "severity": "warning",
+                                **location,
+                                "accidental": accidental_text,
+                                "message": "Accidental repeats the current key signature; verify whether OMR added it unnecessarily. It was not removed.",
+                            }
+                        )
+                    accidental_state[state_key] = pitch_alter
+                else:
+                    previous_alter = accidental_state.get(state_key, key_alter)
+                    if abs(pitch_alter - previous_alter) > 1e-6:
+                        issues.append(
+                            {
+                                "code": "missing-accidental-glyph",
+                                "severity": "warning",
+                                **location,
+                                "expected_alter": previous_alter,
+                                "message": "Pitch alter changes without a corresponding accidental glyph in this measure.",
+                            }
+                        )
+                        accidental_state[state_key] = pitch_alter
+    return issues
+
+
 def _validate_ties(root: etree._Element) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
     active: Counter[tuple[str, str, tuple[str, str, str]]] = Counter()
@@ -870,6 +992,7 @@ def validate_and_repair_musicxml(
         "unrepresentable_missing_type": 0,
         "tie_issues": 0,
         "measure_cursor_issues": 0,
+        "accidental_issues": 0,
     }
     warnings: list[dict[str, Any]] = []
     repairs: list[dict[str, Any]] = []
@@ -1064,6 +1187,15 @@ def validate_and_repair_musicxml(
             if measure.get("number") in allowed_partial_set:
                 measure.set("implicit", "yes")
                 measure.set("non-controlling", "yes")
+
+    accidental_issues = _validate_accidentals(root)
+    summary["accidental_issues"] = len(accidental_issues)
+    summary["spurious_accidental_suspects"] = sum(
+        1 for issue in accidental_issues
+        if issue.get("code") == "redundant-accidental-in-key-signature"
+    )
+    for issue in accidental_issues:
+        warnings.append(issue)
 
     tie_issues = _validate_ties(root)
     summary["tie_issues"] = len(tie_issues)
