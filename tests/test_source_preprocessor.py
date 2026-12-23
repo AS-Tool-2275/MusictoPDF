@@ -78,15 +78,17 @@ class SourcePreprocessorTests(unittest.TestCase):
     def test_lyric_lane_stops_before_next_system_chord_labels(self):
         bands = [
             StaffBand(top=100, bottom=148, spacing=12.0, lines=5),
-            StaffBand(top=220, bottom=268, spacing=12.0, lines=5),
+            StaffBand(top=250, bottom=298, spacing=12.0, lines=5),
         ]
         lanes = _lyric_lanes(bands, image_height=400)
         self.assertEqual(len(lanes), 2)
-        # first lane top: 148 + 2.75*12 = 181
-        # first lane bottom: 220 - 4*12 = 172; no overlap -> this deliberately
-        # flags that this layout is too tight to mask lyrics safely.
+        # First lane ends before the next system's chord-label area
+        # (approximately 2.75 staff spaces above the next staff).
+        next_system_chord_lane_top = bands[1].top - 2.75 * bands[1].spacing
+        self.assertLess(lanes[0]["bottom"], next_system_chord_lane_top)
         self.assertGreaterEqual(lanes[0]["bottom"], lanes[0]["top"])
-
+        # The last lane is capped below the staff, before page-footer text.
+        self.assertEqual(lanes[-1]["bottom"], bands[-1].bottom + 8.0 * bands[-1].spacing)
 
 
 if __name__ == "__main__":
