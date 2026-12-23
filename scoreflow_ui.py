@@ -76,6 +76,52 @@ def _store_download(files: list[dict], label: str, path: Path, mime: str) -> Non
             }
         )
 
+_OMR_WRITER_LOCK = __import__("threading").RLock()
+
+
+def _recognize_with_source_notation(
+    input_paths,
+    output_path,
+    *,
+    page_layout,
+    pages,
+    json_output,
+    progress_callback,
+    source_meter,
+    source_key_fifths,
+):
+    """Temporarily pass explicit source notation to Score Reader's writer.
+
+    The upstream Interpreter constructor has no initial-meter parameter in
+    Score Reader 0.2.5. Its write_musicxml() API does accept meter/key_fifths.
+    This adapter changes only the exported attributes; note/rest durations
+    remain untouched and the QA stage checks them against the selected meter.
+    """
+    import score_reader
+
+    with _OMR_WRITER_LOCK:
+        original_writer = score_reader.write_musicxml
+
+        def configured_writer(document, path, *args, **kwargs):
+            if source_meter is not None:
+                kwargs["meter"] = source_meter
+            if source_key_fifths is not None:
+                kwargs["key_fifths"] = source_key_fifths
+            return original_writer(document, path, *args, **kwargs)
+
+        score_reader.write_musicxml = configured_writer
+        try:
+            return recognize_to_musicxml(
+                input_paths,
+                output_path,
+                page_layout=page_layout,
+                pages=pages,
+                json_output=json_output,
+                progress_callback=progress_callback,
+            )
+        finally:
+            score_reader.write_musicxml = original_writer
+
 
 st.set_page_config(page_title="ScoreFlow – Sheet Music Studio", page_icon="🎼", layout="wide")
 if DOWNLOADS_KEY not in st.session_state:
@@ -110,6 +156,43 @@ with st.sidebar:
     )
 
     st.header("2. OMR – PDF / ảnh")
+    meter_labels = [
+        "Auto / 4-4",
+        "2-4",
+        "3-4",
+        "4-4",
+        "6-8",
+        "9-8",
+        "12-8",
+    ]
+    source_meter_label = st.selectbox(
+        "Nhịp nguồn",
+        meter_labels,
+        index=0,
+        help="Score Reader 0.2.5 xuất MusicXML mặc định 4/4. Chọn nhịp in trên bản gốc để ghi đúng time signature và để QA phát hiện ô quá/thiếu nhịp. Không tự đổi duration.",
+    )
+    source_meter = None if source_meter_label.startswith("Auto") else tuple(
+        int(value) for value in source_meter_label.split("-")
+    )
+    key_options = {
+        "Auto / C major (0)": 0,
+        "1 flat / F major–D minor (-1)": -1,
+        "2 flats / Bb major–G minor (-2)": -2,
+        "3 flats / Eb major–C minor (-3)": -3,
+        "4 flats / Ab major–F minor (-4)": -4,
+        "5 flats / Db major–Bb minor (-5)": -5,
+        "1 sharp / G major–E minor (+1)": 1,
+        "2 sharps / D major–B minor (+2)": 2,
+        "3 sharps / A major–F# minor (+3)": 3,
+        "4 sharps / E major–C# minor (+4)": 4,
+    }
+    source_key_label = st.selectbox(
+        "Hóa biểu nguồn",
+        list(key_options),
+        index=0,
+        help="Chọn số dấu thăng/giáng ở đầu khuông. Điều này thay đổi key signature được ghi vào MusicXML, không tự sửa cao độ.",
+    )
+    source_key_fifths = key_options[source_key_label]
     if OMR_STATUS.get("available"):
         st.success(
             f"Score Reader {OMR_STATUS.get('package_version')} · "
@@ -290,14 +373,21 @@ if run and uploaded:
                         progress_bar.progress(ratio, text=f"Đang nhận diện trang {page_number} ({done}/{total})...")
 
                     with st.spinner("Score Reader đang nhận diện nốt, nhịp, khuông và ký hiệu nhạc..."):
-                        omr_report = recognize_to_musicxml(
+                        omr_report = _recognize_with_source_notation(
                             input_paths,
                             musicxml_out,
                             page_layout=page_layout,
                             pages=selected_pages,
                             json_output=omr_json,
                             progress_callback=update_progress if is_pdf else None,
+                            source_meter=source_meter,
+                            source_key_fifths=source_key_fifths,
                         )
+                        omr_report["source_meter_override"] = (
+                            list(source_meter) if source_meter is not None else "Score Reader default 4/4"
+                        )
+                        omr_report["source_key_fifths"] = source_key_fifths
+                        omr_report["source_key_label"] = source_key_label
                     progress_bar.progress(1.0, text="Đã nhận diện xong. Đang kiểm tra MusicXML...")
                     source_for_render = musicxml_out
                     st.success("OMR hoàn tất – đã tạo MusicXML. Vui lòng kiểm tra cảnh báo trước khi phát hành.")
