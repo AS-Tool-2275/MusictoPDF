@@ -228,6 +228,64 @@ class MusicXmlQaTests(unittest.TestCase):
             self.assertEqual(report["summary"]["split_measure_merges"], 0)
             self.assertEqual(report["summary"]["intentional_partial_measures"], 2)
 
+    def test_redundant_accidental_against_key_signature_is_flagged_not_removed(self):
+        note = """
+        <note>
+          <pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+          <accidental>flat</accidental>
+        </note>
+        """
+        score = _score(note).replace(
+            "<key><fifths>0</fifths></key>",
+            "<key><fifths>-1</fifths></key>",
+        ).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>1</beats><beat-type>4</beat-type>",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(score, encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            accidental = tree.xpath("string(//*[local-name()='note']/*[local-name()='accidental'])")
+
+            self.assertEqual(accidental, "flat")
+            self.assertEqual(report["summary"]["spurious_accidental_suspects"], 1)
+            self.assertTrue(
+                any(
+                    item.get("code") == "redundant-accidental-in-key-signature"
+                    for item in report["warnings"]
+                )
+            )
+
+    def test_accidental_glyph_conflicting_with_pitch_alter_is_flagged(self):
+        note = """
+        <note>
+          <pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+          <accidental>natural</accidental>
+        </note>
+        """
+        score = _score(note).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>1</beats><beat-type>4</beat-type>",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(score, encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            self.assertTrue(
+                any(
+                    item.get("code") == "accidental-alter-conflict"
+                    for item in report["warnings"]
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
