@@ -1,4 +1,4 @@
-# ScoreFlow Community Cloud 1.6.0 – Build/Package Test Report
+# ScoreFlow Community Cloud 1.6.0 / MusicXML QA Engine 2.1.0 – Test Report
 
 ## Môi trường đóng gói
 
@@ -12,13 +12,18 @@
 
 - `python -m py_compile app.py streamlit_app.py core/*.py scripts/*.py`: PASS.
 - `python scripts/package_smoke_test.py`: PASS.
-- Kiểm tra cấu hình Cloud: Python 3.11 được hướng dẫn chọn trong Advanced settings; `packages.txt` chứa OpenJDK 17; `requirements.txt` pin Score Reader 0.2.5 và Verovio 6.5.0.
+- Kiểm tra cấu hình Cloud: Python 3.11; OpenJDK 21, libcairo2, libgl1; dependency pins cho Score Reader, Verovio, Partitura và music21.
 - Kiểm tra source: giao diện Cloud không còn tùy chọn/cấu hình Audiveris, MuseScore hoặc LilyPond.
 - Kiểm tra privacy: user-specific example MusicXML đã được loại khỏi package public/deploy; không đưa source sheet nhạc của người dùng lên GitHub.
 
+## V2.1 MusicXML QA
+
+- QA engine source: musicxml_qa.py.
+- Unit tests: safe note-type inference, preserving non-standard duration, preserving hidden rests.
+- GitHub Actions: cài dependencies, pip check, parser imports, compile và chạy unit tests; kết quả cuối sẽ được ghi sau khi workflow hoàn tất.
+
 ## Chưa thể nghiệm thu trong phiên này
 
-- Cài dependencies bằng Python 3.11 (container hiện tại chỉ có Python 3.13.5).
 - Live Score Reader OMR trên PDF scan.
 - Live Verovio render SVG và PDF trên Linux Cloud runtime.
 - Deploy Streamlit Community Cloud và kiểm tra URL thực tế (cần GitHub repository và workspace của người dùng).
