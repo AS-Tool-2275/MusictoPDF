@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf
+from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -61,6 +61,15 @@ class DirectVerovioTests(unittest.TestCase):
                 f"Noto Sans Condensed={font_file.resolve()}",
             )
             self.assertEqual(options["fontText"], "Noto Sans Condensed")
+
+    def test_explicit_font_file_is_required_to_exist(self):
+        with tempfile.TemporaryDirectory() as td:
+            font_file = Path(td) / "font.ttf"
+            font_file.write_bytes(b"test-font")
+            resolved = _discover_text_font_file("Noto Sans Condensed", str(font_file))
+            self.assertEqual(resolved, font_file.resolve())
+            with self.assertRaises(FileNotFoundError):
+                _discover_text_font_file("Noto Sans Condensed", str(font_file.with_name("missing.ttf")))
 
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
