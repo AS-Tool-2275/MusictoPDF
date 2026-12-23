@@ -267,7 +267,7 @@ def extract_source_metadata(
                     first = bands[0]
                     last = bands[-1]
                     zones = [
-                        ("header", image.crop((0, 0, image.width, max(0, int(first.top - 2.0 * first.spacing)))),
+                        ("header", image.crop((0, 0, image.width, max(0, int(first.top - 2.0 * first.spacing))))),
                         ("footer", image.crop((0, min(image.height, int(last.bottom + 8.0 * last.spacing)), image.width, image.height))),
                     ]
                 zone_previews = []
