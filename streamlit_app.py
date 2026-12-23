@@ -1,298 +1,63 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""ScoreFlow Streamlit app: Score Reader OMR -> MusicXML -> Verovio -> PDF."""
+"""Bootstrap the ScoreFlow Cloud UI from its pinned runtime bundle."""
 from __future__ import annotations
 
-import json
+import base64
+import hashlib
+import io
 import os
-import re
-import subprocess
+import runpy
+import shutil
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 import streamlit as st
-from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parent
-CORE = ROOT / "core"
-ENGINE = CORE / "score_to_pdf_flexible.py"
-sys.path.insert(0, str(CORE))
-
-from score_reader_omr import (  # noqa: E402
-    parse_page_selection,
-    recognize_to_musicxml,
-    score_reader_diagnostics,
-)
+UI_SOURCE = ROOT / "scoreflow_ui.py"
+PARTS = [ROOT / ".runtime_bundle" / f"part{i:02d}.txt" for i in range(9)]
 
 try:
-    from verovio_renderer import verovio_diagnostics  # noqa: E402
-    VEROVIO_STATUS = verovio_diagnostics()
+    if not UI_SOURCE.is_file():
+        raise FileNotFoundError("scoreflow_ui.py is missing.")
+    missing = [p.name for p in PARTS if not p.is_file()]
+    if missing:
+        raise FileNotFoundError(f"Runtime bundle parts are missing: {', '.join(missing)}")
+
+    encoded = "".join(p.read_text(encoding="ascii").strip() for p in PARTS)
+    archive_bytes = base64.b64decode(encoded, validate=True)
+    digest = hashlib.sha256(archive_bytes).hexdigest()[:20]
+
+    cache_root = Path(tempfile.gettempdir()) / f"scoreflow_runtime_{digest}"
+    package_root = cache_root / "ScoreFlow_CommunityCloud_1_6_0"
+    sentinel = package_root / "core" / "score_reader_omr.py"
+
+    if not sentinel.is_file():
+        staging = Path(tempfile.mkdtemp(prefix="scoreflow_unpack_"))
+        try:
+            with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+                for name in archive.namelist():
+                    member = Path(name)
+                    if member.is_absolute() or ".." in member.parts:
+                        raise ValueError(f"Unsafe path in runtime bundle: {name}")
+                archive.extractall(staging)
+            extracted = staging / "ScoreFlow_CommunityCloud_1_6_0"
+            if not (extracted / "core" / "score_reader_omr.py").is_file():
+                raise RuntimeError("Runtime bundle is incomplete.")
+            cache_root.mkdir(parents=True, exist_ok=True)
+            if package_root.exists():
+                shutil.rmtree(package_root)
+            os.replace(extracted, package_root)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+    runtime_ui = package_root / "scoreflow_ui.py"
+    shutil.copyfile(UI_SOURCE, runtime_ui)
+    sys.path.insert(0, str(package_root / "core"))
+    runpy.run_path(str(runtime_ui), run_name="__main__")
 except Exception as exc:
-    VEROVIO_STATUS = {"available": False, "error": f"{type(exc).__name__}: {exc}"}
-
-OMR_STATUS = score_reader_diagnostics()
-MAX_OMR_PAGES = int(os.environ.get("SCOREFLOW_MAX_OMR_PAGES", "12"))
-MAX_UPLOAD_BYTES = int(os.environ.get("SCOREFLOW_MAX_UPLOAD_MB", "50")) * 1024 * 1024
-
-st.set_page_config(page_title="ScoreFlow – Sheet Music Studio", page_icon="🎼", layout="wide")
-st.title("🎼 ScoreFlow – Sheet Music Studio")
-st.caption("Cloud edition · PDF/ảnh → Score Reader OMR → MusicXML → Verovio → PDF vector")
-st.caption(f"Giới hạn Cloud mặc định: {MAX_UPLOAD_BYTES // (1024 * 1024)} MB tổng upload/lượt · tối đa {MAX_OMR_PAGES} trang OMR mỗi lượt.")
-
-with st.sidebar:
-    st.header("1. Định dạng đầu ra")
-    profile = st.selectbox(
-        "Engraving profile",
-        ["2027", "2026", "standard"],
-        index=0,
-        format_func=lambda v: {
-            "2027": "Format 2027 – Landscape 16:9",
-            "2026": "Format 2026 – Portrait",
-            "standard": "Standard – tùy chỉnh",
-        }[v],
-    )
-    systems = st.slider("Systems per page (chỉ Standard)", 2, 10, 4, disabled=profile != "standard")
-    renderer = st.selectbox(
-        "PDF renderer",
-        ["auto", "verovio", "python"],
-        index=0,
-        format_func=lambda v: {
-            "auto": "Auto – Verovio ưu tiên",
-            "verovio": "Verovio – engraving chính",
-            "python": "Python Vector – fallback Format 2027",
-        }[v],
-        help="Bản Cloud không yêu cầu cài MuseScore hoặc LilyPond. Format 2026 cần Verovio; Python fallback hiện dành cho Format 2027/Standard.",
-    )
-
-    st.header("2. OMR – PDF / ảnh")
-    if OMR_STATUS.get("available"):
-        st.success(
-            f"Score Reader {OMR_STATUS.get('package_version')} · "
-            f"Java {OMR_STATUS.get('java_version')}"
-        )
-    else:
-        st.warning("Score Reader chưa sẵn sàng trên server.")
-        for reason in OMR_STATUS.get("reasons", []):
-            st.caption(f"• {reason}")
-    page_layout = st.selectbox(
-        "Cách đọc trang ảnh",
-        ["auto", "single", "spread", "left", "right", "rotate-left", "rotate-right", "rotate-180"],
-        index=0,
-        help="Auto tự tìm trang đôi/lật ngang. Chọn Single khi mỗi file là một trang riêng.",
-    )
-
-    st.header("3. Tuỳ chọn engraving")
-    lyric_font = os.environ.get("SCOREFLOW_LYRIC_FONT", "")
-    music_font = os.environ.get("NOTOMUSIC_FONT", "")
-    st.caption("Cloud tự dò font hệ thống. Có thể cấu hình SCOREFLOW_LYRIC_FONT qua Secrets nếu server có font riêng được cấp phép.")
-
-    st.header("4. Trạng thái renderer")
-    if VEROVIO_STATUS.get("available"):
-        st.success(f"Verovio {VEROVIO_STATUS.get('version')} available")
-    else:
-        st.warning("Verovio chưa sẵn sàng; Auto sẽ dùng fallback phù hợp.")
-        if VEROVIO_STATUS.get("error"):
-            st.caption(str(VEROVIO_STATUS["error"]))
-    st.caption("Không cần Audiveris. OMR dùng Score Reader; engraving dùng Verovio.")
-
-st.header("Chọn file nguồn")
-uploaded = st.file_uploader(
-    "Chọn một PDF, một MusicXML/MXL hoặc nhiều ảnh trang theo đúng thứ tự",
-    type=["musicxml", "xml", "mxl", "pdf", "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "gif"],
-    accept_multiple_files=True,
-)
-col_a, col_b = st.columns([2, 1])
-with col_a:
-    output_name = st.text_input("Tên file PDF đầu ra", value="score_final")
-with col_b:
-    show_command = st.checkbox("Hiện lệnh xử lý", value=False)
-
-if uploaded:
-    st.write("**Thứ tự file đã chọn**")
-    for i, item in enumerate(uploaded, 1):
-        st.write(f"{i}. `{item.name}` · {item.size / 1024:.1f} KB")
-    suffixes = [Path(f.name).suffix.lower() for f in uploaded]
-    music_exts = {".musicxml", ".xml", ".mxl"}
-    is_musicxml = len(uploaded) == 1 and suffixes[0] in music_exts
-    is_pdf = len(uploaded) == 1 and suffixes[0] == ".pdf"
-    is_images = all(ext in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"} for ext in suffixes)
-    if is_musicxml:
-        st.info("MusicXML/MXL: bỏ qua OMR, chuyển thẳng sang bước kiểm tra và engraving.")
-    elif is_pdf:
-        st.info("PDF: Score Reader sẽ nhận diện toàn bộ trang hoặc trang do bạn chỉ định.")
-        pages_text = st.text_input("Trang PDF cần đọc (ví dụ 1,3 hoặc 1-4; để trống = tất cả)", value="")
-    elif is_images:
-        st.info("Ảnh: Score Reader đọc theo đúng thứ tự danh sách phía trên.")
-        pages_text = ""
-    else:
-        pages_text = ""
-        st.error("Chỉ chọn một PDF, nhiều ảnh theo thứ tự, hoặc một file MusicXML/MXL. Không trộn các loại input.")
-else:
-    pages_text = ""
-    is_musicxml = False
-    is_pdf = False
-    is_images = False
-
-run = st.button("🎼 Nhận diện & tạo PDF", type="primary", disabled=not uploaded, use_container_width=True)
-
-if run and uploaded:
-    suffixes = [Path(f.name).suffix.lower() for f in uploaded]
-    music_exts = {".musicxml", ".xml", ".mxl"}
-    is_musicxml = len(uploaded) == 1 and suffixes[0] in music_exts
-    is_pdf = len(uploaded) == 1 and suffixes[0] == ".pdf"
-    is_images = all(ext in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"} for ext in suffixes)
-    output_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(output_name).name).strip("._") or "score_final"
-
-    if sum(item.size for item in uploaded) > MAX_UPLOAD_BYTES:
-        st.error(f"Tổng dung lượng upload vượt giới hạn Cloud ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB/lượt). Hãy nén hoặc chia nhỏ file.")
-    elif is_images and len(uploaded) > MAX_OMR_PAGES:
-        st.error(f"Bản Cloud giới hạn {MAX_OMR_PAGES} ảnh mỗi lượt OMR. Hãy chia thành nhiều lượt.")
-    elif not (is_musicxml or is_pdf or is_images):
-        st.error("Input không hợp lệ: chọn một PDF, một MusicXML/MXL hoặc nhiều ảnh theo thứ tự.")
-    elif not is_musicxml and not OMR_STATUS.get("available"):
-        st.error("Không thể chạy OMR: Score Reader chưa sẵn sàng. Xem các yêu cầu Python 3.11 và Java 17+ ở sidebar.")
-    elif renderer == "python" and profile == "2026":
-        st.error("Python Vector hiện chỉ hỗ trợ Format 2027/Standard. Dùng Auto hoặc Verovio cho Format 2026.")
-    elif profile == "2026" and renderer == "auto" and not VEROVIO_STATUS.get("available"):
-        st.error("Format 2026 cần Verovio. Kiểm tra requirements.txt và trạng thái Verovio ở sidebar rồi khởi động lại app.")
-    else:
-        with tempfile.TemporaryDirectory(prefix="scoreflow_streamlit_") as td:
-            work = Path(td)
-            input_paths: list[Path] = []
-            for i, item in enumerate(uploaded, 1):
-                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(item.name).name)
-                staged = work / f"{i:02d}_{safe_name}"
-                staged.write_bytes(item.getvalue())
-                input_paths.append(staged)
-
-            out_pdf = work / f"{output_stem}.pdf"
-            musicxml_out = work / f"{output_stem}.musicxml"
-            layout_json = work / f"{output_stem}.layout.json"
-            render_json = work / f"{output_stem}.render_report.json"
-            omr_json = work / f"{output_stem}.omr.json"
-            omr_report = None
-            source_for_render: Path
-
-            if is_musicxml:
-                source_for_render = input_paths[0]
-            else:
-                try:
-                    selected_pages = parse_page_selection(pages_text if is_pdf else None)
-                    if is_pdf:
-                        total_pdf_pages = len(PdfReader(str(input_paths[0])).pages)
-                        pages_to_process = selected_pages if selected_pages is not None else list(range(1, total_pdf_pages + 1))
-                        if len(pages_to_process) > MAX_OMR_PAGES:
-                            raise ValueError(
-                                f"PDF có {total_pdf_pages} trang; Cloud giới hạn {MAX_OMR_PAGES} trang OMR mỗi lượt. "
-                                "Hãy nhập ví dụ 1-6 hoặc 7-12 để chọn từng phần."
-                            )
-                        if any(page > total_pdf_pages for page in pages_to_process):
-                            raise ValueError(f"Số trang chọn vượt tổng số {total_pdf_pages} trang của PDF.")
-                    progress_bar = st.progress(0.0, text="Đang khởi tạo Score Reader OMR...")
-
-                    def update_progress(done: int, total: int, page_number: int) -> None:
-                        ratio = min(1.0, done / max(1, total))
-                        progress_bar.progress(ratio, text=f"Đang nhận diện trang {page_number} ({done}/{total})...")
-
-                    with st.spinner("Score Reader đang nhận diện nốt, nhịp, khuông và ký hiệu nhạc..."):
-                        omr_report = recognize_to_musicxml(
-                            input_paths,
-                            musicxml_out,
-                            page_layout=page_layout,
-                            pages=selected_pages,
-                            json_output=omr_json,
-                            progress_callback=update_progress if is_pdf else None,
-                        )
-                    progress_bar.progress(1.0, text="Đã nhận diện xong. Đang kiểm tra MusicXML...")
-                    source_for_render = musicxml_out
-                    st.success("OMR hoàn tất – đã tạo MusicXML. Vui lòng kiểm tra cảnh báo trước khi phát hành.")
-                    st.json({k: omr_report.get(k) for k in [
-                        "engine", "engine_version", "pages", "measures", "events",
-                        "lyric_elements", "lyric_text_count", "lyrics_detected",
-                        "timing_review_count", "clef_inferred_count", "duration_fallback_count", "warning_count",
-                    ]})
-                    if not omr_report.get("lyrics_detected"):
-                        st.warning(
-                            "MusicXML hiện không có lời ca được nhận diện. Score Reader không công bố cam kết OCR lời ca; "
-                            "ScoreFlow không tự bịa lời. Hãy bổ sung lyric và căn từng âm tiết với nốt trước khi dùng PDF chính thức."
-                        )
-                    else:
-                        st.info(omr_report.get("lyrics_review_note", "Vui lòng soát lời ca với source."))
-                    if omr_report.get("timing_review_measures") or omr_report.get("warnings") or omr_report.get("clef_inferred_count") or omr_report.get("duration_fallback_count"):
-                        st.warning("Score Reader phát hiện các vị trí cần soát lại. Đừng xem MusicXML OMR là bản cuối khi chưa đối chiếu source.")
-                        with st.expander("Chi tiết OMR cần review", expanded=True):
-                            st.json({k: omr_report.get(k) for k in [
-                                "timing_review_measures", "warnings", "lyrics_review_note", "review_note"
-                            ]})
-                    else:
-                        st.info("Không có cảnh báo cấu trúc được Score Reader trả về. Vẫn nên soát lại bản nhạc với source.")
-                except Exception as exc:
-                    st.error(f"OMR thất bại: {type(exc).__name__}: {exc}")
-                    source_for_render = None
-
-            if source_for_render is not None:
-                cmd = [
-                    sys.executable, str(ENGINE), str(source_for_render),
-                    "--out", str(out_pdf), "--profile", profile, "--renderer", renderer,
-                    "--musicxml-out", str(musicxml_out), "--layout-json", str(layout_json),
-                    "--render-report", str(render_json),
-                ]
-                if lyric_font.strip() and renderer in {"auto", "verovio", "python"}:
-                    cmd += ["--lyric-font-file", lyric_font.strip()]
-                if music_font.strip() and renderer == "python":
-                    cmd += ["--music-font-file", music_font.strip()]
-                if profile == "standard":
-                    cmd += ["--systems-per-page", str(systems)]
-
-                with st.spinner("Đang kiểm tra MusicXML và dựng PDF..."):
-                    try:
-                        proc = subprocess.run(
-                            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900
-                        )
-                    except subprocess.TimeoutExpired:
-                        st.error("Quá thời gian xử lý (15 phút). Hãy thử file ít trang hơn hoặc chạy trên máy local.")
-                        proc = None
-
-                if proc is not None:
-                    log_text = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-                    if show_command:
-                        st.code(" ".join(cmd), language="bash")
-                    if log_text:
-                        with st.expander("Process log", expanded=proc.returncode != 0):
-                            st.text(log_text[-20000:])
-                    if proc.returncode != 0:
-                        st.error("Engraving thất bại. Xem Process log để biết nguyên nhân.")
-                    elif not out_pdf.is_file() or out_pdf.stat().st_size < 1000:
-                        st.error("Pipeline trả về thành công nhưng không tìm thấy PDF hợp lệ.")
-                    else:
-                        st.success("Đã tạo PDF thành công.")
-                        report_data = {}
-                        if render_json.is_file():
-                            try:
-                                report_data = json.loads(render_json.read_text(encoding="utf-8"))
-                            except Exception:
-                                report_data = {}
-                        if report_data:
-                            st.json({k: report_data.get(k) for k in [
-                                "renderer", "verovio_version", "pages", "systems", "systems_per_page",
-                                "noteheads", "lyrics", "all_pages_match_target_size", "music_content_hash_preserved", "warnings",
-                            ] if k in report_data})
-                        st.download_button("⬇️ Tải PDF", out_pdf.read_bytes(), file_name=out_pdf.name, mime="application/pdf", use_container_width=True)
-                        st.download_button("Tải MusicXML cuối", musicxml_out.read_bytes(), file_name=musicxml_out.name, mime="application/vnd.recordare.musicxml+xml")
-                        if not is_musicxml and omr_json.is_file():
-                            st.download_button("Tải OMR recognition JSON", omr_json.read_bytes(), file_name=omr_json.name, mime="application/json")
-                        if omr_report:
-                            omr_report_path = work / f"{output_stem}.omr_report.json"
-                            omr_report_path.write_text(json.dumps(omr_report, ensure_ascii=False, indent=2), encoding="utf-8")
-                            st.download_button("Tải OMR report", omr_report_path.read_bytes(), file_name=omr_report_path.name, mime="application/json")
-                        if layout_json.is_file():
-                            st.download_button("Tải Layout report", layout_json.read_bytes(), file_name=layout_json.name, mime="application/json")
-                        if render_json.is_file():
-                            st.download_button("Tải Render report", render_json.read_bytes(), file_name=render_json.name, mime="application/json")
-
-st.markdown("---")
-st.markdown(
-    "**ScoreFlow Cloud:** PDF/ảnh → Score Reader OMR → MusicXML → kiểm tra → Verovio → PDF vector. "
-    "MusicXML/MXL được bỏ qua OMR. Luôn soát cao độ, trường độ, dấu hóa, slur/tie, nốt láy và lời ca trước khi phát hành."
-)
+    st.error("ScoreFlow could not start. Check the runtime bundle and installed dependencies.")
+    st.exception(exc)
+    st.stop()

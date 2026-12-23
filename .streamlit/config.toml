@@ -1,0 +1,8 @@
+[server]
+headless = true
+maxUploadSize = 50
+runOnSave = false
+
+[theme]
+base = "light"
+primaryColor = "#287A57"
