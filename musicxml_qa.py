@@ -808,6 +808,8 @@ def _find_split_measure_candidates(
                     "part": part_id,
                     "first_measure": left["measure"],
                     "second_measure": right_measure,
+                    "first_measure_index": left["measure_index"],
+                    "second_measure_index": right["measure_index"],
                     "first_actual_beats": left["actual_beats"],
                     "second_actual_beats": right["actual_beats"],
                     "expected_beats": left["expected_beats"],
@@ -895,6 +897,7 @@ def _validate_measure_cursors(
     root: etree._Element,
     allowed_partial_measures: set[str] | None = None,
     section_start_measures: set[str] | None = None,
+    measure_systems: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Validate measure lengths; never fill incomplete measures with rests."""
     allowed_partial_measures = allowed_partial_measures or set()
@@ -943,6 +946,7 @@ def _validate_measure_cursors(
         records,
         section_starts=section_start_measures,
         allowed_partial_measures=allowed_partial_measures,
+        measure_systems=measure_systems,
     )
     for candidate in candidates:
         if candidate["crosses_section_boundary"]:
@@ -1041,6 +1045,16 @@ def validate_and_repair_musicxml(
     section_start_set = {str(value).strip() for value in (section_start_measures or []) if str(value).strip()}
     split_merges: list[dict[str, Any]] = []
     measure_systems = _omr_measure_systems(omr_json_path)
+    merged_source_indices: list[int] = []
+    if measure_systems is not None:
+        initial_count = sum(
+            1 for part in root if _local(part) == "part"
+            for measure in part if _local(measure) == "measure"
+        )
+        if len(measure_systems) != initial_count:
+            # Never infer an index relationship when OMR regions and XML bars
+            # disagree. Keep the candidate in REVIEW; do not auto-merge.
+            measure_systems = None
 
     # Optionally merge only exact, adjacent, single-voice fragments. Section
     # starts and intentional partial bars are never merged. No rest is inserted.
@@ -1066,14 +1080,35 @@ def validate_and_repair_musicxml(
             first = next((m for m in measures if m.get("number") == candidate["first_measure"]), None)
             second = next((m for m in measures if m.get("number") == candidate["second_measure"]), None)
             if first is not None and second is not None and _merge_single_voice_measure_pair(part, first, second):
+                merged_source_indices.append(int(candidate["second_measure_index"]))
                 split_merges.append({
                     "code": "merged-split-measure",
                     "part": candidate["part"],
                     "first_measure": candidate["first_measure"],
                     "second_measure": candidate["second_measure"],
+                    "source_system": candidate.get("source_system"),
                     "combined_beats": candidate["combined_beats"],
-                    "message": "Merged two adjacent exact-duration fragments; no rests or note events were added.",
+                    "rest_inserted": False,
+                    "message": "Merged two adjacent exact-duration fragments in the same source system; no rests or note events were added.",
                 })
+        # Update source-system indices and declared section measure numbers
+        # after removed right-hand fragments; otherwise later boundaries drift.
+        for removed_index in sorted(set(merged_source_indices), reverse=True):
+            if measure_systems is not None and removed_index < len(measure_systems):
+                measure_systems.pop(removed_index)
+        for removed_measure in sorted(
+            {int(item["second_measure"]) for item in split_merges},
+            reverse=True,
+        ):
+            allowed_partial_set = {
+                str(int(value) - 1 if int(value) > removed_measure else int(value))
+                for value in allowed_partial_set
+            }
+            section_start_set = {
+                str(int(value) - 1 if int(value) > removed_measure else int(value))
+                for value in section_start_set
+            }
+
         # Re-number consecutive numeric measures after any merges.
         for part in (node for node in root if _local(node) == "part"):
             measures = [node for node in part if _local(node) == "measure"]
@@ -1317,6 +1352,7 @@ def validate_and_repair_musicxml(
         root,
         allowed_partial_measures=allowed_partial_set,
         section_start_measures=section_start_set,
+        measure_systems=measure_systems,
     )
     summary["measure_cursor_issues"] = sum(
         1 for issue in cursor_issues if issue.get("severity") != "info"
