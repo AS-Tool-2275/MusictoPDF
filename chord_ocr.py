@@ -252,6 +252,14 @@ def recover_chords_from_source(
         base_report["error"] = "source_omr_page_count_mismatch"
         return base_report
 
+    total_measure_regions = sum(
+        len(page.get("score", {}).get("measures", []))
+        for page in pages
+    )
+    if total_measure_regions == 0:
+        base_report["error"] = "no_omr_measure_regions"
+        return base_report
+
     tree = etree.parse(
         str(musicxml_path),
         etree.XMLParser(resolve_entities=False, no_network=True),
@@ -263,6 +271,11 @@ def recover_chords_from_source(
         return base_report
     part = parts[0]
     measures = [node for node in part if _local(node) == "measure"]
+    if total_measure_regions != len(measures):
+        base_report["error"] = "omr_musicxml_measure_count_mismatch"
+        base_report["omr_regions"] = total_measure_regions
+        base_report["musicxml_measures"] = len(measures)
+        return base_report
     offset = 0
 
     for page_number, (image, page) in enumerate(zip(images, pages), 1):
@@ -378,9 +391,13 @@ def recover_chords_from_source(
         page_report["status"] = (
             "PASS"
             if page_inserted > 0 and not page_report["unresolved"]
-            else "REVIEW" if page_inserted or page_report["unresolved"]
-            else "SKIPPED"
+            else "REVIEW"
         )
+        if page_inserted == 0 and not page_report["unresolved"]:
+            page_report["review_note"] = (
+                "No chord symbol was recognized on a page that contains musical staves. "
+                "Confirm whether the source has no chord labels or OCR missed them."
+            )
         base_report["chords_inserted"] += page_inserted
         base_report["chords_detected"] += sum(
             len(system["chords"]) + len(system["unresolved"])
