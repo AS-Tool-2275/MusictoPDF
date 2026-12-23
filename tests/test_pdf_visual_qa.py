@@ -1,0 +1,63 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import fitz
+
+from pdf_visual_qa import inspect_pdf_layout
+
+
+def _draw_system(page, top):
+    for line_index in range(5):
+        y = top + line_index * 5
+        page.draw_line((45, y), (565, y), color=(0, 0, 0), width=0.7)
+
+
+class PdfVisualQaTests(unittest.TestCase):
+    def _make_pdf(self, systems_per_page):
+        document = fitz.open()
+        for count in systems_per_page:
+            page = document.new_page(width=612, height=792)
+            for index in range(count):
+                _draw_system(page, 55 + index * 80)
+        return document
+
+    def test_matches_eight_source_systems_split_evenly_across_two_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "score.pdf"
+            document = self._make_pdf([4, 4])
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=8,
+                expected_systems_per_page=[4, 4],
+            )
+
+            self.assertEqual(report["actual_system_count"], 8)
+            self.assertEqual(report["actual_systems_per_page"], [4, 4])
+            self.assertEqual(report["status"], "PASS")
+
+    def test_detects_orphan_last_system(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "score.pdf"
+            document = self._make_pdf([3, 1])
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=4,
+                expected_systems_per_page=[2, 2],
+            )
+
+            self.assertEqual(report["actual_systems_per_page"], [3, 1])
+            self.assertTrue(
+                any(issue["code"] == "orphan_last_system" for issue in report["warnings"])
+            )
+            self.assertEqual(report["status"], "REVIEW")
+
+
+if __name__ == "__main__":
+    unittest.main()
