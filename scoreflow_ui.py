@@ -30,6 +30,7 @@ from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
 from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
 from chord_ocr import recover_chords_from_source  # noqa: E402
 from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
+from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
@@ -368,6 +369,8 @@ if run and uploaded:
             omr_json = work / f"{output_stem}.omr.json"
             omr_report = None
             source_preprocess_report = None
+            source_metadata_report = None
+            source_metadata_apply_report = None
             lyrics_report = None
             chords_report = None
             source_for_render: Path
@@ -390,6 +393,39 @@ if run and uploaded:
                             )
                         if any(page > total_pdf_pages for page in pages_to_process):
                             raise ValueError(f"Số trang chọn vượt tổng số {total_pdf_pages} trang của PDF.")
+
+                    # Metadata/credits are extracted from every selected source
+                    # page, including pages with no music staff. This is separate
+                    # from lyrics OCR and never feeds the lyric-note aligner.
+                    source_metadata_json = work / f"{output_stem}.source_metadata.json"
+                    try:
+                        with st.spinner("Đang đọc tiêu đề, tác giả và thông tin nguồn ngoài khuông nhạc..."):
+                            source_metadata_report = extract_source_metadata(
+                                input_paths,
+                                source_metadata_json,
+                                selected_pdf_pages=pages_to_process,
+                                language="vie+eng",
+                                dpi=300,
+                            )
+                        st.write("**Source Metadata / Credits OCR**")
+                        st.json({
+                            "status": source_metadata_report.get("status"),
+                            "title": source_metadata_report.get("title"),
+                            "composer": source_metadata_report.get("composer"),
+                            "source_url": source_metadata_report.get("source_url"),
+                            "email": source_metadata_report.get("email"),
+                            "channels": source_metadata_report.get("channels"),
+                            "copyright_disclaimer": source_metadata_report.get("copyright_disclaimer"),
+                            "pages_processed": source_metadata_report.get("pages_processed"),
+                            "warnings": source_metadata_report.get("warnings"),
+                        })
+                    except Exception as metadata_exc:
+                        source_metadata_report = {
+                            "engine": "ScoreFlow Source Metadata OCR",
+                            "status": "REVIEW",
+                            "error": f"{type(metadata_exc).__name__}: {metadata_exc}",
+                        }
+                        st.warning(f"Metadata OCR chưa hoàn tất: {type(metadata_exc).__name__}: {metadata_exc}")
 
                     preprocess_dir = work / "source_preprocessed"
                     with st.spinner("Đang phân tích khuông và làm sạch riêng bản sao OMR; bản gốc được giữ nguyên..."):
@@ -501,6 +537,23 @@ if run and uploaded:
                         source_for_render = musicxml_out
                         st.warning(f"Lyrics OCR chưa hoàn tất: {type(lyric_exc).__name__}: {lyric_exc}")
 
+                    # Keep non-lyric metadata in MusicXML identification/miscellaneous
+                    # fields. Do not place titles, links or credits on lyric syllables.
+                    if source_metadata_report and source_metadata_report.get("status") == "PASS":
+                        try:
+                            metadata_musicxml = work / f"{output_stem}.metadata.musicxml"
+                            source_metadata_apply_report = apply_source_metadata_to_musicxml(
+                                source_for_render,
+                                metadata_musicxml,
+                                source_metadata_report,
+                            )
+                            source_for_render = metadata_musicxml
+                        except Exception as metadata_apply_exc:
+                            st.warning(
+                                "Không gắn được metadata vào MusicXML: "
+                                f"{type(metadata_apply_exc).__name__}: {metadata_apply_exc}"
+                            )
+
                     chords_musicxml = work / f"{output_stem}.chords.musicxml"
                     chords_json = work / f"{output_stem}.chord_ocr.json"
                     try:
@@ -538,7 +591,7 @@ if run and uploaded:
                         }
                         st.warning(f"Chord OCR chưa hoàn tất: {type(chord_exc).__name__}: {chord_exc}")
 
-                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Lyrics OCR và Chord OCR đã chạy.")
+                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Metadata OCR, Lyrics OCR và Chord OCR đã chạy.")
                     st.json({k: omr_report.get(k) for k in [
                         "engine", "engine_version", "pages", "measures", "events",
                         "lyric_elements", "lyric_text_count", "lyrics_detected",
@@ -808,6 +861,18 @@ if run and uploaded:
                                 download_files,
                                 "Tải Chord OCR report",
                                 chords_json,
+                                "application/json",
+                            )
+                        if source_metadata_report:
+                            if not source_metadata_json.is_file():
+                                source_metadata_json.write_text(
+                                    json.dumps(source_metadata_report, ensure_ascii=False, indent=2),
+                                    encoding="utf-8",
+                                )
+                            _store_download(
+                                download_files,
+                                "Tải Source Metadata / Credits report",
+                                source_metadata_json,
                                 "application/json",
                             )
                         if source_preprocess_report:
