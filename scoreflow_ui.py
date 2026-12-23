@@ -512,13 +512,17 @@ if run and uploaded:
                 qa_xml = work / f"{output_stem}.qa.musicxml"
                 try:
                     with st.spinner("ScoreFlow đang kiểm tra MusicXML (schema, duration, tie, tuplet)..."):
+                        lyrics_boundaries_trusted = bool(
+                            lyrics_report and lyrics_report.get("status") == "PASS"
+                            and not lyrics_report.get("unresolved_words")
+                        )
                         detected_partial = (
                             lyrics_report.get("allowed_incomplete_measures", [])
-                            if lyrics_report else []
+                            if lyrics_boundaries_trusted else []
                         )
                         detected_section_starts = [
                             section.get("start_measure")
-                            for section in (lyrics_report.get("sections", []) if lyrics_report else [])
+                            for section in (lyrics_report.get("sections", []) if lyrics_boundaries_trusted else [])
                             if section.get("start_measure") is not None
                         ]
                         qa_allowed_partial = sorted(
@@ -539,8 +543,9 @@ if run and uploaded:
                             section_start_measures=qa_section_starts,
                             auto_merge_split_measures=auto_merge_split_measures,
                             omr_json_path=str(omr_json) if not is_musicxml and omr_json.is_file() else None,
-                            time_signature_override=source_meter,
-                            key_fifths_override=source_key_fifths,
+                            # Preserve the attributes already stored in uploaded MusicXML/MXL.
+                            time_signature_override=source_meter if not is_musicxml else None,
+                            key_fifths_override=source_key_fifths if not is_musicxml else None,
                         )
                     source_for_render = qa_xml
                     summary = qa_report.get("summary", {})
