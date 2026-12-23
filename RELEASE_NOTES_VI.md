@@ -1,34 +1,35 @@
-# ScoreFlow Community Cloud 1.6.0
+# ScoreFlow Community Cloud 1.6.0 · MusicXML QA Engine 2.1.0
 
-## Mục tiêu release
+## Mục tiêu
 
-Đóng gói riêng để deploy trực tiếp lên Streamlit Community Cloud thông qua GitHub repository. Đây là repo-ready package, chưa phải app đã được nghiệm thu live trên URL.
+Giữ nguyên OMR Score Reader và renderer Verovio của package Cloud 1.6.0, đồng thời bổ sung lớp MusicXML Intelligence độc lập ở repository root.
 
-## Thay đổi chính
+## Thay đổi V2.1
 
-- Tối ưu package cho Streamlit Community Cloud; `app.py` nằm tại repository root.
-- Chọn Python 3.11 trong Advanced settings khi tạo app.
-- `packages.txt` cài OpenJDK 21, fontconfig, fonts Noto/Liberation, libcairo2 và `libgl1` cho OpenCV.
-- Pin Streamlit 1.60.0, Score Reader 0.2.5 và Verovio 6.5.0.
-- Pin protobuf 4.25.8 và NumPy 1.26.4 để tương thích với TensorFlow 2.15.1; pin OpenCV 4.11.0.86 để tránh yêu cầu NumPy 2.x.
-- Score Reader thực hiện OMR cho PDF/ảnh; Verovio render MusicXML thành SVG/PDF vector.
-- Giao diện Cloud chỉ cung cấp Auto, Verovio và Python Vector; không hiển thị MuseScore/LilyPond.
-- Format 2026 yêu cầu Verovio; Python fallback hiện hỗ trợ Format 2027/Standard.
-- Giới hạn mặc định 50 MB tổng upload và 12 trang OMR/lượt; có thể chỉnh qua Streamlit Secrets.
-- Không đóng gói các bản nhạc source riêng của người dùng vào repository để tránh công khai nhạc riêng khi push GitHub.
-- Thêm GitHub Actions workflow để cài dependency trên Python 3.11, chạy `pip check`, smoke-test import và compile entrypoints.
+- Thêm musicxml_qa.py dùng lxml, Partitura và music21.
+- Kiểm tra XML an toàn, MusicXML 4.0 XSD (qua schema đi kèm Partitura), và parse chéo bằng Partitura/music21.
+- Kiểm tra note/rest events, missing note type, note type so với duration/divisions, dots, time-modification, tie start/stop và measure cursor.
+- Safe repair: chỉ thêm type/dot khi duration hiện có ánh xạ chính xác sang giá trị chuẩn; không sửa pitch, duration, voice, ties hoặc lyrics.
+- Báo cáo QA JSON được tạo trước engraving và thêm vào khu vực tải file.
+- Bổ sung unit tests cho safe repair, duration không thể suy ra và hidden rest.
+- GitHub Actions cài Python 3.11 dependencies, kiểm tra native OpenGL, pip check, parser imports, compile và chạy QA tests.
 
-## Deploy
+## Dependencies mới
 
-Xem `DEPLOY_TO_STREAMLIT_CLOUD_VI.md`. Streamlit Community Cloud cần GitHub repository và chọn Python 3.11 ở Advanced settings. `runtime.txt` không được dùng làm cơ chế chọn phiên bản Python trong hướng dẫn này.
+- lxml==6.2.1
+- partitura==1.9.0
+- music21==10.5.3 (bản ổn định hỗ trợ Python 3.11; không dùng nhánh 11 yêu cầu Python 3.12+).
 
-## Trạng thái kiểm thử
+## Giới hạn có chủ đích
 
-- Python syntax compile trước khi deploy: PASS.
-- Dependency install + pip check trên Python 3.11: PASS.
-- OpenCV `cv2` import + load `libGL.so.1` sau cài `libgl1`: đang được xác minh bằng GitHub Actions.
-- OMR live inference trên Streamlit Community Cloud: chưa nghiệm thu.
-- Verovio live render trên Streamlit Community Cloud: chưa nghiệm thu.
-- Streamlit UI/browser test trên URL thực tế: chưa nghiệm thu.
+- Không làm tròn duration hoặc tự sửa cao độ khi thiếu bằng chứng.
+- Hidden rests không có type được giữ nguyên vì chúng có thể là spacer do OMR tạo.
+- V2.1 chưa bật PaddleOCR/VietOCR; OCR lời ca tiếng Việt và Lyric–Note Alignment là V2.2/V2.3.
+- Fix chi tiết API/font Verovio trong runtime archive sẽ là một bước riêng sau khi QA package xanh; chưa tuyên bố các warning Verovio từ log trước đã được sửa.
 
-Chỉ xem deployment hoàn tất sau khi GitHub Actions xanh và kiểm thử thực tế upload MusicXML, ảnh/PDF một trang, PDF nhiều trang, rồi kiểm tra MusicXML/PDF và render report tải xuống.
+## Deploy và kiểm thử
+
+- Chọn Python 3.11, branch main, entrypoint app.py.
+- GitHub Actions phải xanh trước khi reboot/redeploy.
+- Sau deploy thử MusicXML/MXL trực tiếp và PDF/ảnh OMR; kiểm tra file musicxml_qa.json và soát kết quả PDF với source.
+- CI xanh xác nhận cài dependencies/unit tests; không thay thế nghiệm thu OMR live trên Streamlit Cloud.
