@@ -104,6 +104,35 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertGreater(report["summary"]["rejected"], 0)
             self.assertEqual(report["events_before"], report["events_after"])
 
+    def test_optimizer_applies_same_encoded_breaks_to_every_part(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            out = Path(td) / "out.musicxml"
+            second_part = XML.split('<part id="P1">', 1)[1].split("</part>", 1)[0]
+            multi = XML.replace(
+                "</part-list>",
+                '<score-part id="P2"><part-name>Second voice</part-name></score-part></part-list>',
+                1,
+            ).replace(
+                "</score-partwise>",
+                '<part id="P2">' + second_part + "</part></score-partwise>",
+                1,
+            )
+            source.write_text(multi, encoding="utf-8")
+            report = optimize_musicxml_layout(
+                source, out, systems_per_page=2, target_system_count=2
+            )
+            tree = etree.parse(str(out))
+            parts = tree.xpath("//*[local-name()='part']")
+            self.assertEqual(len(parts), 2)
+            self.assertEqual(report["status"], "PASS")
+            for part in parts:
+                measures = part.xpath("./*[local-name()='measure']")
+                breaks = measures[2].xpath("./*[local-name()='print']")
+                self.assertEqual(len(breaks), 1)
+                self.assertEqual(breaks[0].get("new-system"), "yes")
+                self.assertEqual(breaks[0].get("new-page"), "yes")
+
     def test_optimizer_reflows_without_adding_or_removing_events(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "in.musicxml"
