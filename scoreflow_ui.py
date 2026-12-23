@@ -26,6 +26,9 @@ from score_reader_omr import (  # noqa: E402
 )
 
 from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
+from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
+from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
+from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
@@ -192,7 +195,7 @@ with st.sidebar:
         index=0,
         help="Chọn số dấu thăng/giáng ở đầu khuông. Điều này thay đổi key signature được ghi vào MusicXML, không tự sửa cao độ.",
     )
-    source_key_fifths = key_options[source_key_label]
+    source_key_fifths = None if source_key_label.startswith("Auto") else key_options[source_key_label]
     if OMR_STATUS.get("available"):
         st.success(
             f"Score Reader {OMR_STATUS.get('package_version')} · "
