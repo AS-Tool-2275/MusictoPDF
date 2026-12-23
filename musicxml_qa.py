@@ -1112,7 +1112,7 @@ def validate_and_repair_musicxml(
                     "source_system": candidate.get("source_system"),
                     "combined_beats": candidate["combined_beats"],
                     "rest_inserted": False,
-                    "message": "Merged two adjacent exact-duration fragments in the same source system; no rests or note events were added.",
+                    "message": "Merged two adjacent exact-duration fragments across neighboring source systems on the same page; no rests or note events were added.",
                 })
         # Update source-system indices and declared section measure numbers
         # after removed right-hand fragments; otherwise later boundaries drift.
