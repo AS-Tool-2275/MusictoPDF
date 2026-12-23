@@ -195,6 +195,90 @@ def _type_candidate(
     return None
 
 
+_XML_NAMESPACE_SCHEMA = """<?xml version="1.0"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           targetNamespace="http://www.w3.org/XML/1998/namespace"
+           xmlns:xml="http://www.w3.org/XML/1998/namespace"
+           attributeFormDefault="qualified">
+  <xs:attribute name="lang" type="xs:language"/>
+  <xs:attribute name="space">
+    <xs:simpleType>
+      <xs:restriction base="xs:NCName">
+        <xs:enumeration value="default"/>
+        <xs:enumeration value="preserve"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:attribute>
+  <xs:attribute name="base" type="xs:anyURI"/>
+  <xs:attribute name="id" type="xs:ID"/>
+</xs:schema>
+"""
+
+_XLINK_NAMESPACE_SCHEMA = """<?xml version="1.0"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           targetNamespace="http://www.w3.org/1999/xlink"
+           xmlns:xlink="http://www.w3.org/1999/xlink"
+           attributeFormDefault="qualified">
+  <xs:attribute name="type">
+    <xs:simpleType>
+      <xs:restriction base="xs:NCName">
+        <xs:enumeration value="simple"/>
+        <xs:enumeration value="extended"/>
+        <xs:enumeration value="locator"/>
+        <xs:enumeration value="arc"/>
+        <xs:enumeration value="resource"/>
+        <xs:enumeration value="title"/>
+        <xs:enumeration value="none"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:attribute>
+  <xs:attribute name="href" type="xs:anyURI"/>
+  <xs:attribute name="role" type="xs:anyURI"/>
+  <xs:attribute name="title" type="xs:string"/>
+  <xs:attribute name="show">
+    <xs:simpleType>
+      <xs:restriction base="xs:NCName">
+        <xs:enumeration value="new"/>
+        <xs:enumeration value="replace"/>
+        <xs:enumeration value="embed"/>
+        <xs:enumeration value="other"/>
+        <xs:enumeration value="none"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:attribute>
+  <xs:attribute name="actuate">
+    <xs:simpleType>
+      <xs:restriction base="xs:NCName">
+        <xs:enumeration value="onLoad"/>
+        <xs:enumeration value="onRequest"/>
+        <xs:enumeration value="other"/>
+        <xs:enumeration value="none"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:attribute>
+</xs:schema>
+"""
+
+
+class _MusicXmlSchemaResolver(etree.Resolver):
+    """Resolve the two W3C namespace schemas locally; never enable network I/O."""
+
+    def resolve(self, url: str, public_id: str | None, context: Any) -> Any:
+        if url.rstrip("/").endswith("/xml.xsd"):
+            return self.resolve_string(
+                _XML_NAMESPACE_SCHEMA,
+                context,
+                base_url="memory://scoreflow/xml.xsd",
+            )
+        if url.rstrip("/").endswith("/xlink.xsd"):
+            return self.resolve_string(
+                _XLINK_NAMESPACE_SCHEMA,
+                context,
+                base_url="memory://scoreflow/xlink.xsd",
+            )
+        return None
+
+
 def _check_schema(tree: etree._ElementTree) -> dict[str, Any]:
     result: dict[str, Any] = {
         "checked": False,
@@ -206,6 +290,7 @@ def _check_schema(tree: etree._ElementTree) -> dict[str, Any]:
         xsd_resource = resources.files("partitura").joinpath("assets/musicxml.xsd")
         with resources.as_file(xsd_resource) as xsd_path:
             parser = etree.XMLParser(resolve_entities=False, no_network=True)
+            parser.resolvers.add(_MusicXmlSchemaResolver())
             schema_tree = etree.parse(str(xsd_path), parser)
             schema = etree.XMLSchema(schema_tree)
             result["checked"] = True
