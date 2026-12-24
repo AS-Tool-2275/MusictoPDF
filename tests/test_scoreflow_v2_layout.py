@@ -289,7 +289,7 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             )
             self.assertAlmostEqual(
                 distances[0]["system_pitch_mm"],
-                distances[0]["system_distance_mm"],
+                distances[0]["staff_height_mm"] + distances[0]["system_distance_mm"],
                 delta=0.02,
             )
             positions = report["lyric_vertical_positioning"]
