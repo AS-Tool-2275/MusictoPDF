@@ -421,6 +421,24 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(len(tree.xpath("//*[local-name()='measure']")), 4)
             self.assertEqual(len(tree.xpath("//*[local-name()='note']")), 4)
 
+    def test_chorus_renumbering_rejects_overlapping_verse_section(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                '<note><rest/><duration>8</duration><voice>1</voice><type>half</type></note>',
+                '<note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><lyric number="4"><syllabic>single</syllabic><text>Hồng</text></lyric></note>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "chorus_measure_range_overlaps_existing_display_row"):
+                normalize_section_lyric_numbers(
+                    source, output, [
+                        {"section_id": "verse_1", "lyric_number": 1, "start_measure": 3, "end_measure": 4},
+                        {"section_id": "chorus", "lyric_number": 4, "start_measure": 4, "end_measure": 4},
+                    ],
+                )
+
     def test_chorus_renumbering_rejects_same_note_row_collision(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "in.musicxml"
