@@ -674,52 +674,52 @@ if run and uploaded:
                                 "Lyrics OCR/Alignment còn vị trí cần soát. Chỉ những âm tiết căn được vào note mới được ghi vào MusicXML; "
                                 "không tự sinh lời cho phần chưa chắc chắn."
                             )
-                    # The fourth OCR row is the chorus in this workflow. Normalize
-                    # its MusicXML lyric number to row 1 only inside the declared
-                    # chorus measure range, so it starts at the top lyric lane.
-                    chorus_sections = [
-                        section for section in (lyrics_report or {}).get("sections", [])
-                        if str(section.get("section_id", "")).casefold() == "chorus"
-                    ]
-                    if chorus_sections and source_for_render is not None and source_for_render.is_file():
-                        normalized_sections_xml = work / f"{output_stem}.section_lyrics.musicxml"
-                        try:
-                            section_number_report = normalize_section_lyric_numbers(
-                                source_for_render,
-                                normalized_sections_xml,
-                                chorus_sections,
-                                section_id="chorus",
-                                display_lyric_number="1",
-                            )
-                            if section_number_report.get("status") == "PASS" and normalized_sections_xml.is_file():
-                                source_for_render = normalized_sections_xml
-                                for section in (lyrics_report or {}).get("sections", []):
-                                    if str(section.get("section_id", "")).casefold() == "chorus":
-                                        section["source_lyric_number"] = section.get("lyric_number", 4)
-                                        section["lyric_number"] = 1
-                                        section["display_lyric_number"] = 1
-                                lyrics_report["section_number_normalization"] = section_number_report
-                                st.write("**Section-aware Lyrics Layout**")
-                                st.json(section_number_report)
-                            else:
+                        # The fourth OCR row is the chorus in this workflow. Normalize
+                        # its MusicXML lyric number to row 1 only inside the declared
+                        # chorus measure range, so it starts at the top lyric lane.
+                        chorus_sections = [
+                            section for section in (lyrics_report or {}).get("sections", [])
+                            if str(section.get("section_id", "")).casefold() == "chorus"
+                        ]
+                        if chorus_sections and source_for_render is not None and source_for_render.is_file():
+                            normalized_sections_xml = work / f"{output_stem}.section_lyrics.musicxml"
+                            try:
+                                section_number_report = normalize_section_lyric_numbers(
+                                    source_for_render,
+                                    normalized_sections_xml,
+                                    chorus_sections,
+                                    section_id="chorus",
+                                    display_lyric_number="1",
+                                )
+                                if section_number_report.get("status") == "PASS" and normalized_sections_xml.is_file():
+                                    source_for_render = normalized_sections_xml
+                                    for section in (lyrics_report or {}).get("sections", []):
+                                        if str(section.get("section_id", "")).casefold() == "chorus":
+                                            section["source_lyric_number"] = section.get("lyric_number", 4)
+                                            section["lyric_number"] = 1
+                                            section["display_lyric_number"] = 1
+                                    lyrics_report["section_number_normalization"] = section_number_report
+                                    st.write("**Section-aware Lyrics Layout**")
+                                    st.json(section_number_report)
+                                else:
+                                    section_number_report = {
+                                        "engine": "ScoreFlow Section-aware Lyrics Layout",
+                                        "status": "REVIEW",
+                                        "reason": "Chorus lyric rows could not be safely normalized.",
+                                    }
+                                    lyrics_report["section_number_normalization"] = section_number_report
+                                    st.warning("Không thể đưa điệp khúc về dòng lời đầu tiên một cách an toàn.")
+                            except Exception as section_exc:
                                 section_number_report = {
                                     "engine": "ScoreFlow Section-aware Lyrics Layout",
                                     "status": "REVIEW",
-                                    "reason": "Chorus lyric rows could not be safely normalized.",
+                                    "error": f"{type(section_exc).__name__}: {section_exc}",
                                 }
                                 lyrics_report["section_number_normalization"] = section_number_report
-                                st.warning("Không thể đưa điệp khúc về dòng lời đầu tiên một cách an toàn.")
-                        except Exception as section_exc:
-                            section_number_report = {
-                                "engine": "ScoreFlow Section-aware Lyrics Layout",
-                                "status": "REVIEW",
-                                "error": f"{type(section_exc).__name__}: {section_exc}",
-                            }
-                            lyrics_report["section_number_normalization"] = section_number_report
-                            st.warning(
-                                "Chuẩn hóa dòng lời điệp khúc chưa hoàn tất: "
-                                f"{type(section_exc).__name__}: {section_exc}"
-                            )
+                                st.warning(
+                                    "Chuẩn hóa dòng lời điệp khúc chưa hoàn tất: "
+                                    f"{type(section_exc).__name__}: {section_exc}"
+                                )
 
                     except Exception as lyric_exc:
                         lyrics_report = {
