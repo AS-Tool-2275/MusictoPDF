@@ -260,13 +260,13 @@ class DirectVerovioTests(unittest.TestCase):
             output = Path(td) / "normalized.musicxml"
             source.write_text(XML, encoding="utf-8")
             _apply_musicxml_lyric_font_family(
-                source, output, "Noto Sans Condensed"
+                source, output, VEROVIO_TEXT_FONT_ALIAS
             )
             from lxml import etree
             tree = etree.parse(str(output))
             self.assertEqual(
                 tree.xpath("string((//*[local-name()='lyric-font'])[1]/@font-family)"),
-                "Noto Sans Condensed",
+                VEROVIO_TEXT_FONT_ALIAS,
             )
             lyrics = tree.xpath("//*[local-name()='lyric']")
             self.assertTrue(all(
@@ -275,7 +275,7 @@ class DirectVerovioTests(unittest.TestCase):
                 for lyric in lyrics
             ))
             self.assertTrue(all(
-                text.get("font-family") == "Noto Sans Condensed"
+                text.get("font-family") == VEROVIO_TEXT_FONT_ALIAS
                 and text.get("font-size") == "54"
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
