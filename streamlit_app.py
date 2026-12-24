@@ -13,11 +13,14 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 import streamlit as st
 
 from runtime_imports import load_runtime_module
 
-ROOT = Path(__file__).resolve().parent
 UI_SOURCE = ROOT / "scoreflow_ui.py"
 QA_SOURCE = ROOT / "musicxml_qa.py"
 SOURCE_PREPROCESSOR = ROOT / "source_preprocessor.py"
