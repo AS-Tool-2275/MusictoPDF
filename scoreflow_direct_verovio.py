@@ -266,8 +266,8 @@ def _load_mei_with_registered_text_font(
 
 
 def _set_verovio_options(toolkit: Any, options: dict[str, Any]) -> Any:
-    """Pass a JSON object string, the documented Python Toolkit setOptions form."""
-    return toolkit.setOptions(json.dumps(options, ensure_ascii=False))
+    """Pass a native Python dictionary to the Verovio Python Toolkit."""
+    return toolkit.setOptions(dict(options))
 
 
 MUSICXML_NOTE_TYPE_VALUES = {
