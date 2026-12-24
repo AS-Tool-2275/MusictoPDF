@@ -690,7 +690,10 @@ def _apply_mei_system_spacing(
     measure_spacing: dict[str, float] = {}
     parts = [node for node in music_root if _local(node) == "part"]
     if parts:
-        for index, measure in enumerate(node for node in parts[0] if _local(node) == "measure", 1):
+        for index, measure in enumerate(
+            (node for node in parts[0] if _local(node) == "measure"),
+            1,
+        ):
             print_node = _musicxml_measure_start_print(measure)
             if print_node is None or print_node.get("new-system") != "yes":
                 continue
