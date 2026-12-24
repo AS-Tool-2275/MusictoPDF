@@ -14,6 +14,7 @@ import json
 import re
 import shutil
 import subprocess
+import unicodedata
 import sys
 import tempfile
 from pathlib import Path
@@ -257,7 +258,7 @@ def _apply_lyric_svg_font_size(svg: str, font_size_css_px: float) -> tuple[str, 
                     declaration.strip()
                     for declaration in style.split(";")
                     if declaration.strip()
-                    and not declaration.strip().lower().startswith("font-size:")
+                    and not re.match(r"^font-size\s*:", declaration.strip(), flags=re.IGNORECASE)
                 ]
                 declarations.append(f"font-size:{value}")
                 text_node.set("style", ";".join(declarations))
@@ -269,6 +270,164 @@ def _apply_lyric_svg_font_size(svg: str, font_size_css_px: float) -> tuple[str, 
             "refusing to export with an unverified lyric point size."
         )
     return etree.tostring(root, encoding="unicode"), len(styled_text_nodes)
+
+
+def _normalize_lyric_match_text(value: str) -> str:
+    return "".join(
+        unicodedata.normalize("NFC", value or "").casefold().split()
+    )
+
+
+def _extract_svg_lyric_texts(svg: str) -> list[str]:
+    """Read the lyric syllable strings from Verovio's SVG class=syl groups."""
+    root = etree.fromstring(svg.encode("utf-8"))
+    values: list[str] = []
+    seen: set[str] = set()
+    for node in root.iter():
+        if "syl" not in set((node.get("class") or "").split()):
+            continue
+        value = "".join(node.itertext()).strip()
+        key = _normalize_lyric_match_text(value)
+        if key and key not in seen:
+            seen.add(key)
+            values.append(value)
+    return values
+
+
+def _convert_svg_page_to_pdf_bytes(
+    svg: str,
+    *,
+    output_width_px: float,
+    output_height_px: float,
+) -> bytes:
+    """Convert one SVG page to a vector PDF on the requested physical canvas."""
+    import cairosvg
+
+    buffer = io.BytesIO()
+    cairosvg.svg2pdf(
+        bytestring=svg.encode("utf-8"),
+        write_to=buffer,
+        output_width=output_width_px,
+        output_height=output_height_px,
+    )
+    return buffer.getvalue()
+
+
+def _measure_pdf_lyric_font_sizes(
+    pdf_bytes: bytes,
+    expected_lyric_texts: list[str],
+) -> list[float]:
+    """Measure actual PDF text-span sizes for syllables known to be lyrics.
+
+    SVG class information is not retained by PDF, so the known syllable
+    strings are matched against extracted PDF text. A missing match is a hard
+    verification failure rather than silently claiming the target size passed.
+    """
+    import fitz
+
+    expected = {
+        _normalize_lyric_match_text(value)
+        for value in expected_lyric_texts
+        if _normalize_lyric_match_text(value)
+    }
+    if not expected:
+        raise RuntimeError("The Verovio SVG contains no extractable lyric syllables.")
+
+    measured: list[float] = []
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as document:
+        for page in document:
+            for block in page.get_text("dict").get("blocks", []):
+                for line in block.get("lines", []):
+                    for span in line.get("spans", []):
+                        text = _normalize_lyric_match_text(span.get("text", ""))
+                        if not text:
+                            continue
+                        matches = (
+                            text in expected
+                            or any(
+                                lyric in text or (len(text) >= 2 and text in lyric)
+                                for lyric in expected
+                            )
+                        )
+                        if matches:
+                            size = float(span.get("size", 0.0))
+                            if size > 0:
+                                measured.append(size)
+    if not measured:
+        sample = expected_lyric_texts[:8]
+        raise RuntimeError(
+            "Could not verify lyric text size from the vector PDF. "
+            f"Expected lyric samples: {sample!r}"
+        )
+    return measured
+
+
+def _calibrate_svg_lyric_size_to_pdf(
+    svg: str,
+    *,
+    target_pdf_pt: float,
+    initial_svg_css_px: float,
+    output_width_px: float,
+    output_height_px: float,
+    max_attempts: int = 4,
+) -> tuple[str, bytes, int, float, list[dict[str, float]]]:
+    """Calibrate against actual text metrics in the vector PDF.
+
+    Verovio may apply nested group transforms that are not represented by the
+    root viewBox alone. Measure the PDF text after CairoSVG conversion and
+    adjust only lyric SVG font-size until the physical size reaches the target.
+    """
+    if target_pdf_pt <= 0 or initial_svg_css_px <= 0:
+        raise ValueError("Target PDF and initial SVG lyric sizes must be positive.")
+    lyric_texts = _extract_svg_lyric_texts(svg)
+    if not lyric_texts:
+        raise RuntimeError("Verovio SVG contains no text in class=syl lyric groups.")
+
+    current_size = float(initial_svg_css_px)
+    styled_count = 0
+    attempts: list[dict[str, float]] = []
+    tolerance_pt = max(0.25, target_pdf_pt * 0.01)
+
+    for attempt in range(1, max_attempts + 1):
+        svg, styled_count = _apply_lyric_svg_font_size(svg, current_size)
+        pdf_bytes = _convert_svg_page_to_pdf_bytes(
+            svg,
+            output_width_px=output_width_px,
+            output_height_px=output_height_px,
+        )
+        measurements = _measure_pdf_lyric_font_sizes(pdf_bytes, lyric_texts)
+        ordered = sorted(measurements)
+        median_size = (
+            ordered[len(ordered) // 2]
+            if len(ordered) % 2
+            else (ordered[len(ordered) // 2 - 1] + ordered[len(ordered) // 2]) / 2.0
+        )
+        attempts.append({
+            "attempt": float(attempt),
+            "svg_font_size_css_px": round(current_size, 4),
+            "measured_pdf_font_size_pt": round(median_size, 4),
+        })
+        if abs(median_size - target_pdf_pt) <= tolerance_pt:
+            return svg, pdf_bytes, styled_count, median_size, attempts
+
+        if median_size <= 0:
+            raise RuntimeError("PDF reported a non-positive lyric font size.")
+        correction = target_pdf_pt / median_size
+        if correction < 0.01 or correction > 1000:
+            raise RuntimeError(
+                "PDF lyric font calibration produced an implausible correction "
+                f"factor ({correction:.4f}); measured {median_size:.4f} pt "
+                f"against {target_pdf_pt:.4f} pt."
+            )
+        current_size *= correction
+        if current_size > 1_000_000:
+            raise RuntimeError("Calibrated SVG lyric font size exceeded the safety limit.")
+
+    last = attempts[-1] if attempts else {}
+    raise RuntimeError(
+        "Vector PDF lyric font size did not converge to the requested physical size. "
+        f"Target={target_pdf_pt:.2f} pt; last measurement={last!r}."
+    )
 
 
 def render_musicxml_to_pdf(
@@ -488,8 +647,15 @@ def render_musicxml_to_pdf(
             font_size_pt=lyric_font_size_pt,
             output_width_px=target_svg_width_px,
         )
-        svg, styled_lyric_text_count = _apply_lyric_svg_font_size(
-            svg, svg_font_size_css_px
+        svg_lyric_texts = _extract_svg_lyric_texts(svg)
+        svg, pdf_page_bytes, styled_lyric_text_count, measured_lyric_font_size_pt, lyric_calibration_attempts = (
+            _calibrate_svg_lyric_size_to_pdf(
+                svg,
+                target_pdf_pt=lyric_font_size_pt,
+                initial_svg_css_px=target_lyric_svg_px,
+                output_width_px=target_svg_width_px,
+                output_height_px=target_svg_height_px,
+            )
         )
         svg_root = etree.fromstring(svg.encode("utf-8"))
         svg_width_attr = svg_root.get("width", "")
@@ -519,16 +685,7 @@ def render_musicxml_to_pdf(
                 "Verovio did not apply the registered Unicode text font. "
                 f"Expected {registered_font_family!r}; SVG reports {svg_font_families!r}."
             )
-        svg_buffer = io.BytesIO()
-        # The SVG CSS-pixel font size above is calibrated to this exact
-        # physical output canvas (96 CSS px = 1 inch).
-        cairosvg.svg2pdf(
-            bytestring=svg.encode("utf-8"),
-            write_to=svg_buffer,
-            output_width=target_svg_width_px,
-            output_height=target_svg_height_px,
-        )
-        svg_buffer.seek(0)
+        svg_buffer = io.BytesIO(pdf_page_bytes)
         reader = PdfReader(svg_buffer)
         if len(reader.pages) != 1:
             raise RuntimeError(
@@ -562,7 +719,11 @@ def render_musicxml_to_pdf(
             "svg_text_font_families": svg_font_families,
             "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
             "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
-            "lyric_font_size_svg_css_px": round(svg_font_size_css_px, 4),
+            "lyric_font_size_svg_css_px": round(
+                float(lyric_calibration_attempts[-1]["svg_font_size_css_px"]), 4
+            ),
+            "lyric_font_size_measured_pdf_pt": round(measured_lyric_font_size_pt, 4),
+            "lyric_font_size_calibration_attempts": lyric_calibration_attempts,
             "lyric_svg_text_nodes_styled": styled_lyric_text_count,
             "svg_view_box": svg_view_box,
             "svg_width_attribute": svg_width_attr,
