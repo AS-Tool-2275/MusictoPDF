@@ -205,7 +205,7 @@ def _svg_user_font_size_for_physical_points(
     size written directly into that coordinate space is scaled down again.
     This conversion keeps the resulting PDF text at the requested point size.
     """
-    values = [value for value in re.split(r"[\\s,]+", (view_box or "").strip()) if value]
+    values = (view_box or "").replace(",", " ").split()
     if len(values) != 4:
         raise ValueError(f"Invalid SVG viewBox: {view_box!r}")
     try:
@@ -251,15 +251,16 @@ def _apply_lyric_svg_font_size(svg: str, font_size_user_units: float) -> tuple[s
             text_node.set("font-size", value)
             style = text_node.get("style")
             if style:
-                if re.search(r"(?:^|;)\\s*font-size\\s*:", style):
-                    style = re.sub(
-                        r"(^|;)\\s*font-size\\s*:[^;]+",
-                        lambda match: f"{match.group(1)}font-size:{value}",
-                        style,
-                    )
-                else:
-                    style = style.rstrip(";") + f";font-size:{value}"
-                text_node.set("style", style)
+                # Replace any inherited inline font-size without relying on
+                # regex escaping in this post-processing stage.
+                declarations = [
+                    declaration.strip()
+                    for declaration in style.split(";")
+                    if declaration.strip()
+                    and not declaration.strip().lower().startswith("font-size:")
+                ]
+                declarations.append(f"font-size:{value}")
+                text_node.set("style", ";".join(declarations))
             styled_text_nodes.append(text_node)
 
     if not styled_text_nodes:
@@ -432,10 +433,13 @@ def render_musicxml_to_pdf(
     # smaller than the 2027 reference. MEI Syl inherits AttTypography, so set
     # the requested physical size on each syllable. The SVG uses CSS px and
     # CairoSVG maps 96 px to 72 PDF points (4/3 conversion).
+    lyric_font_size_mei_pt = lyric_font_size_pt
     lyric_font_size_svg_px = lyric_font_size_pt * 4.0 / 3.0
     lyric_syllables = [node for node in mei_root.iter() if _local(node) == "syl"]
     for syllable in lyric_syllables:
-        syllable.set("font.size", f"{lyric_font_size_svg_px:.2f}pt")
+        # MEI font.size is a physical point value; do not pass the 96-DPI
+        # SVG-pixel equivalent here or Verovio will over-allocate lyric width.
+        syllable.set("font.size", f"{lyric_font_size_mei_pt:.2f}pt")
 
     mei_xml = etree.tostring(
         mei_root, encoding="unicode", xml_declaration=False, pretty_print=False
@@ -617,6 +621,7 @@ def render_musicxml_to_pdf(
         "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
         "lyric_font_scoredef_count": len(score_defs),
         "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
+        "lyric_font_size_mei_pt": round(lyric_font_size_mei_pt, 2),
         "lyric_font_size_svg_px": round(lyric_font_size_svg_px, 2),
         "svg_font_size_conversion": "physical_pdf_points -> svg_viewBox_user_units -> fixed_cairosvg_canvas",
         "lyric_syllables_styled": len(lyric_syllables),
