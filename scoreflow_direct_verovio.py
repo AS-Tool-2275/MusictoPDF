@@ -120,8 +120,18 @@ def _apply_musicxml_lyric_font_family(
     lyric_font.set("font-family", family_alias)
     lyric_font.set("font-weight", "bold")
 
-    # MusicXML 3.1 lyric typography belongs in <defaults><lyric-font>.
-    # Do not reintroduce unsupported font attributes on individual <lyric>.
+    # Explicitly style each text syllable too. MusicXML's formatted-text
+    # component supports these print-style attributes; this avoids engines
+    # that fail to apply the <defaults><lyric-font> fallback.
+    lyric_font_size = lyric_font.get("font-size")
+    for lyric in (x for x in root.iter() if _local(x) == "lyric"):
+        for attribute in ("font-size", "font-family", "font-weight"):
+            lyric.attrib.pop(attribute, None)
+        for text_node in (x for x in lyric if _local(x) == "text"):
+            text_node.set("font-family", family_alias)
+            text_node.set("font-weight", "bold")
+            if lyric_font_size:
+                text_node.set("font-size", lyric_font_size)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
