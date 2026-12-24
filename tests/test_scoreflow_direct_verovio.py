@@ -84,7 +84,7 @@ class DirectVerovioTests(unittest.TestCase):
             font_size_pt=32.95,
             output_width_px=output_width_px,
         )
-        self.assertAlmostEqual(user_units, 1162.36, delta=0.02)
+        self.assertAlmostEqual(user_units, 1162.4028, delta=0.001)
         effective_css_px = user_units * output_width_px / 40640
         effective_pdf_pt = effective_css_px * 72.0 / 96.0
         self.assertAlmostEqual(effective_pdf_pt, 32.95, delta=0.001)
