@@ -578,10 +578,7 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(second["system_chord_labels"], ["Dminor"])
             self.assertEqual(first["chord_clearance_before_next_system_mm"], 8.0)
             self.assertEqual(second["chord_clearance_before_next_system_mm"], 0.0)
-            self.assertGreater(
-                first["system_distance_mm"],
-                _system_distance_for_verses(3, 32.95),
-            )
+            self.assertEqual(first["gap_after_lyric_block_mm"], 16.0)
             self.assertFalse(report["music_content_changed"])
 
 if __name__ == "__main__":
