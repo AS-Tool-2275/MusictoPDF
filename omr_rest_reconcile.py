@@ -136,6 +136,7 @@ def reconcile_unbacked_omr_rests(
             "unsupported_boundary_rests_removed": 0,
             "source_backed_boundary_rests_preserved": 0,
             "internal_rests_preserved": 0,
+            "unverified_internal_rests": 0,
             "skipped_measures": 0,
         },
     }
@@ -300,13 +301,26 @@ def reconcile_unbacked_omr_rests(
                 report["summary"]["unsupported_boundary_rests_removed"] += 1
 
         if internal:
+            source_internal = sum(
+                1 for item in source_rests
+                if first_x + spatial_tolerance
+                <= float(item.get("positionInMeasure", 0.0))
+                <= last_x - spatial_tolerance
+            )
+            source_backed = source_internal >= len(internal)
             report["preserved_rests"].append({
                 "measure": measure_number,
                 "zone": "internal",
                 "count": len(internal),
-                "reason": "internal_rests_are_never_auto_removed",
+                "omr_rest_candidates": source_internal,
+                "reason": (
+                    "omr_internal_rest_candidates_present"
+                    if source_backed else "no_matching_omr_internal_rest_evidence"
+                ),
             })
             report["summary"]["internal_rests_preserved"] += len(internal)
+            if not source_backed:
+                report["summary"]["unverified_internal_rests"] += len(internal) - source_internal
 
         if removed_here:
             # Explicitly identify a non-full bar instead of inventing silence.
@@ -337,7 +351,7 @@ def reconcile_unbacked_omr_rests(
     report["music_events_added"] = 0
     report["music_events_deleted"] = report["summary"]["unsupported_boundary_rests_removed"]
 
-    if total_skipped:
+    if total_skipped or report["summary"]["unverified_internal_rests"]:
         report["status"] = "REVIEW"
     else:
         report["status"] = "PASS"
