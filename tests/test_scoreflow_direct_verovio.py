@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family
+from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family, _svg_user_font_size_for_physical_points
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -76,6 +76,28 @@ class DirectVerovioTests(unittest.TestCase):
             text_font_family="Noto Sans",
         )
         self.assertEqual(custom["fontText"], "Noto Sans")
+
+    def test_svg_font_size_is_calibrated_to_viewbox_and_pdf_canvas(self):
+        output_width_px = 406.4 * 96.0 / 25.4
+        user_units = _svg_user_font_size_for_physical_points(
+            "0 0 40640 22860",
+            font_size_pt=32.95,
+            output_width_px=output_width_px,
+        )
+        self.assertAlmostEqual(user_units, 1162.36, delta=0.02)
+        effective_css_px = user_units * output_width_px / 40640
+        effective_pdf_pt = effective_css_px * 72.0 / 96.0
+        self.assertAlmostEqual(effective_pdf_pt, 32.95, delta=0.001)
+
+    def test_svg_font_size_rejects_missing_or_invalid_viewbox(self):
+        with self.assertRaises(ValueError):
+            _svg_user_font_size_for_physical_points(
+                "", font_size_pt=32.95, output_width_px=1536
+            )
+        with self.assertRaises(ValueError):
+            _svg_user_font_size_for_physical_points(
+                "0 0 0 22860", font_size_pt=32.95, output_width_px=1536
+            )
 
     def test_musicxml_lyric_family_is_normalized_to_registered_alias(self):
         with tempfile.TemporaryDirectory() as td:
