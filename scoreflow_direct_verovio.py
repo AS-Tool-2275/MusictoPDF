@@ -1451,7 +1451,7 @@ def render_musicxml_to_pdf(
             "".join(char for char in family.casefold() if char.isalnum())
             for family in svg_font_families
         }
-        if expected_font_keys and svg_text_families and not (expected_font_keys & svg_font_keys):
+        if expected_font_keys and svg_font_families and not (expected_font_keys & svg_font_keys):
             raise RuntimeError(
                 "Verovio did not apply the registered Unicode text font. "
                 f"Expected alias={registered_font_family!r}, canonical={canonical_font_family!r}; "
