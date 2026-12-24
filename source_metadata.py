@@ -382,8 +382,9 @@ def apply_source_metadata_to_musicxml(
     updated: list[str] = []
     if title and not _is_placeholder_title(str(title)):
         work = next((node for node in root if _local(node) == "work"), None)
+        work_children = list(work) if work is not None else []
         work_title = next(
-            (_node for _node in (work or []) if _local(_node) == "work-title"),
+            (_node for _node in work_children if _local(_node) == "work-title"),
             None,
         )
         movement_title = next(
