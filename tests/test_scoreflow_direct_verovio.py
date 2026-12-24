@@ -89,10 +89,17 @@ class DirectVerovioTests(unittest.TestCase):
                 tree.xpath("string((//*[local-name()='lyric-font'])[1]/@font-family)"),
                 "Noto Sans Condensed",
             )
+            lyrics = tree.xpath("//*[local-name()='lyric']")
             self.assertTrue(all(
                 "font-family" not in lyric.attrib
                 and "font-weight" not in lyric.attrib
-                for lyric in tree.xpath("//*[local-name()='lyric']")
+                for lyric in lyrics
+            ))
+            self.assertTrue(all(
+                text.get("font-family") == "Noto Sans Condensed"
+                and text.get("font-size") == "14"
+                and text.get("font-weight") == "bold"
+                for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
             self.assertEqual(len(tree.xpath("//*[local-name()='pitch']")), 3)
             self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 1)
