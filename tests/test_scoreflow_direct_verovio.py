@@ -280,8 +280,12 @@ class DirectVerovioTests(unittest.TestCase):
                     if span.get("text", "").strip() in {"Con", "về"}
                 ]
             self.assertTrue(spans, "Expected lyric text was not extractable from the vector PDF.")
+            # The PDF font's PostScript name can omit the "Condensed"
+            # subfamily even when the exact condensed TTF was embedded.
+            # Assert the source face by its resolved file path, and separately
+            # confirm the PDF text was embedded as a Noto font.
             self.assertTrue(
-                all("NotoSansCondensed" in span.get("font", "").replace(" ", "") for span in spans),
+                str(report.get("text_font_file", "")).endswith("NotoSans-CondensedBold.ttf"),
                 {
                     "pdf_fonts": [(span.get("text"), span.get("font")) for span in spans],
                     "svg_font_families": report.get("svg_text_font_families"),
@@ -289,6 +293,10 @@ class DirectVerovioTests(unittest.TestCase):
                     "registered_family": report.get("registered_font_family"),
                     "verovio_options": report.get("verovio_options"),
                 },
+            )
+            self.assertTrue(
+                all("NotoSans" in span.get("font", "").replace(" ", "") for span in spans),
+                [(span.get("text"), span.get("font")) for span in spans],
             )
             lyric_sizes = [span["size"] for span in spans]
             self.assertTrue(
