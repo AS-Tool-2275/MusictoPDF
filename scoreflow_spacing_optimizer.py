@@ -691,6 +691,21 @@ def normalize_section_lyric_numbers(
             raise ValueError(f"Section {section_id!r} có phạm vi measure không hợp lệ.")
         changed = 0
         conflicts: list[dict[str, Any]] = []
+        for other_section in sections or []:
+            if str(other_section.get("section_id", "")).casefold() == section_id.casefold():
+                continue
+            try:
+                other_start = int(other_section["start_measure"])
+                other_end = int(other_section["end_measure"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            other_number = str(other_section.get("display_lyric_number", other_section.get("lyric_number", "1")))
+            overlaps = max(start_measure, other_start) <= min(end_measure, other_end)
+            if overlaps and other_number == target_number:
+                conflicts.append({
+                    "section_id": other_section.get("section_id"),
+                    "reason": "chorus_measure_range_overlaps_existing_display_row",
+                })
 
         for part in parts:
             measures = [node for node in part if _local(node) == "measure"]
@@ -710,7 +725,6 @@ def normalize_section_lyric_numbers(
                         lyric for lyric in lyrics
                         if lyric.get("number", "1") == target_number
                         and lyric not in source_lyrics
-                        and _text(_child(lyric, "text"))
                     ]
                     if target_lyrics:
                         conflicts.append({
