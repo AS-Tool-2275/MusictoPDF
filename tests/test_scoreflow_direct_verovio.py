@@ -1,4 +1,5 @@
 import importlib.util
+from copy import deepcopy
 import tempfile
 import unicodedata
 import unittest
@@ -560,6 +561,25 @@ class DirectVerovioTests(unittest.TestCase):
                 output = Path(td) / "output.pdf"
                 score = XML.replace(
                     '<print new-system="yes" new-page="yes"/>', "", 1
+                )
+                # The second system must be long enough for the PDF staff
+                # detector to measure it. Replicate the four-measure fixture
+                # into an eight-measure score so both systems carry content.
+                fixture_root = etree.fromstring(score.encode("utf-8"))
+                fixture_part = next(
+                    node for node in fixture_root
+                    if etree.QName(node).localname == "part"
+                )
+                fixture_measures = [
+                    node for node in fixture_part
+                    if etree.QName(node).localname == "measure"
+                ]
+                for offset, fixture_measure in enumerate(fixture_measures, start=5):
+                    clone = deepcopy(fixture_measure)
+                    clone.set("number", str(offset))
+                    fixture_part.append(clone)
+                score = etree.tostring(
+                    fixture_root, encoding="unicode", xml_declaration=False
                 )
                 source.write_text(score, encoding="utf-8")
                 layout = optimize_musicxml_layout(
