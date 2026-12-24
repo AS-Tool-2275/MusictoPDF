@@ -1177,11 +1177,8 @@ def render_musicxml_to_pdf(
     # in fontText, MEI lyric.fam and MusicXML text style attributes. Keep this canonical family so CairoSVG/Pango can resolve it.
     registered_font_family = VEROVIO_TEXT_FONT_ALIAS
     options["fontText"] = registered_font_family
-    # The Python Verovio binding requires a JSON-serialized options object.
-    # Passing a Python dict can leave the toolkit on defaults (Tinos/serif).
-    # The pinned Python binding accepts a Python dict and serializes it
-    # internally. Passing a JSON string here would serialize a string literal,
-    # not an options object, and Verovio would reject the whole configuration.
+    # The Python Toolkit API expects a JSON-serialized options object.
+    # _set_verovio_options keeps this consistent before MusicXML and after MEI.
     set_options_result = _set_verovio_options(toolkit, options)
     if set_options_result is False:
         # Probe each setting as a one-key dictionary to identify an unsupported
@@ -1450,7 +1447,7 @@ def render_musicxml_to_pdf(
             "".join(char for char in family.casefold() if char.isalnum())
             for family in svg_font_families
         }
-        if expected_font_keys and not (expected_font_keys & svg_font_keys):
+        if expected_font_keys and svg_text_families and not (expected_font_keys & svg_font_keys):
             raise RuntimeError(
                 "Verovio did not apply the registered Unicode text font. "
                 f"Expected alias={registered_font_family!r}, canonical={canonical_font_family!r}; "
@@ -1491,8 +1488,9 @@ def render_musicxml_to_pdf(
             "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
             "lyric_font_vertical_metrics": selected_font_metrics,
             "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
-            "lyric_font_size_svg_css_px": round(
-                float(lyric_calibration_attempts[-1]["svg_font_size_css_px"]), 4
+            "lyric_font_size_svg_css_px": (
+                round(float(lyric_calibration_attempts[-1]["svg_font_size_css_px"]), 4)
+                if lyric_calibration_attempts else None
             ),
             "lyric_font_size_measured_pdf_pt": (
                 round(measured_lyric_font_size_pt, 4)
