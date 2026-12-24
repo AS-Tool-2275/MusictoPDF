@@ -115,12 +115,15 @@ def _store_download(files: list[dict], label: str, path: Path, mime: str) -> Non
 class _ProcessLogProgress:
     """Drop the visual progress bar while preserving its messages in Process log."""
 
-    def __init__(self, lines: list[str]) -> None:
+    def __init__(self, lines: list[str], placeholder=None) -> None:
         self._lines = lines
+        self._placeholder = placeholder
 
     def progress(self, value: float, text: str | None = None) -> None:
         message = text or f"Progress: {float(value):.0%}"
         self._lines.append(f"[PROGRESS] {message}")
+        if self._placeholder is not None:
+            self._placeholder.text("\n".join(self._lines)[-40000:])
 
 
 class _ProcessLogStreamlit:
@@ -167,7 +170,7 @@ class _ProcessLogStreamlit:
         if name == "progress":
             def _progress(value=0.0, text=None, *args, **kwargs):
                 self._record("PROGRESS", text or f"Progress: {float(value):.0%}")
-                return _ProcessLogProgress(self._lines)
+                return _ProcessLogProgress(self._lines, self._placeholder)
             return _progress
 
         if name in self._OUTPUT_METHODS:
