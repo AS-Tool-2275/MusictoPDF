@@ -159,9 +159,16 @@ class DirectVerovioTests(unittest.TestCase):
               </measure></section></score></mdiv></body></music>
             </mei>"""
         )
-        removed = _suppress_mei_semantic_harmonies(root)
-        self.assertEqual(removed, 1)
-        self.assertEqual(len(root.xpath("//*[local-name()='harm']")), 0)
+        # The visible Dm direction is retained and its duplicate <harm>
+        # is suppressed. An unlabelled semantic harmony remains available.
+        second_measure = etree.SubElement(
+            root.xpath("//*[local-name()='section']")[0], "{http://www.music-encoding.org/ns/mei}measure"
+        )
+        etree.SubElement(second_measure, "{http://www.music-encoding.org/ns/mei}harm")
+        report = _suppress_mei_semantic_harmonies(root)
+        self.assertEqual(report["removed_duplicate_harmonies"], 1)
+        self.assertEqual(report["preserved_unlabelled_harmonies"], 1)
+        self.assertEqual(len(root.xpath("//*[local-name()='harm']")), 1)
         self.assertEqual(root.xpath("string(//*[local-name()='dir'])"), "Dm")
 
     def test_musicxml_title_and_composer_are_read_from_standard_metadata(self):
