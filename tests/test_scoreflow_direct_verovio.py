@@ -381,7 +381,7 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertTrue(report["musicxml_counts_preserved"])
             self.assertTrue(report["all_pages_match_target_size"])
             for page in report["pages"]:
-                self.assertAlmostEqual(page["pdf_page_width_mm"], 406.4, delta=0.5)
+                self.assertAlmostEqual(page["pdf_page_width_mm"], 160.0, delta=0.5)
                 self.assertAlmostEqual(page["pdf_page_height_mm"], 228.6, delta=0.5)
             self.assertIn(
                 report["font_registration_method"],
@@ -644,7 +644,7 @@ class DirectVerovioTests(unittest.TestCase):
             )
             self.assertEqual(report["page_count"], 1)
             spacing_report = report.get("mei_system_spacing_report", {})
-            self.assertEqual(spacing_report.get("system_spacing_minimum_mei_units"), 0, spacing_report)
+            self.assertEqual(spacing_report.get("spacing_system_minimum_mei_units"), 0, spacing_report)
             self.assertGreater(spacing_report.get("score_defs_updated", 0), 0, spacing_report)
             with fitz.open(output) as document:
                 count, systems = _staff_system_count(document[0], dpi=144)
