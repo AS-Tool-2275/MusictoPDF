@@ -90,6 +90,8 @@ def build_verovio_options(
         raise ValueError("Page margin is invalid for the selected page size.")
     if systems_per_page < 1:
         raise ValueError("systems_per_page must be at least 1.")
+    from scoreflow_spacing_optimizer import _verovio_lyric_size, _verovio_lyric_height_factor
+
     return {
         "breaks": "encoded",
         # Verovio defaults to a Times-like text font even when lyric-font is
@@ -98,7 +100,7 @@ def build_verovio_options(
         "fontText": text_font_family,
         # Verovio uses lyricSize for internal spacing/layout and caps it at 8.
         # We post-apply the exact physical text size to SVG class=syl nodes.
-        "lyricSize": min(8.0, max(2.0, 4.5 * lyric_font_size_pt / 11.480315)),
+        "lyricSize": _verovio_lyric_size(lyric_font_size_pt),
         "pageWidth": int(round(page_width_mm * 10)),
         "pageHeight": int(round(page_height_mm * 10)),
         "pageMarginLeft": int(round(margin_mm * 10)),
@@ -129,9 +131,8 @@ def build_verovio_options(
         # Scale Verovio's internal lyric extents with the selected font size
         # and measured font line box. The 2027 default is a style reference,
         # not a score-specific calibration.
-        "lyricHeightFactor": max(
-            1.15,
-            min(2.4, 2.0 * lyric_font_size_pt / 32.95 * max(0.8, font_line_height_em) / 1.36),
+        "lyricHeightFactor": _verovio_lyric_height_factor(
+            lyric_font_size_pt, font_line_height_em
         ),
         "lyricVerseCollapse": True,
         "lyricTopMinMargin": 3.5,
@@ -624,10 +625,9 @@ def _apply_mei_lyric_row_offsets(
     No lyric content or note linkage is changed.
     """
     from scoreflow_spacing_optimizer import (
-        VEROVIO_DEFAULT_ROW_PITCH_EM,
+        _verovio_default_row_pitch_pt,
         LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO,
         LYRIC_ROW_GAP_PT,
-        DEFAULT_FONT_LINE_HEIGHT_EM,
         _font_vertical_metrics,
     )
 
@@ -649,11 +649,9 @@ def _apply_mei_lyric_row_offsets(
         else font_line_height_pt * LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO
     )
     target_row_pitch_pt = font_line_height_pt + LYRIC_ROW_GAP_PT
-    default_row_pitch_pt = (
-        float(lyric_font_size_pt)
-        * VEROVIO_DEFAULT_ROW_PITCH_EM
-        * float(font_metrics["line_height_em"])
-        / DEFAULT_FONT_LINE_HEIGHT_EM
+    default_row_pitch_pt = _verovio_default_row_pitch_pt(
+        lyric_font_size_pt,
+        float(font_metrics["line_height_em"]),
     )
     extra_row_pitch_pt = max(0.0, target_row_pitch_pt - default_row_pitch_pt)
     baseline_shift_units = baseline_shift_pt_scaled / points_per_mei_unit
