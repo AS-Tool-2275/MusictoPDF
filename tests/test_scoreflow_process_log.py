@@ -62,7 +62,16 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         symbols = _load_ui_symbols("_ProcessLogProgress", "_ProcessLogStreamlit")
         lines = []
         fake_ui = FakeStreamlit()
-        proxy = symbols["_ProcessLogStreamlit"](fake_ui, lines)
+
+        class FakePlaceholder:
+            def __init__(self):
+                self.snapshots = []
+
+            def text(self, value):
+                self.snapshots.append(value)
+
+        placeholder = FakePlaceholder()
+        proxy = symbols["_ProcessLogStreamlit"](fake_ui, lines, placeholder)
 
         with proxy.spinner("Đang nhận diện OMR"):
             proxy.info("Source Analyzer PASS")
@@ -78,6 +87,8 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         self.assertTrue(any("[INFO] Source Analyzer PASS" in line for line in lines))
         self.assertTrue(any('"notes": 108' in line for line in lines))
         self.assertTrue(any("[PROGRESS] OMR hoàn tất" in line for line in lines))
+        self.assertTrue(placeholder.snapshots)
+        self.assertIn("[PROGRESS] OMR hoàn tất", placeholder.snapshots[-1])
 
     def test_command_toggle_is_removed_and_process_log_is_the_run_output(self):
         source = UI_SOURCE.read_text(encoding="utf-8")
