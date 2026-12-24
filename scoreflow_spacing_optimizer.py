@@ -98,6 +98,8 @@ def _font(font_path: str | None, size_pt: float):
         return None
     candidates = [font_path] if font_path else []
     candidates += [
+        "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansCondensed-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
@@ -433,10 +435,17 @@ def optimize_musicxml_layout(
         min(systems_per_page, desired_systems - i * systems_per_page)
         for i in range(page_count)
     ]
-    system_distance_mm = (
-        54.0 if systems_per_page <= 3
-        else (42.0 if lyric_font_size_pt >= 13.5 else 38.0)
-    )
+    # A 2027-style condensed lyric face is intentionally large. Keep
+    # enough vertical room for stacked verse rows and accent marks instead
+    # of using the old 14 pt spacing that compressed the systems together.
+    if systems_per_page <= 3:
+        system_distance_mm = 60.0 if lyric_font_size_pt >= 40.0 else 56.0
+    elif lyric_font_size_pt >= 38.0:
+        system_distance_mm = 52.0
+    elif lyric_font_size_pt >= 32.0:
+        system_distance_mm = 48.0
+    else:
+        system_distance_mm = 42.0
     _set_page_defaults(
         root, page_width_mm, page_height_mm, margin_mm,
         system_distance_mm, lyric_font_size_pt, lyric_font_family,
