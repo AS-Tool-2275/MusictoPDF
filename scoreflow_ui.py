@@ -824,9 +824,22 @@ if run and uploaded:
                 # Keep the original scale for A4/Standard profiles.
                 target_lyric_size = (
                     {
-                        "balanced": 46.0,
-                        "arranger": 40.0,
-                        "projection": 50.0,
+                        "balanced": 54.0,
+                        "arranger": 48.0,
+                        "projection": 60.0,
+                    }[presentation_mode]
+                    if profile == "2027"
+                    else {
+                        "balanced": 14.0,
+                        "arranger": 12.5,
+                        "projection": 16.0,
+                    }[presentation_mode]
+                )
+                target_lyric_pdf_size_pt = (
+                    {
+                        "balanced": 32.95,
+                        "arranger": 29.5,
+                        "projection": 36.75,
                     }[presentation_mode]
                     if profile == "2027"
                     else {
@@ -1082,6 +1095,7 @@ if run and uploaded:
                         "--systems-per-page", str(target_systems_per_page),
                         "--text-font-family", lyric_font_source_family,
                         "--normalized-musicxml-out", str(musicxml_out),
+                        "--lyric-font-size-pt", str(target_lyric_pdf_size_pt),
                     ]
                     if lyric_font.strip():
                         cmd += ["--text-font-file", lyric_font.strip()]
