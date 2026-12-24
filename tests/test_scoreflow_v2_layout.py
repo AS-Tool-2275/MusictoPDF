@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -212,6 +212,20 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
+
+    def test_width_estimator_uses_96dpi_and_scales_chord_size_independently(self):
+        font = _font(None, 32.95)
+        self.assertIsNotNone(font)
+        self.assertEqual(getattr(font, "size", None), round(32.95 * 96.0 / 72.0))
+        lyric_width = _text_width_mm("Hồng ân Chúa", 32.95, font)
+        chord_width = _text_width_mm("Bbmaj7", 18.0, font)
+        self.assertGreater(lyric_width, 0.0)
+        self.assertGreater(chord_width, 0.0)
+        # Same glyph face, smaller chord point size: width must scale
+        # proportionally rather than reusing the lyric's full font size.
+        expected_ratio = 18.0 / 32.95
+        actual_ratio = chord_width / _text_width_mm("Bbmaj7", 32.95, font)
+        self.assertAlmostEqual(actual_ratio, expected_ratio, delta=0.015)
 
     def test_chord_width_uses_complete_musicxml_kind_text_once(self):
         harmony = etree.fromstring(
