@@ -90,6 +90,19 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         self.assertTrue(placeholder.snapshots)
         self.assertIn("[PROGRESS] OMR hoàn tất", placeholder.snapshots[-1])
 
+    def test_2027_layout_cap_matches_presentation_mode(self):
+        helper = _load_ui_symbols("_target_systems_per_page")["_target_systems_per_page"]
+        self.assertEqual(helper("2027", "balanced", 8), 4)
+        self.assertEqual(helper("2027", "arranger", 8), 4)
+        self.assertEqual(helper("2027", "projection", 8), 3)
+        self.assertEqual(helper("2026", "projection", 8), 3)
+
+    def test_standard_layout_respects_slider_and_clamps_bounds(self):
+        helper = _load_ui_symbols("_target_systems_per_page")["_target_systems_per_page"]
+        self.assertEqual(helper("standard", "balanced", 7), 7)
+        self.assertEqual(helper("standard", "balanced", 1), 2)
+        self.assertEqual(helper("standard", "balanced", 12), 10)
+
     def test_command_toggle_is_removed_and_process_log_is_the_run_output(self):
         source = UI_SOURCE.read_text(encoding="utf-8")
         self.assertNotIn("show_command", source)
