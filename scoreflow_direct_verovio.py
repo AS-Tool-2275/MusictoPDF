@@ -187,26 +187,31 @@ def render_musicxml_to_pdf(
         raise RuntimeError("pypdf is required to assemble the vector PDF pages.") from exc
 
     toolkit = verovio.toolkit()
-    font_registration_method = None
-    registered_font_family = ""
     register_file = getattr(toolkit, "registerTextFontFile", None)
     register_buffer = getattr(toolkit, "registerTextFont", None)
-    if callable(register_file):
+    use_file_registration = callable(register_file)
+    use_buffer_registration = not use_file_registration and callable(register_buffer)
+    if use_file_registration or use_buffer_registration:
+        # The font file is registered after setOptions because setOptions may
+        # rebuild the option registry. Registering afterwards ensures that the
+        # chosen family alias exists when the MusicXML importer starts.
+        options.pop("fontAddTextAs", None)
+    toolkit.setOptions(options)
+
+    font_registration_method = None
+    registered_font_family = ""
+    if use_file_registration:
         registered_font_family = str(register_file(str(resolved_font_path), text_font_alias) or "")
         font_registration_method = "registerTextFontFile"
-    elif callable(register_buffer):
+    elif use_buffer_registration:
         font_bytes = resolved_font_path.read_bytes()
         registered_font_family = str(register_buffer(font_bytes, len(font_bytes), text_font_alias) or "")
         font_registration_method = "registerTextFont"
-    if font_registration_method:
-        if not registered_font_family:
-            raise RuntimeError(
-                f"Verovio could not register the lyric font file: {resolved_font_path}"
-            )
-        # Registration is performed through the toolkit API before loadFile.
-        # Do not register it a second time through the repeatable fontAddTextAs option.
-        options.pop("fontAddTextAs", None)
-    toolkit.setOptions(options)
+
+    if font_registration_method and not registered_font_family:
+        raise RuntimeError(
+            f"Verovio could not register the lyric font file: {resolved_font_path}"
+        )
     loaded = toolkit.loadFile(str(source))
     if loaded is False:
         raise RuntimeError("Verovio rejected the optimized MusicXML input.")
