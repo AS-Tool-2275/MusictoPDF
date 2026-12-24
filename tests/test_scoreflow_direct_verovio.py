@@ -8,6 +8,7 @@ from scoreflow_direct_verovio import (
     render_musicxml_to_pdf,
     _discover_text_font_file,
     _apply_musicxml_lyric_font_family,
+    _suppress_mei_lyric_extenders,
     _svg_css_font_size_for_physical_points,
     _calibrate_svg_lyric_size_to_pdf,
     _font_missing_characters,
@@ -247,6 +248,17 @@ class DirectVerovioTests(unittest.TestCase):
                     ["Hồng", "ân", "Chúa"],
                     ["Hồng ân Chúa"],
                 )
+
+    def test_render_only_mei_suppresses_extender_underline(self):
+        from lxml import etree
+        root = etree.fromstring(
+            b"<mei><syl con='u'><text>Hồng</text></syl><syl con='b'><text>ân</text></syl></mei>"
+        )
+        count = _suppress_mei_lyric_extenders(root)
+        self.assertEqual(count, 1)
+        self.assertEqual(root.xpath("string(//*[local-name()='syl'][1]/@con)"), "")
+        self.assertEqual(root.xpath("string(//*[local-name()='syl'][1]//*[local-name()='text'])"), "Hồng")
+        self.assertEqual(root.xpath("string(//*[local-name()='syl'][2]/@con)"), "b")
 
     def test_musicxml_title_and_composer_are_read_from_standard_metadata(self):
         with tempfile.TemporaryDirectory() as td:

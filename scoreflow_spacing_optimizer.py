@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -363,60 +365,211 @@ def _set_page_defaults(
 
 
 
-def _system_distance_for_verses(
-    verse_count: int,
-    lyric_font_size_pt: float,
+def _clef_top_line_pitch_index(sign: str, line: int, octave_change: int = 0) -> int:
+    """Diatonic pitch index of the top line for a MusicXML clef."""
+    references = {"G": (4, 4), "F": (3, 3), "C": (4, 0)}
+    octave, step = references.get(str(sign).upper(), (4, 4))
+    return (octave + int(octave_change)) * 7 + step + 2 * (5 - max(1, min(5, int(line))))
+
+
+def _lowest_note_y_tenths(
+    part_measures: list[etree._Element], start: int, end: int, *,
+    staff_number: str | None = None,
 ) -> float:
-    """Choose vertical system pitch from the number of lyric rows in that system."""
-    rows = max(0, int(verse_count))
+    """Find the lowest notehead relative to its staff top line (treble A3=-60)."""
+    clefs: dict[str, tuple[str, int, int]] = {"1": ("G", 2, 0)}
+    step_index = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
+    lowest: float | None = None
+    for measure_index, measure in enumerate(part_measures[:end]):
+        for attributes in _children(measure, "attributes"):
+            for clef in _children(attributes, "clef"):
+                number = _text(_child(clef, "number"), "1")
+                sign = _text(_child(clef, "sign"), "G")
+                try:
+                    line = int(_text(_child(clef, "line"), "2"))
+                    octave_change = int(_text(_child(clef, "clef-octave-change"), "0"))
+                except ValueError:
+                    sign, line, octave_change = "G", 2, 0
+                clefs[number] = (sign, line, octave_change)
+        if measure_index < start:
+            continue
+        for note in _children(measure, "note"):
+            pitch = _child(note, "pitch")
+            if pitch is None or _child(note, "rest") is not None:
+                continue
+            number = _text(_child(note, "staff"), "1")
+            if staff_number is not None and number != str(staff_number):
+                continue
+            step = _text(_child(pitch, "step")).upper()
+            if step not in step_index:
+                continue
+            try:
+                octave = int(_text(_child(pitch, "octave")))
+            except ValueError:
+                continue
+            sign, line, octave_change = clefs.get(number, ("G", 2, 0))
+            top_line = _clef_top_line_pitch_index(sign, line, octave_change)
+            y = float((octave * 7 + step_index[step] - top_line) * 5)
+            lowest = y if lowest is None else min(lowest, y)
+    return min(-40.0, lowest) if lowest is not None else -40.0
+
+
+def _assign_lyric_positions_for_system(
+    part_measures: list[etree._Element], start: int, end: int, *,
+    lyric_font_size_pt: float, points_per_tenth: float,
+) -> list[dict[str, Any]]:
+    """Place verse rows below the lowest note in each staff/system."""
+    lyrics_by_staff: dict[str, dict[str, list[etree._Element]]] = {}
+    for measure in part_measures[start:end]:
+        for note in _children(measure, "note"):
+            staff = _text(_child(note, "staff"), "1")
+            for lyric in _children(note, "lyric"):
+                if _text(_child(lyric, "text")):
+                    verse = lyric.get("number", "1")
+                    lyrics_by_staff.setdefault(staff, {}).setdefault(verse, []).append(lyric)
+
+    reports: list[dict[str, Any]] = []
+    glyph_height_pt = float(lyric_font_size_pt) * 1.36
+    row_gap_pt = 3.0
+    glyph_height_tenths = glyph_height_pt / max(points_per_tenth, 1e-6)
+    row_pitch_tenths = (glyph_height_pt + row_gap_pt) / max(points_per_tenth, 1e-6)
+    for staff, verses in sorted(
+        lyrics_by_staff.items(),
+        key=lambda item: int(item[0]) if item[0].isdigit() else 999,
+    ):
+        lowest = _lowest_note_y_tenths(part_measures, start, end, staff_number=staff)
+        clearance_pt = 6.0 + max(0.0, -40.0 - lowest) * points_per_tenth
+        first_baseline = (
+            min(-40.0, lowest)
+            - clearance_pt / max(points_per_tenth, 1e-6)
+            - glyph_height_tenths
+        )
+        ordered = sorted(
+            verses,
+            key=lambda value: (0, int(value)) if str(value).isdigit() else (1, str(value)),
+        )
+        baselines: dict[str, float] = {}
+        for row_index, verse in enumerate(ordered):
+            baseline = first_baseline - row_index * row_pitch_tenths
+            baselines[verse] = round(baseline, 2)
+            for lyric in verses[verse]:
+                lyric.set("default-y", f"{baseline:.2f}")
+                lyric.set("placement", "below")
+                lyric.attrib.pop("relative-y", None)
+        reports.append({
+            "staff": staff,
+            "lyric_rows": len(ordered),
+            "lowest_note_y_tenths": round(lowest, 2),
+            "lyric_baselines_tenths": baselines,
+            "glyph_height_pt_estimate": round(glyph_height_pt, 2),
+            "row_pitch_pt": round(glyph_height_pt + row_gap_pt, 2),
+            "clearance_below_lowest_note_pt": round(clearance_pt, 2),
+        })
+    return reports
+
+
+def _lyric_vertical_metrics(
+    verse_rows: int, lyric_font_size_pt: float, *,
+    lowest_note_y_tenths: float = -40.0,
+    points_per_tenth: float = 72.0 * 0.175 / 25.4,
+) -> dict[str, float]:
+    """Estimate lyric block height and extra gap after its final row."""
+    rows = max(0, int(verse_rows))
+    staff_height_mm = 40.0 * points_per_tenth * 25.4 / 72.0
     if rows == 0:
-        return 28.0
-    # 33 pt lyrics need more room than the legacy 14 pt profile. A single
-    # verse should not inherit the same 58 mm pitch as a three-verse staff.
-    line_pitch_mm = 11.0 * max(0.75, float(lyric_font_size_pt) / 32.95)
-    return round(25.0 + rows * line_pitch_mm, 2)
+        terminal_below_staff_mm = 0.0
+        gap_after_mm = 16.0
+    else:
+        glyph_height_pt = float(lyric_font_size_pt) * 1.36
+        row_gap_pt = 3.0
+        clearance_pt = 6.0 + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
+        lyric_block_pt = rows * glyph_height_pt + (rows - 1) * row_gap_pt
+        terminal_below_staff_mm = (clearance_pt + lyric_block_pt) * 25.4 / 72.0
+        gap_after_mm = 8.0
+    terminal_height_mm = staff_height_mm + terminal_below_staff_mm
+    system_distance_mm = terminal_below_staff_mm + gap_after_mm
+    return {
+        "staff_height_mm": staff_height_mm,
+        "terminal_height_mm": terminal_height_mm,
+        "system_distance_mm": system_distance_mm,
+        "system_pitch_mm": staff_height_mm + system_distance_mm,
+        "gap_after_lyric_block_mm": gap_after_mm,
+    }
+
+
+def _system_distance_for_verses(
+    verse_count: int, lyric_font_size_pt: float, *,
+    lowest_note_y_tenths: float = -40.0,
+    points_per_tenth: float = 72.0 * 0.175 / 25.4,
+) -> float:
+    return _lyric_vertical_metrics(
+        verse_count, lyric_font_size_pt,
+        lowest_note_y_tenths=lowest_note_y_tenths,
+        points_per_tenth=points_per_tenth,
+    )["system_distance_mm"]
 
 
 def _pack_systems_by_vertical_budget(
-    system_distances_mm: list[float], *, page_height_mm: float, margin_mm: float,
-    max_systems_per_page: int, reserved_vertical_mm: float = 16.0,
+    system_pitch_mm: list[float], *, page_height_mm: float, margin_mm: float,
+    max_systems_per_page: int, reserved_vertical_mm: float = 14.5,
+    terminal_heights_mm: list[float] | None = None,
 ) -> tuple[list[int], list[int], float]:
-    """Pack complete systems by vertical load while respecting the page cap."""
+    """Pack full systems by staff, lyric-block and inter-system heights."""
     max_systems = max(1, int(max_systems_per_page))
     budget = float(page_height_mm) - 2.0 * float(margin_mm) - max(0.0, float(reserved_vertical_mm))
     if budget <= 0:
         raise ValueError("Page height and margins leave no vertical layout budget.")
-    breaks: list[int] = []
-    distribution: list[int] = []
-    current_count = 0
-    current_load = 0.0
-    for system_index, raw_distance in enumerate(system_distances_mm):
-        distance = max(1.0, float(raw_distance))
-        if current_count and (current_count >= max_systems or current_load + distance > budget):
-            distribution.append(current_count)
-            breaks.append(system_index)
-            current_count = 0
-            current_load = 0.0
-        current_count += 1
-        current_load += distance
-    if current_count:
-        distribution.append(current_count)
 
-    # Avoid a one-system final page when one system can be moved from the
-    # previous page without exceeding its vertical budget or system cap.
-    if len(distribution) >= 2 and distribution[-1] == 1 and distribution[-2] >= 3:
-        last_page_start = sum(distribution[:-1])
-        moved_system_index = last_page_start - 1
-        last_page_load = sum(float(value) for value in system_distances_mm[last_page_start:])
-        moved_system_load = float(system_distances_mm[moved_system_index])
-        if (
-            distribution[-1] + 1 <= max_systems
-            and last_page_load + moved_system_load <= budget
-        ):
-            distribution[-2] -= 1
-            distribution[-1] += 1
-            breaks[-1] -= 1
+    if terminal_heights_mm is None:
+        breaks: list[int] = []
+        distribution: list[int] = []
+        count = 0
+        load = 0.0
+        for index, pitch in enumerate(system_pitch_mm):
+            value = max(1.0, float(pitch))
+            if count and (count >= max_systems or load + value > budget):
+                distribution.append(count)
+                breaks.append(index)
+                count = 0
+                load = 0.0
+            count += 1
+            load += value
+        if count:
+            distribution.append(count)
+        # Keep the established orphan-page balancing behavior for old callers.
+        if len(distribution) >= 2 and distribution[-1] == 1 and distribution[-2] >= 3:
+            last_page_start = sum(distribution[:-1])
+            moved_index = last_page_start - 1
+            if (
+                distribution[-1] + 1 <= max_systems
+                and sum(float(v) for v in system_pitch_mm[moved_index:]) <= budget
+            ):
+                distribution[-2] -= 1
+                distribution[-1] += 1
+                breaks[-1] -= 1
+        return breaks, distribution, round(budget, 2)
 
+    if len(terminal_heights_mm) != len(system_pitch_mm):
+        raise ValueError("terminal_heights_mm must match system_pitch_mm.")
+    breaks = []
+    distribution = []
+    count = 0
+    load = 0.0
+    previous_gap = 0.0
+    for index, (pitch, terminal) in enumerate(zip(system_pitch_mm, terminal_heights_mm)):
+        terminal = max(1.0, float(terminal))
+        candidate_load = terminal if count == 0 else load + previous_gap + terminal
+        if count and (count >= max_systems or candidate_load > budget):
+            distribution.append(count)
+            breaks.append(index)
+            count = 0
+            load = terminal
+        else:
+            load = candidate_load
+        count += 1
+        previous_gap = max(0.0, float(pitch) - terminal)
+    if count:
+        distribution.append(count)
     return breaks, distribution, round(budget, 2)
 
 
@@ -602,7 +755,7 @@ def apply_lyric_typography(
     }
 
 
-def optimize_musicxml_layout(
+def _optimize_musicxml_layout_once(
     input_musicxml: str | Path,
     output_musicxml: str | Path,
     *,
@@ -625,11 +778,11 @@ def optimize_musicxml_layout(
     root = tree.getroot()
     if _local(root) != "score-partwise":
         raise ValueError("Chỉ hỗ trợ MusicXML score-partwise.")
-    parts = [x for x in root if _local(x) == "part"]
+    parts = [node for node in root if _local(node) == "part"]
     if not parts:
         raise ValueError("MusicXML không có part.")
-    measures_by_part = [[x for x in p if _local(x) == "measure"] for p in parts]
-    if len({len(x) for x in measures_by_part}) != 1:
+    measures_by_part = [[node for node in part if _local(node) == "measure"] for part in parts]
+    if len({len(items) for items in measures_by_part}) != 1:
         raise ValueError("Các part có số measure khác nhau; không thể layout đồng bộ.")
     measures = measures_by_part[0]
     if not measures:
@@ -637,26 +790,25 @@ def optimize_musicxml_layout(
 
     before_hash = _signature(root)
     font = _font(lyric_font_path, lyric_font_size_pt)
-    chord_font_size_pt = chord_font_size_pt or lyric_font_size_pt * 0.92
+    chord_font_size_pt = float(chord_font_size_pt) if chord_font_size_pt is not None else lyric_font_size_pt * 0.92
     records: list[dict[str, Any]] = []
-    for i in range(len(measures)):
+    for measure_index in range(len(measures)):
         per_part = [
-            _measure_width(part_measures[i], i, lyric_font_size_pt, font, chord_font_size_pt)
+            _measure_width(part_measures[measure_index], measure_index,
+                           lyric_font_size_pt, font, chord_font_size_pt)
             for part_measures in measures_by_part
         ]
         records.append(max(per_part, key=lambda item: item["width_mm"]))
-    widths = [float(x["width_mm"]) for x in records]
-    available = page_width_mm - 2 * margin_mm
+    widths = [float(item["width_mm"]) for item in records]
+    available = page_width_mm - 2.0 * margin_mm
     if available <= 0:
         raise ValueError("Page margins leave no printable width.")
 
     if target_system_count is None:
-        desired_systems = max(
-            1,
-            math.ceil(sum(widths) / (available * 0.82)),
-            math.ceil(len(widths) / 8),
+        desired_systems = min(
+            len(widths),
+            max(1, math.ceil(sum(widths) / (available * 0.82)), math.ceil(len(widths) / 8)),
         )
-        desired_systems = min(desired_systems, len(widths))
     else:
         desired_systems = max(1, min(int(target_system_count), len(widths)))
 
@@ -673,7 +825,7 @@ def optimize_musicxml_layout(
         too_wide = [records[i] for i, width in enumerate(widths) if width > available]
         return {
             "engine": "ScoreFlow Content-Aware Spacing Optimizer",
-            "version": "1.0.0",
+            "version": "2.0.0",
             "status": "REVIEW",
             "error": "one_or_more_single_measures_exceed_page_width",
             "available_width_mm": round(available, 2),
@@ -681,27 +833,61 @@ def optimize_musicxml_layout(
             "music_content_changed": False,
         }
 
-    # A 2027-style condensed lyric face    # A 2027-style condensed lyric face is intentionally large. Keep
-    # enough vertical room for stacked verse rows and accent marks instead
-    # of using the old 14 pt spacing that compressed the systems together.
-    if lyric_font_size_pt >= 36.0:
-        system_distance_mm = 62.0 if systems_per_page <= 3 else 58.0
-    elif lyric_font_size_pt >= 32.5:
-        system_distance_mm = 58.0 if systems_per_page <= 3 else 58.0
-    elif lyric_font_size_pt >= 29.0:
-        system_distance_mm = 52.0 if systems_per_page <= 3 else 52.0
-    elif systems_per_page <= 3:
-        system_distance_mm = 56.0
-    else:
-        system_distance_mm = 42.0
+    scaling_node = _child(_child(root, "defaults"), "scaling")
+    scaling_mm = float(_text(_child(scaling_node, "millimeters"), "7"))
+    scaling_tenths = float(_text(_child(scaling_node, "tenths"), "40"))
+    scaling_ratio = scaling_tenths / scaling_mm if scaling_mm else 40.0 / 7.0
+    points_per_tenth = (
+        scaling_mm / scaling_tenths * 72.0 / 25.4
+        if scaling_tenths else 72.0 * 0.175 / 25.4
+    )
+
+    system_plans: list[dict[str, Any]] = []
+    for system_no, start in enumerate(starts):
+        end = starts[system_no + 1] if system_no + 1 < len(starts) else len(records)
+        verse_count = max(
+            (len(records[index].get("lyric_words_by_verse", {})) for index in range(start, end)),
+            default=0,
+        )
+        lowest_note = min(
+            (_lowest_note_y_tenths(part_measures, start, end) for part_measures in measures_by_part),
+            default=-40.0,
+        )
+        metrics = _lyric_vertical_metrics(
+            verse_count, lyric_font_size_pt,
+            lowest_note_y_tenths=lowest_note, points_per_tenth=points_per_tenth,
+        )
+        system_plans.append({
+            "system": system_no + 1,
+            "first_measure": start + 1,
+            "last_measure": end,
+            "lyric_verse_rows": verse_count,
+            "lowest_note_y_tenths": round(lowest_note, 2),
+            **{key: round(value, 2) for key, value in metrics.items()},
+        })
+
+    page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
+        [float(item["system_pitch_mm"]) for item in system_plans],
+        page_height_mm=page_height_mm,
+        margin_mm=margin_mm,
+        max_systems_per_page=systems_per_page,
+        reserved_vertical_mm=14.5,
+        terminal_heights_mm=[float(item["terminal_height_mm"]) for item in system_plans],
+    )
+    page_start_systems = set(page_break_indices)
+    page_number_by_system: list[int] = []
+    for page_number, count in enumerate(page_distribution, 1):
+        page_number_by_system.extend([page_number] * count)
+
+    max_system_distance = max(
+        (float(item["system_distance_mm"]) for item in system_plans),
+        default=16.0,
+    )
     _set_page_defaults(
         root, page_width_mm, page_height_mm, margin_mm,
-        system_distance_mm, lyric_font_size_pt, lyric_font_family,
+        max_system_distance, lyric_font_size_pt, lyric_font_family,
     )
-    # MusicXML 3.1 defines lyric typography in <defaults><lyric-font>,
-    # not as attributes on each <lyric>. Keep per-lyric elements schema-valid
-    # and use the single defaults rule above for consistent engraving.
-    for lyric in (x for x in root.iter() if _local(x) == "lyric"):
+    for lyric in (node for node in root.iter() if _local(node) == "lyric"):
         for attribute in ("font-size", "font-family", "font-weight"):
             lyric.attrib.pop(attribute, None)
         for text_node in _children(lyric, "text"):
@@ -713,60 +899,36 @@ def optimize_musicxml_layout(
     page_breaks: list[int] = []
     system_breaks: list[int] = []
     system_distance_report: list[dict[str, Any]] = []
-    scaling = _child(_child(root, "defaults"), "scaling")
-    scaling_mm = float(_text(_child(scaling, "millimeters"), "7"))
-    scaling_tenths = float(_text(_child(scaling, "tenths"), "40"))
-    scaling_ratio = scaling_tenths / scaling_mm if scaling_mm else 40.0 / 7.0
-
-    # Calculate each system's lyric load before assigning page breaks.
-    system_plans: list[dict[str, Any]] = []
-    for system_no, start in enumerate(starts):
-        end = starts[system_no + 1] if system_no + 1 < len(starts) else len(records)
-        verse_count = max(
-            (len(records[index].get("lyric_words_by_verse", {})) for index in range(start, end)),
-            default=0,
-        )
-        system_plans.append({
-            "system": system_no + 1, "first_measure": start + 1, "last_measure": end,
-            "lyric_verse_rows": verse_count,
-            "system_distance_mm": _system_distance_for_verses(verse_count, lyric_font_size_pt),
-        })
-    page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
-        [float(item["system_distance_mm"]) for item in system_plans],
-        page_height_mm=page_height_mm, margin_mm=margin_mm,
-        max_systems_per_page=systems_per_page,
-    )
-    page_start_systems = set(page_break_indices)
-    page_number_by_system: list[int] = []
-    for page_number, count in enumerate(page_distribution, 1):
-        page_number_by_system.extend([page_number] * count)
-
+    lyric_position_report: list[dict[str, Any]] = []
     for system_no, start in enumerate(starts):
         plan = system_plans[system_no]
         end = int(plan["last_measure"])
-        verse_count = int(plan["lyric_verse_rows"])
         system_distance_mm = float(plan["system_distance_mm"])
         system_distance_report.append({**plan, "page": page_number_by_system[system_no]})
         if start > 0:
             system_breaks.append(start + 1)
-
-        # Every part/staff receives the same break and vertical spacing. The
-        # per-system override lets a one-verse section use a compact pitch,
-        # while three-verse sections retain enough room for all lyric rows.
-        for part_measures in measures_by_part:
+        for part_index, part_measures in enumerate(measures_by_part):
             start_measure = part_measures[start]
             print_node = _measure_start_print(start_measure)
             if print_node is None:
-                ns = etree.QName(start_measure).namespace
-                print_node = etree.Element(f"{{{ns}}}print" if ns else "print")
+                namespace = etree.QName(start_measure).namespace
+                print_node = etree.Element(f"{{{namespace}}}print" if namespace else "print")
                 start_measure.insert(0, print_node)
             if start > 0:
                 print_node.set("new-system", "yes")
             if system_no in page_start_systems:
                 print_node.set("new-page", "yes")
-            _set_print_system_distance(
-                print_node, system_distance_mm, scaling_ratio
-            )
+            _set_print_system_distance(print_node, system_distance_mm, scaling_ratio)
+            for lyric_position in _assign_lyric_positions_for_system(
+                part_measures, start, end,
+                lyric_font_size_pt=lyric_font_size_pt,
+                points_per_tenth=points_per_tenth,
+            ):
+                lyric_position_report.append({
+                    "system": system_no + 1,
+                    "part": parts[part_index].get("id", ""),
+                    **lyric_position,
+                })
         if system_no in page_start_systems:
             page_breaks.append(start + 1)
 
@@ -792,7 +954,7 @@ def optimize_musicxml_layout(
         })
     return {
         "engine": "ScoreFlow Content-Aware Spacing Optimizer",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "status": "PASS" if content_preserved else "REVIEW",
         "input_file": source.name,
         "output_file": target_path.name,
@@ -801,7 +963,7 @@ def optimize_musicxml_layout(
         "systems_per_page_target": systems_per_page,
         "systems_per_page_actual": page_distribution,
         "vertical_page_budget_mm": vertical_page_budget_mm,
-        "system_starts_1based": [x + 1 for x in starts],
+        "system_starts_1based": [value + 1 for value in starts],
         "system_break_measures_1based": system_breaks,
         "page_break_before_systems_1based": page_breaks,
         "measures_per_system": [item["measures"] for item in system_ranges],
@@ -812,9 +974,10 @@ def optimize_musicxml_layout(
         "lyric_font_size_pt": lyric_font_size_pt,
         "lyric_font_size_unit": "numeric MusicXML font size, no CSS suffix",
         "chord_font_size_pt": chord_font_size_pt,
-        "system_distance_mm": system_distance_mm,
+        "system_distance_mm": max_system_distance,
         "system_distance_mm_by_system": system_distance_report,
-        "vertical_spacing_mode": "per_system_lyric_verse_count",
+        "lyric_vertical_positioning": lyric_position_report,
+        "vertical_spacing_mode": "lowest_note_anchored_lyric_rows_with_content_aware_page_packing",
         "target_system_count_relaxed": relaxed,
         "music_content_hash_before": before_hash,
         "music_content_hash_after": after_hash,
@@ -822,8 +985,114 @@ def optimize_musicxml_layout(
         "measure_widths": records,
         "principles": [
             "No note or rest is inserted, removed, or changed by the spacing optimizer.",
-            "Each measure width considers note attacks, accidentals, dots, tuplets, all lyric verses, and chord symbols.",
-            "The optimizer reflows only at measure boundaries and preserves all musical event content.",
-            "The actual PDF must still pass independent raster and text-geometry QA.",
+            "Every lyric row is placed below the lowest notehead in its system.",
+            "Rows use estimated glyph height plus inter-row clearance.",
+            "The gap after a lyric block is larger than the gap between verse rows.",
+            "Pages are packed using staff height, lyric block height and the gap after each block.",
+            "The actual PDF must pass independent raster and text-geometry QA.",
         ],
     }
+
+
+def optimize_musicxml_layout(
+    input_musicxml: str | Path,
+    output_musicxml: str | Path,
+    *,
+    omr_json_path: str | None = None,
+    page_width_mm: float = 406.4,
+    page_height_mm: float = 228.6,
+    margin_mm: float = 6.35,
+    systems_per_page: int = 4,
+    target_system_count: int | None = None,
+    lyric_font_size_pt: float = 14.0,
+    lyric_font_family: str = "Noto Sans Condensed",
+    lyric_font_path: str | None = None,
+    chord_font_size_pt: float | None = None,
+    auto_fit_lyric_size: bool = False,
+    minimum_lyric_font_size_pt: float | None = None,
+) -> dict[str, Any]:
+    """Find the largest lyric size that achieves the fewest pages."""
+    base_size = float(lyric_font_size_pt)
+    minimum_size = (
+        max(1.0, min(base_size, float(minimum_lyric_font_size_pt)))
+        if minimum_lyric_font_size_pt is not None else base_size * 0.85
+    )
+    if auto_fit_lyric_size:
+        candidates = [
+            round(base_size - 0.5 * index, 2)
+            for index in range(int(math.floor((base_size - minimum_size) / 0.5)) + 1)
+        ]
+        if not candidates or candidates[-1] > minimum_size + 1e-6:
+            candidates.append(round(minimum_size, 2))
+    else:
+        candidates = [round(base_size, 2)]
+
+    target = Path(output_musicxml)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    successful: list[tuple[int, float, Path, dict[str, Any]]] = []
+    attempts: list[dict[str, Any]] = []
+    last_review: dict[str, Any] | None = None
+    with tempfile.TemporaryDirectory(prefix="scoreflow_auto_fit_") as work_dir:
+        for index, candidate_size in enumerate(candidates):
+            candidate_path = Path(work_dir) / f"candidate_{index:03d}.musicxml"
+            chord_size = (
+                float(chord_font_size_pt)
+                if chord_font_size_pt is not None else base_size * 0.92
+            )
+            report = _optimize_musicxml_layout_once(
+                input_musicxml, candidate_path,
+                omr_json_path=omr_json_path,
+                page_width_mm=page_width_mm,
+                page_height_mm=page_height_mm,
+                margin_mm=margin_mm,
+                systems_per_page=systems_per_page,
+                target_system_count=target_system_count,
+                lyric_font_size_pt=candidate_size,
+                lyric_font_family=lyric_font_family,
+                lyric_font_path=lyric_font_path,
+                chord_font_size_pt=chord_size,
+            )
+            page_count = len(report.get("systems_per_page_actual", []))
+            attempts.append({
+                "lyric_font_size_pt": candidate_size,
+                "lyric_scale_percent": round(candidate_size / max(base_size, 1e-6) * 100.0, 2),
+                "status": report.get("status"),
+                "page_count": page_count,
+                "systems_per_page": report.get("systems_per_page_actual"),
+            })
+            if report.get("status") == "PASS" and candidate_path.is_file():
+                successful.append((page_count, -candidate_size, candidate_path, report))
+            else:
+                last_review = report
+
+        if not successful:
+            if last_review is not None:
+                last_review["auto_fit_lyric_size"] = auto_fit_lyric_size
+                last_review["auto_fit_candidates"] = attempts
+                last_review["minimum_lyric_font_size_pt"] = round(minimum_size, 2)
+                return last_review
+            return {
+                "engine": "ScoreFlow Content-Aware Spacing Optimizer",
+                "version": "2.0.0",
+                "status": "REVIEW",
+                "error": "no_layout_candidate_passed",
+                "auto_fit_candidates": attempts,
+                "music_content_changed": False,
+            }
+
+        best_pages, negative_size, best_path, best_report = min(
+            successful, key=lambda item: (item[0], item[1])
+        )
+        shutil.copyfile(best_path, target)
+        selected_size = -negative_size
+        best_report["output_file"] = target.name
+        best_report["lyric_font_size_pt"] = selected_size
+        best_report["lyric_scale_percent"] = round(selected_size / max(base_size, 1e-6) * 100.0, 2)
+        best_report["auto_fit_lyric_size"] = auto_fit_lyric_size
+        best_report["minimum_lyric_font_size_pt"] = round(minimum_size, 2)
+        best_report["auto_fit_candidate_count"] = len(attempts)
+        best_report["auto_fit_selected_page_count"] = best_pages
+        best_report["auto_fit_candidates"] = attempts
+        return best_report
+
+

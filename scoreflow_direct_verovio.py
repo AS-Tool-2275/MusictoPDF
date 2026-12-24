@@ -109,6 +109,16 @@ def build_verovio_options(
     }
 
 
+def _suppress_mei_lyric_extenders(mei_root: etree._Element) -> int:
+    """Suppress underline connectors in the render-only MEI, not in MusicXML."""
+    suppressed = 0
+    for syllable in mei_root.iter():
+        if _local(syllable) == "syl" and syllable.get("con") == "u":
+            syllable.attrib.pop("con", None)
+            suppressed += 1
+    return suppressed
+
+
 def _apply_musicxml_lyric_font_family(
     input_musicxml: str | Path,
     output_musicxml: str | Path,
@@ -903,6 +913,7 @@ def render_musicxml_to_pdf(
     if not isinstance(mei_data, str) or "<mei" not in mei_data[:2000]:
         raise RuntimeError("Verovio could not export an MEI intermediate for lyric font normalization.")
     mei_root = etree.fromstring(mei_data.encode("utf-8"))
+    suppressed_lyric_extenders = _suppress_mei_lyric_extenders(mei_root)
     chord_suppression_report = _suppress_mei_semantic_harmonies(mei_root)
     suppressed_mei_harmonies = chord_suppression_report["removed_duplicate_harmonies"]
     score_defs = [node for node in mei_root.iter() if _local(node) == "scoreDef"]
@@ -1153,6 +1164,7 @@ def render_musicxml_to_pdf(
         "pdf_content_verification": pdf_content_report,
         "lyric_text_tokens_expected": pdf_content_report["expected_lyric_tokens"],
         "all_lyric_tokens_present": True,
+        "lyric_extender_connectors_suppressed": suppressed_lyric_extenders,
         "title_present": pdf_content_report["title_present"],
         "semantic_harmonies_suppressed_in_mei": suppressed_mei_harmonies,
         "unlabelled_semantic_harmonies_preserved_in_mei": chord_suppression_report["preserved_unlabelled_harmonies"],

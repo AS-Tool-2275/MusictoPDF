@@ -318,11 +318,6 @@ with st.sidebar:
         }[value],
         help="Balanced: khoảng 33 pt theo mẫu 2027, 4 hệ/trang. Arranger: khoảng 29,5 pt, 4 hệ/trang. Projection: khoảng 36,8 pt, 3 hệ/trang. Các lựa chọn này áp dụng cho cả PDF/ảnh lẫn MusicXML.",
     )
-    lyric_scale_pct = st.slider(
-        "Kích thước lời ca so với chuẩn", min_value=85, max_value=115,
-        value=100, step=1, format="%d%%",
-        help="Tinh chỉnh riêng cỡ chữ lời ca trong khoảng -15% đến +15%; không thay đổi kích thước nốt nhạc hoặc hợp âm.",
-    )
     layout_strategy = st.selectbox(
         "Dàn trang ngang",
         ["optimized", "source"],
@@ -823,7 +818,8 @@ if run and uploaded:
             if source_for_render is not None:
                 target_systems_per_page = (
                     systems if profile == "standard" else
-                    (3 if presentation_mode == "projection" else 4)
+                    (8 if profile == "2027" and layout_strategy == "optimized" else
+                     (3 if presentation_mode == "projection" else 4))
                 )
                 # One physical unit across UI, optimizer and PDF: this value
                 # is the actual lyric size in the resulting PDF, measured in pt.
@@ -840,7 +836,7 @@ if run and uploaded:
                         "projection": 16.0,
                     }[presentation_mode]
                 )
-                target_lyric_size = round(base_lyric_size * lyric_scale_pct / 100.0, 2)
+                target_lyric_size = round(base_lyric_size, 2)
                 try:
                     required_lyric_text = " ".join(_musicxml_lyric_texts(source_for_render))
                     resolved_lyric_font_path = _discover_text_font_file(
@@ -895,11 +891,12 @@ if run and uploaded:
                                 lyric_font_size_pt=target_lyric_size,
                                 lyric_font_family=lyric_font_source_family,
                                 lyric_font_path=str(resolved_lyric_font_path) if resolved_lyric_font_path else None,
+                                auto_fit_lyric_size=(profile == "2027" and layout_strategy == "optimized"),
+                                minimum_lyric_font_size_pt=(base_lyric_size * 0.85),
                             )
                         if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
                             source_for_render = optimized_xml
-                        if spacing_report is not None:
-                            spacing_report["lyric_scale_percent"] = lyric_scale_pct
+                            target_lyric_size = float(spacing_report.get("lyric_font_size_pt", target_lyric_size))
                         st.write("**Content-Aware Spacing Optimizer**")
                         st.json({
                             "status": spacing_report.get("status"),
@@ -985,7 +982,6 @@ if run and uploaded:
                         )
                         if typography_report.get("status") == "PASS" and typography_xml.is_file():
                             source_for_render = typography_xml
-                        typography_report["lyric_scale_percent"] = lyric_scale_pct
                         st.write("**2027 Unicode Typography Profile**")
                         st.json(typography_report)
                     except Exception as typography_exc:

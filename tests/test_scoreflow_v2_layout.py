@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -177,6 +177,49 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         )
         self.assertEqual(breaks, [2])
         self.assertEqual(distribution, [2, 2])
+
+    def test_low_a3_is_detected_below_treble_staff(self):
+        root = etree.fromstring(
+            XML.replace(
+                "<step>C</step><octave>4</octave>",
+                "<step>A</step><octave>3</octave>",
+                1,
+            ).encode("utf-8")
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        measures = part.xpath("./*[local-name()='measure']")
+        self.assertEqual(_lowest_note_y_tenths(measures, 0, 1), -60.0)
+
+    def test_auto_fit_selects_largest_size_with_fewest_pages(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "input.musicxml"
+            output = Path(td) / "selected.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            def fake_core(input_path, output_path, **kwargs):
+                size = float(kwargs["lyric_font_size_pt"])
+                Path(output_path).write_text(f"selected={size}", encoding="utf-8")
+                count = 3 if size > 30.0 else 2
+                return {
+                    "status": "PASS",
+                    "lyric_font_size_pt": size,
+                    "systems_per_page_actual": [4, 4, 1][:count],
+                    "output_file": Path(output_path).name,
+                }
+            with patch("scoreflow_spacing_optimizer._optimize_musicxml_layout_once", side_effect=fake_core):
+                report = optimize_musicxml_layout(
+                    source, output, lyric_font_size_pt=32.95,
+                    minimum_lyric_font_size_pt=32.95 * 0.85,
+                    auto_fit_lyric_size=True,
+                )
+            self.assertEqual(report["auto_fit_selected_page_count"], 2)
+            self.assertLessEqual(report["lyric_font_size_pt"], 30.0)
+            self.assertGreaterEqual(report["lyric_scale_percent"], 85.0)
+            self.assertLessEqual(report["lyric_scale_percent"], 100.0)
+            self.assertEqual(
+                output.read_text(encoding="utf-8"),
+                f"selected={report['lyric_font_size_pt']}",
+            )
 
     def test_vertical_page_packing_moves_dense_systems_to_balance_pages(self):
         breaks, distribution, budget = _pack_systems_by_vertical_budget(
