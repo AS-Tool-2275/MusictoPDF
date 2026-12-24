@@ -416,6 +416,17 @@ def _extract_svg_lyric_occurrences(svg: str) -> list[str]:
     return values
 
 
+def _extract_svg_text_content(svg: str) -> list[str]:
+    """Return rendered text/tspan content from a Verovio SVG page."""
+    root = etree.fromstring(svg.encode("utf-8"))
+    return [
+        value
+        for node in root.iter()
+        if _local(node) in {"text", "tspan"}
+        and (value := "".join(node.itertext()).strip())
+    ]
+
+
 def _convert_svg_page_to_pdf_bytes(
     svg: str,
     *,
@@ -635,6 +646,7 @@ def _pdf_content_verification(
     expected_lyric_texts: list[str],
     expected_title: str | None,
     rendered_svg_lyric_texts: list[str] | None = None,
+    rendered_svg_texts: list[str] | None = None,
 ) -> dict[str, Any]:
     """Verify lyrics against the rendered SVG; report PDF text extraction separately.
 
@@ -672,16 +684,15 @@ def _pdf_content_verification(
     missing_pdf = expected - actual_pdf
     title_normalized = normalize(expected_title or "")
     pdf_text_normalized = normalize(" ".join(all_text_parts))
+    svg_text_normalized = normalize(" ".join(rendered_svg_texts or []))
     svg_title_present = (
         not title_normalized
-        or any(
-            title_normalized in normalize(value)
-            for value in (rendered_svg_lyric_texts or [])
-        )
+        or title_normalized in svg_text_normalized
     )
     title_present = (
         not title_normalized
         or title_normalized in pdf_text_normalized
+        or svg_title_present
     )
 
     missing_svg_rows = [
@@ -713,6 +724,7 @@ def _pdf_content_verification(
         ],
         "title": expected_title,
         "title_present": title_present,
+        "title_verified_from_svg": svg_title_present,
     }
 
 
@@ -939,11 +951,13 @@ def render_musicxml_to_pdf(
     page_reports = []
     svg_sizes = []
     rendered_svg_lyric_texts: list[str] = []
+    rendered_svg_texts: list[str] = []
     for page_number in range(1, page_count + 1):
         svg = toolkit.renderToSVG(page_number)
         if not isinstance(svg, str) or "<svg" not in svg[:2000]:
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
         rendered_svg_lyric_texts.extend(_extract_svg_lyric_occurrences(svg))
+        rendered_svg_texts.extend(_extract_svg_text_content(svg))
         target_lyric_svg_px = lyric_font_size_pt * 96.0 / 72.0
         # CairoSVG receives an explicit physical canvas below. Convert the
         # requested font size into CSS pixels for this page's viewBox before
@@ -1055,10 +1069,24 @@ def render_musicxml_to_pdf(
             expected_lyric_texts,
             music_title,
             rendered_svg_lyric_texts,
+            rendered_svg_texts,
         )
     except Exception:
         target.unlink(missing_ok=True)
         raise
+
+    toolkit_log = str(toolkit.getLog() or "")
+    unregistered_font_errors = re.findall(
+        r"Text font ['\\\"]([^'\\\"]+)['\\\"] is not registered",
+        toolkit_log,
+    )
+    if unregistered_font_errors:
+        target.unlink(missing_ok=True)
+        raise RuntimeError(
+            "Verovio still references unregistered text font(s): "
+            + ", ".join(sorted(set(unregistered_font_errors)))
+            + ". The renderer will not release a PDF with unresolved text fonts."
+        )
 
     after_counts = _count_musicxml(source)
     if before_counts != after_counts:
@@ -1110,6 +1138,9 @@ def render_musicxml_to_pdf(
         "text_font_file": str(resolved_font_path),
         "font_registration_method": font_registration_method,
         "font_options_applied_after_registration": True,
+        "toolkit_log_font_errors": sorted(set(unregistered_font_errors)),
+        "rendered_svg_lyric_token_count": len(rendered_svg_lyric_texts),
+        "rendered_svg_text_node_count": len(rendered_svg_texts),
         "svg_text_font_embedded": True,
         "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
         "lyric_font_scoredef_count": len(score_defs),
