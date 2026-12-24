@@ -1264,16 +1264,7 @@ def validate_and_repair_musicxml(
                     summary["notes_missing_type"] += 1
                     if hidden and is_rest:
                         summary["hidden_rests_missing_type"] += 1
-                        warnings.append(
-                            {
-                                "code": "hidden-rest-missing-type",
-                                "severity": "info",
-                                **location,
-                                "duration": duration_text,
-                                "message": "Invisible rest is used as a timing spacer; retained unchanged.",
-                            }
-                        )
-                        continue
+
                     if divisions is None or divisions <= 0:
                         candidate = None
                     else:
@@ -1281,6 +1272,7 @@ def validate_and_repair_musicxml(
                         actual = int(_text(_first(time_mod, "actual-notes"), "1")) if time_mod is not None else 1
                         normal = int(_text(_first(time_mod, "normal-notes"), "1")) if time_mod is not None else 1
                         candidate = _type_candidate(duration / divisions, actual, normal)
+
                     if candidate is not None:
                         inferred_type, inferred_dots = candidate
                         type_node = _new_child(note, "type", inferred_type)
@@ -1294,22 +1286,37 @@ def validate_and_repair_musicxml(
                         summary["safe_repairs"] += 1
                         repairs.append(
                             {
-                                "code": "inferred-note-type",
+                                "code": (
+                                    "inferred-hidden-rest-type"
+                                    if hidden and is_rest else "inferred-note-type"
+                                ),
                                 **location,
                                 "type": inferred_type,
                                 "dots": inferred_dots,
                                 "duration_preserved": duration_text,
+                                "hidden_rest_preserved": bool(hidden and is_rest),
                             }
                         )
                     else:
                         summary["unrepresentable_missing_type"] += 1
                         warnings.append(
                             {
-                                "code": "missing-type-not-safely-inferable",
+                                "code": (
+                                    "hidden-rest-missing-type-not-safely-inferable"
+                                    if hidden and is_rest
+                                    else "missing-type-not-safely-inferable"
+                                ),
                                 "severity": "warning",
                                 **location,
                                 "duration": duration_text,
-                                "message": "No exact conventional note value matches the existing duration; no automatic change was made.",
+                                "message": (
+                                    "Hidden rest is retained as a timing spacer, but Verovio "
+                                    "requires a conventional visual duration. No exact note "
+                                    "type can be inferred from the existing duration/divisions; "
+                                    "no musical timing or event was changed."
+                                    if hidden and is_rest else
+                                    "No exact conventional note value matches the existing duration; no automatic change was made."
+                                ),
                             }
                         )
                     continue
