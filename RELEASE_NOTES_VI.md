@@ -1,4 +1,12 @@
-# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.3.0
+# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.4.1
+
+## V2.4.1 – Streamlit Runtime and MusicXML XSD Compatibility
+- Fix Streamlit startup failure: `scoreflow_ui.py` imports `shutil` in its own `runpy` module instead of relying on globals from the bootstrap script.
+- Keep lyric font family/size/weight in MusicXML `<defaults><lyric-font>`; remove invalid font attributes from each `<lyric>`.
+- Insert composer `<creator>` entries before `<encoding>` in `<identification>`, preserving MusicXML element order.
+- Generate chord `<harmony>` with schema-supported placement and without the unsupported `staff` attribute.
+- Add regression tests for Streamlit module imports, metadata order, chord harmony, lyric typography and the complete metadata → harmony → layout → XSD QA pipeline.
+- Unresolved Vietnamese lyric words and conflicting chord OCR candidates remain REVIEW; no guessed text or chord is inserted.
 
 ## V2.1 – MusicXML Intelligence
 - lxml + Partitura + music21: XML/XSD compatibility (MusicXML 3.1 XSD bundled by Partitura), parser cross-check, note type/duration, dots, tuplets, ties, accidental, measure cursor.
