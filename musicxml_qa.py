@@ -1152,6 +1152,9 @@ def validate_and_repair_musicxml(
         "lyric_text_count": 0,
         "notes_missing_type": 0,
         "hidden_rests_missing_type": 0,
+        "unknown_note_types": 0,
+        "unknown_note_types_repaired": 0,
+        "unrepresentable_unknown_note_types": 0,
         "duration_type_mismatches": 0,
         "safe_repairs": 0,
         "unrepresentable_missing_type": 0,
@@ -1309,16 +1312,76 @@ def validate_and_repair_musicxml(
                     continue
 
                 if note_type not in _NOTE_TYPE_QUARTERS:
-                    warnings.append(
-                        {
-                            "code": "unknown-note-type",
-                            "severity": "error",
-                            **location,
-                            "value": note_type,
-                            "message": "Unsupported MusicXML note type.",
-                        }
+                    summary["unknown_note_types"] += 1
+                    time_mod = _first(note, "time-modification")
+                    actual = (
+                        int(_text(_first(time_mod, "actual-notes"), "1"))
+                        if time_mod is not None else 1
                     )
-                    continue
+                    normal = (
+                        int(_text(_first(time_mod, "normal-notes"), "1"))
+                        if time_mod is not None else 1
+                    )
+                    candidate = (
+                        _type_candidate(duration / divisions, actual, normal)
+                        if divisions is not None and divisions > 0
+                        else None
+                    )
+                    if candidate is not None:
+                        inferred_type, inferred_dots = candidate
+                        type_node = _first(note, "type")
+                        original_type = note_type
+                        if type_node is None:
+                            type_node = _new_child(note, "type", inferred_type)
+                            _insert_in_musicxml_order(note, type_node)
+                        else:
+                            type_node.text = inferred_type
+
+                        # Dots are visual duration metadata. Reconcile their
+                        # count with the exact duration-derived value while
+                        # retaining existing print/placement attributes on
+                        # reused dot elements.
+                        dot_nodes = _children(note, "dot")
+                        while len(dot_nodes) > inferred_dots:
+                            note.remove(dot_nodes.pop())
+                        while len(dot_nodes) < inferred_dots:
+                            dot_node = _new_child(note, "dot", "")
+                            _insert_in_musicxml_order(note, dot_node)
+                            dot_nodes.append(dot_node)
+
+                        note_type = inferred_type
+                        dots = inferred_dots
+                        summary["unknown_note_types_repaired"] += 1
+                        summary["safe_repairs"] += 1
+                        repairs.append(
+                            {
+                                "code": "repaired-unknown-note-type-from-duration",
+                                **location,
+                                "original_type": original_type,
+                                "type": inferred_type,
+                                "dots": inferred_dots,
+                                "duration_preserved": duration_text,
+                                "basis": "exact_duration_divisions_and_time_modification",
+                            }
+                        )
+                    else:
+                        summary["unrepresentable_unknown_note_types"] += 1
+                        warnings.append(
+                            {
+                                "code": "unknown-note-type",
+                                "severity": "error",
+                                **location,
+                                "value": note_type,
+                                "duration": duration_text,
+                                "divisions": divisions,
+                                "message": (
+                                    "Unsupported MusicXML note type and no exact conventional "
+                                    "note value can be derived from the existing duration. "
+                                    "The type and duration were left unchanged."
+                                ),
+                            }
+                        )
+                        continue
                 if divisions and divisions > 0:
                     time_mod = _first(note, "time-modification")
                     actual = int(_text(_first(time_mod, "actual-notes"), "1")) if time_mod is not None else 1
@@ -1492,8 +1555,8 @@ def validate_and_repair_musicxml(
             "No rests are inserted to fill an underfull measure.",
             "Adjacent fragments are merged only when one-voice durations add exactly to a bar and no section boundary/hidden spacer/backup/explicit barline blocks the operation.",
             "Intentional section-boundary partial measures are marked implicit and never merged across that boundary.",
-            "Only a missing visual note type is added when an exact conventional value is derivable from the existing duration.",
-            "Unrepresentable durations are reported for human review, not rounded.",
+            "A missing or unsupported visual note type is repaired only when an exact conventional value is derivable from the existing duration and tuplet ratio.",
+            "Pitch, duration and performed timing remain unchanged during note-type repairs; unrepresentable values are reported for human review, not rounded.",
             "Schema/parser warnings do not silently modify musical content.",
         ],
     }
