@@ -967,8 +967,7 @@ if run and uploaded:
                         "--page-height-mm", str(page_height_mm),
                         "--margin-mm", str(margin_mm),
                         "--systems-per-page", str(target_systems_per_page),
-                        "--text-font-source-family", lyric_font_source_family,
-                        "--musicxml-out", str(musicxml_out),
+                        "--text-font-family", lyric_font_source_family,
                     ]
                     if lyric_font.strip():
                         cmd += ["--text-font-file", lyric_font.strip()]
