@@ -131,9 +131,10 @@ class _ProcessLogStreamlit:
         "subheader", "success", "text", "title", "warning", "write",
     }
 
-    def __init__(self, delegate, lines: list[str]) -> None:
+    def __init__(self, delegate, lines: list[str], placeholder=None) -> None:
         self._delegate = delegate
         self._lines = lines
+        self._placeholder = placeholder
 
     def _record(self, level: str, value) -> None:
         if isinstance(value, str):
@@ -147,6 +148,8 @@ class _ProcessLogStreamlit:
         if len(rendered) > limit:
             rendered = rendered[:limit] + " … [truncated]"
         self._lines.append(f"[{level}] {rendered}")
+        if self._placeholder is not None:
+            self._placeholder.text("\n".join(self._lines)[-40000:])
 
     def __getattr__(self, name: str):
         if name == "spinner":
@@ -180,11 +183,11 @@ class _ProcessLogStreamlit:
 
 
 @contextmanager
-def _capture_process_ui(lines: list[str]):
+def _capture_process_ui(lines: list[str], placeholder=None):
     """Temporarily route Streamlit run-step output into one text log."""
     global st
     original_st = st
-    st = _ProcessLogStreamlit(original_st, lines)
+    st = _ProcessLogStreamlit(original_st, lines, placeholder)
     try:
         yield
     finally:
@@ -481,9 +484,12 @@ run = st.button(
 )
 
 process_log: list[str] = []
+process_log_placeholder = None
 if run and uploaded:
+    with st.expander("Process log", expanded=True):
+        process_log_placeholder = st.empty()
     try:
-        with _capture_process_ui(process_log):
+        with _capture_process_ui(process_log, process_log_placeholder):
             suffixes = [Path(f.name).suffix.lower() for f in uploaded]
             music_exts = {".musicxml", ".xml", ".mxl"}
             is_musicxml = len(uploaded) == 1 and suffixes[0] in music_exts
@@ -1546,7 +1552,7 @@ if run and uploaded:
     st.session_state[PROCESS_LOG_KEY] = process_log
 
 stored_process_log = st.session_state.get(PROCESS_LOG_KEY, [])
-if stored_process_log:
+if stored_process_log and process_log_placeholder is None:
     with st.expander("Process log", expanded=True):
         st.text("\n".join(stored_process_log)[-40000:])
 
