@@ -529,7 +529,7 @@ class MusicXmlQaTests(unittest.TestCase):
             qa = validate_and_repair_musicxml(optimized_xml, qa_xml)
             self.assertTrue(qa["schema_validation"]["checked"], qa["schema_validation"])
             self.assertTrue(qa["schema_validation"]["valid"], qa["schema_validation"])
-            self.assertEqual(qa["summary"]["errors"], 0, qa["warnings"])
+            self.assertEqual(qa["counts"]["errors"], 0, qa["warnings"])
             final = etree.parse(str(qa_xml))
             ident = final.xpath("//*[local-name()='identification']")[0]
             ident_names = [etree.QName(node).localname for node in ident]
