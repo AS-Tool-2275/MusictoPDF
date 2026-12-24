@@ -145,5 +145,20 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertEqual(issue["text"], "Hồng")
             self.assertTrue(report["page_details"][0]["text_geometry"]["lyric_inventory_supplied"])
 
+    def test_staffless_page_is_a_visual_integrity_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "blank_page.pdf"
+            document = fitz.open()
+            document.new_page(width=600, height=800)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(path)
+            self.assertEqual(report["status"], "REVIEW")
+            self.assertEqual(report["staffless_pages"], [1])
+            self.assertTrue(
+                any(issue["code"] == "pdf_page_without_staff" for issue in report["warnings"])
+            )
+
 if __name__ == "__main__":
     unittest.main()
