@@ -476,17 +476,18 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertEqual(report["page_count"], 1)
             with fitz.open(output) as document:
                 page = document[0]
+                # PyMuPDF may combine multiple tspan nodes from one lyric
+                # baseline into a single text span. Word-level extraction is
+                # the correct unit for checking Vietnamese lyric rows.
                 words = [
-                    span
-                    for block in page.get_text("dict")["blocks"]
-                    for line in block.get("lines", [])
-                    for span in line.get("spans", [])
-                    if span.get("text", "").strip() in {"Con", "Gọi", "Đường"}
+                    word
+                    for word in page.get_text("words")
+                    if str(word[4]).strip() in {"Con", "Gọi", "Đường"}
                 ]
-                by_text = {span["text"].strip(): span for span in words}
+                by_text = {str(word[4]).strip(): word for word in words}
                 self.assertEqual(set(by_text), {"Con", "Gọi", "Đường"})
                 baselines = [
-                    float(by_text[word]["origin"][1])
+                    (float(by_text[word][1]) + float(by_text[word][3])) / 2.0
                     for word in ("Con", "Gọi", "Đường")
                 ]
                 gaps = [baselines[1] - baselines[0], baselines[2] - baselines[1]]
@@ -529,7 +530,7 @@ class DirectVerovioTests(unittest.TestCase):
                 layout = optimize_musicxml_layout(
                     source,
                     optimized,
-                    page_width_mm=203.2,
+                    page_width_mm=160.0,
                     page_height_mm=228.6,
                     margin_mm=6.35,
                     systems_per_page=4,
@@ -557,7 +558,7 @@ class DirectVerovioTests(unittest.TestCase):
 
                 report = render_musicxml_to_pdf(
                     optimized, output,
-                    page_width_mm=203.2, page_height_mm=228.6,
+                    page_width_mm=160.0, page_height_mm=228.6,
                     margin_mm=6.35, systems_per_page=4,
                     text_font_family="Noto Sans Condensed",
                     lyric_font_size_pt=16.0,
