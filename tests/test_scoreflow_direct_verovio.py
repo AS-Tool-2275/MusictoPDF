@@ -38,6 +38,7 @@ class DirectVerovioTests(unittest.TestCase):
             margin_mm=6.35,
             systems_per_page=4,
         )
+        self.assertNotIn("inputFrom", options)
         self.assertEqual(options["breaks"], "encoded")
         self.assertEqual(options["pageWidth"], 4064)
         self.assertEqual(options["pageHeight"], 2286)
