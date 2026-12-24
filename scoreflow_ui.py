@@ -1561,6 +1561,8 @@ if run and uploaded:
 
     except Exception as process_exc:
         process_log.append(f"[FATAL] {type(process_exc).__name__}: {process_exc}")
+    if process_log_placeholder is not None and process_log:
+        process_log_placeholder.text("\n".join(process_log)[-40000:])
     st.session_state[PROCESS_LOG_KEY] = process_log
 
 stored_process_log = st.session_state.get(PROCESS_LOG_KEY, [])
