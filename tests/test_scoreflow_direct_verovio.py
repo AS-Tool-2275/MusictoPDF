@@ -498,8 +498,21 @@ class DirectVerovioTests(unittest.TestCase):
                 1,
             )
             source.write_text(score, encoding="utf-8")
+            from scoreflow_spacing_optimizer import optimize_musicxml_layout
+            optimized = Path(td) / "three_rows.optimized.musicxml"
+            layout_report = optimize_musicxml_layout(
+                source,
+                optimized,
+                page_width_mm=406.4,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                target_system_count=1,
+                lyric_font_size_pt=32.95,
+            )
+            self.assertEqual(layout_report["status"], "PASS")
             report = render_musicxml_to_pdf(
-                source, output,
+                optimized, output,
                 page_width_mm=406.4, page_height_mm=228.6,
                 margin_mm=6.35, systems_per_page=4,
                 text_font_family="Noto Sans Condensed",
