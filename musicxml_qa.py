@@ -1036,11 +1036,12 @@ def validate_and_repair_musicxml(
     time_signature_override: tuple[int, int] | None = None,
     key_fifths_override: int | None = None,
 ) -> dict[str, Any]:
-    """Validate MusicXML and apply only safe, visual note-type repairs.
+    """Validate MusicXML and apply only exact, visual note-type repairs.
 
     All pitch and duration values are preserved byte-for-byte at the XML text
-    level. Repairs are limited to adding a missing <type> and its <dot>
-    children when the existing duration is an exact conventional value.
+    level. A missing or unsupported <type> (and its <dot> children) is repaired
+    only when the existing duration, divisions and tuplet ratio map exactly to
+    a conventional written note value. Unrepresentable values remain REVIEW.
     """
     source = Path(source_path)
     output = Path(output_path)
