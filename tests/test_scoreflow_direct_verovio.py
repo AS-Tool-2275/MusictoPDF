@@ -127,6 +127,20 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(issues[0]["type"], "2048")
         self.assertEqual(issues[0]["measure"], "1")
 
+    def test_hidden_rest_without_resolvable_note_type_is_preflighted(self):
+        score = XML.replace(
+            '<note><rest/><duration>4</duration><voice>1</voice><type>quarter</type></note>',
+            '<note print-object="no"><rest/><duration>2048</duration><voice>1</voice></note>',
+            1,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "hidden_rest.musicxml"
+            source.write_text(score, encoding="utf-8")
+            issues = _musicxml_unresolved_note_types(source)
+        self.assertEqual(len(issues), 1)
+        self.assertTrue(issues[0]["hidden_rest"])
+        self.assertIsNone(issues[0]["type"])
+
     def test_page_without_lyrics_can_be_rendered_without_lyric_font_calibration(self):
         svg = "<svg xmlns='http://www.w3.org/2000/svg' width='100px' height='100px' viewBox='0 0 100 100'><text>Title</text></svg>"
         pdf_bytes = _convert_svg_page_to_pdf_bytes(
