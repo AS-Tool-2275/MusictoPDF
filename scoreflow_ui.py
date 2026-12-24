@@ -258,7 +258,8 @@ with st.sidebar:
     st.success("MusicXML QA Engine 2.1 · lxml + Partitura + music21")
     st.caption(
         "Kiểm tra schema, duration/type, dots, tuplets, ties và measure cursor. "
-        "Safe repair chỉ bổ sung note type khi suy ra chính xác; không thay đổi pitch hoặc duration."
+        "Không tự chèn nốt lặng để lấp ô nhịp; với PDF/ảnh, rest biên chỉ bị loại khi đối chiếu OMR xác nhận không có rest nguồn. "
+        "MusicXML tải lên được giữ nguyên rest/nốt nguồn; safe repair chỉ bổ sung note type khi suy ra chính xác."
     )
 
     st.header("4. Ranh giới phiên khúc / điệp khúc")
