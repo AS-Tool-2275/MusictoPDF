@@ -292,12 +292,13 @@ def _musicxml_unresolved_note_types(source: str | Path) -> list[dict[str, Any]]:
             ):
                 if _child(note, "grace") is not None:
                     continue
-                if (
+                is_hidden_rest = (
                     _child(note, "rest") is not None
                     and note.get("print-object") == "no"
-                ):
-                    # Hidden rests are timing spacers, not visible note glyphs.
-                    continue
+                )
+                # Hidden rests still carry timing and Verovio must map their
+                # duration to a conventional MEI dur. QA may infer <type>
+                # exactly while retaining print-object="no" and raw duration.
                 note_type = _text(_child(note, "type"))
                 if note_type not in MUSICXML_NOTE_TYPE_VALUES:
                     issues.append({
@@ -306,6 +307,7 @@ def _musicxml_unresolved_note_types(source: str | Path) -> list[dict[str, Any]]:
                         "note_index": note_index,
                         "type": note_type or None,
                         "duration": _text(_child(note, "duration")),
+                        "hidden_rest": is_hidden_rest,
                     })
     return issues
 
