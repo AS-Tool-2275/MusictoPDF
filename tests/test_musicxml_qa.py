@@ -90,6 +90,78 @@ class MusicXmlQaTests(unittest.TestCase):
             self.assertEqual(report["status"], "PASS")
             self.assertTrue(report_path.is_file())
 
+    def test_repairs_numeric_unknown_type_from_exact_duration_without_changing_duration(self):
+        notes = _eighth_notes(first_type=True).replace(
+            "<duration>5040</duration><voice>1</voice><type>eighth</type>",
+            "<duration>5040</duration><voice>1</voice><type>2048</type>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(_score(notes), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            first = tree.xpath("//*[local-name()='measure']/*[local-name()='note'][1]")[0]
+
+            self.assertEqual(first.xpath("string(*[local-name()='duration'])"), "5040")
+            self.assertEqual(first.xpath("string(*[local-name()='type'])"), "eighth")
+            self.assertEqual(report["summary"]["unknown_note_types"], 1)
+            self.assertEqual(report["summary"]["unknown_note_types_repaired"], 1)
+            self.assertEqual(report["summary"]["safe_repairs"], 1)
+            self.assertTrue(report["summary"]["core_music_hash_preserved"])
+            self.assertFalse(any(
+                item.get("code") == "unknown-note-type"
+                for item in report["warnings"]
+            ))
+            self.assertEqual(report["status"], "PASS")
+
+    def test_repairs_unknown_type_and_dots_from_exact_dotted_duration(self):
+        notes = _eighth_notes(first_type=True).replace(
+            "<duration>5040</duration><voice>1</voice><type>eighth</type>",
+            "<duration>7560</duration><voice>1</voice><type>8192</type><dot/>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(_score(notes), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            first = tree.xpath("//*[local-name()='measure']/*[local-name()='note'][1]")[0]
+
+            self.assertEqual(first.xpath("string(*[local-name()='duration'])"), "7560")
+            self.assertEqual(first.xpath("string(*[local-name()='type'])"), "eighth")
+            self.assertEqual(len(first.xpath("./*[local-name()='dot']")), 1)
+            self.assertEqual(report["summary"]["unknown_note_types_repaired"], 1)
+            self.assertTrue(report["summary"]["core_music_hash_preserved"])
+
+    def test_unknown_type_without_exact_duration_mapping_is_not_guessed(self):
+        notes = _eighth_notes(first_type=True).replace(
+            "<duration>5040</duration><voice>1</voice><type>eighth</type>",
+            "<duration>3409</duration><voice>1</voice><type>2048</type>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(_score(notes), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            first = tree.xpath("//*[local-name()='measure']/*[local-name()='note'][1]")[0]
+
+            self.assertEqual(first.xpath("string(*[local-name()='duration'])"), "3409")
+            self.assertEqual(first.xpath("string(*[local-name()='type'])"), "2048")
+            self.assertEqual(report["summary"]["unknown_note_types_repaired"], 0)
+            self.assertTrue(any(
+                item.get("code") == "unknown-note-type"
+                for item in report["warnings"]
+            ))
+            self.assertEqual(report["status"], "REVIEW")
+
     def test_unrepresentable_duration_is_reported_not_rounded(self):
         notes = _eighth_notes()
         notes = notes.replace("<duration>5040</duration>", "<duration>5040</duration>", 1)
