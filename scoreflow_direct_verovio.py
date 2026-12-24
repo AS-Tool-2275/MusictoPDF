@@ -650,11 +650,14 @@ def _apply_mei_lyric_row_offsets(
             existing_vo = float(syllable.get("vo", "0"))
         except ValueError:
             existing_vo = 0.0
-        offset = existing_vo + baseline_shift_units + row_index * row_pitch_extra_units
+        # MEI's positive vo moves the syllable upward in Verovio's page
+        # coordinates. Lyrics must move down, so subtract the calibrated
+        # baseline and row-pitch offsets.
+        offset = existing_vo - baseline_shift_units - row_index * row_pitch_extra_units
         syllable.set("vo", f"{offset:.3f}")
         adjusted += 1
         row_offsets[verse_number] = round(
-            baseline_shift_units + row_index * row_pitch_extra_units, 3
+            -baseline_shift_units - row_index * row_pitch_extra_units, 3
         )
         if len(samples) < 16:
             samples.append({
