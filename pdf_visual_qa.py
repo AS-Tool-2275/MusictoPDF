@@ -261,7 +261,14 @@ def inspect_pdf_layout(
 
     actual_counts = [page["systems_detected"] for page in pages]
     actual_total = sum(actual_counts)
+    staffless_pages = [index for index, count in enumerate(actual_counts, 1) if count == 0]
     warnings = []
+    if staffless_pages:
+        warnings.append({
+            "code": "pdf_page_without_staff",
+            "pages": staffless_pages,
+            "message": "Có trang PDF không phát hiện được hệ khuông; kiểm tra trang trắng hoặc nội dung nhạc bị mất.",
+        })
     if expected_system_count is not None and actual_total != expected_system_count:
         warnings.append({
             "code": "pdf_source_system_count_mismatch",
@@ -327,7 +334,7 @@ def inspect_pdf_layout(
         "staff_lyric_clearance_issue_count": staff_clearance_total,
         "status": "PASS" if not warnings else "REVIEW",
         "warnings": warnings,
-        "staffless_pages": [index for index, count in enumerate(actual_counts, 1) if count == 0],
+        "staffless_pages": staffless_pages,
         "page_details": pages,
         "lyric_inventory_supplied": lyric_tokens is not None,
         "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, and page overflow at {dpi} DPI.",
