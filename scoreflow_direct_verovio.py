@@ -264,9 +264,31 @@ def render_musicxml_to_pdf(
     options["fontText"] = registered_font_family
     # The Python Verovio binding requires a JSON-serialized options object.
     # Passing a Python dict can leave the toolkit on defaults (Tinos/serif).
-    set_options_result = toolkit.setOptions(json.dumps(options, ensure_ascii=False))
+    serialized_options = json.dumps(options, ensure_ascii=False)
+    set_options_result = toolkit.setOptions(serialized_options)
     if set_options_result is False:
-        raise RuntimeError("Verovio rejected the page/font engraving options.")
+        # Probe each setting separately so the failure points to a concrete
+        # unsupported key/value instead of silently keeping Verovio defaults.
+        individual_results: dict[str, Any] = {}
+        for option_name, option_value in options.items():
+            try:
+                individual_results[option_name] = toolkit.setOptions(
+                    json.dumps({option_name: option_value}, ensure_ascii=False)
+                )
+            except Exception as option_exc:
+                individual_results[option_name] = (
+                    f"{type(option_exc).__name__}: {option_exc}"
+                )
+        rejected = {
+            name: result
+            for name, result in individual_results.items()
+            if result is False or isinstance(result, str)
+        }
+        raise RuntimeError(
+            "Verovio rejected the combined engraving options. "
+            f"Individually rejected options: {rejected!r}; "
+            "check the pinned Verovio toolkit contract."
+        )
 
     persistent_normalized_path = (
         Path(normalized_musicxml_output) if normalized_musicxml_output is not None else None
