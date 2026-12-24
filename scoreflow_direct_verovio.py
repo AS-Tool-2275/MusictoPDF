@@ -115,9 +115,8 @@ def _apply_musicxml_lyric_font_family(
     lyric_font.set("font-family", family_alias)
     lyric_font.set("font-weight", "bold")
 
-    for lyric in (x for x in root.iter() if _local(x) == "lyric"):
-        lyric.set("font-family", family_alias)
-        lyric.set("font-weight", "bold")
+    # MusicXML 3.1 lyric typography belongs in <defaults><lyric-font>.
+    # Do not reintroduce unsupported font attributes on individual <lyric>.
 
     target.parent.mkdir(parents=True, exist_ok=True)
     tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
@@ -268,7 +267,17 @@ def render_musicxml_to_pdf(
         if not isinstance(svg, str) or "<svg" not in svg[:2000]:
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
         svg_buffer = io.BytesIO()
-        cairosvg.svg2pdf(bytestring=svg.encode("utf-8"), write_to=svg_buffer)
+        # Verovio's abstract page units and SVG's CSS-pixel dimensions are not
+        # interchangeable. Force CairoSVG to the requested physical canvas:
+        # 96 CSS px = 1 inch, then PDF points are checked below.
+        target_svg_width_px = page_width_mm * 96.0 / 25.4
+        target_svg_height_px = page_height_mm * 96.0 / 25.4
+        cairosvg.svg2pdf(
+            bytestring=svg.encode("utf-8"),
+            write_to=svg_buffer,
+            output_width=target_svg_width_px,
+            output_height=target_svg_height_px,
+        )
         svg_buffer.seek(0)
         reader = PdfReader(svg_buffer)
         if len(reader.pages) != 1:
@@ -276,13 +285,31 @@ def render_musicxml_to_pdf(
                 f"Verovio page {page_number} converted to {len(reader.pages)} PDF pages; expected exactly one."
             )
         page = reader.pages[0]
+        actual_width_pt = float(page.mediabox.width)
+        actual_height_pt = float(page.mediabox.height)
+        expected_width_pt = page_width_mm * 72.0 / 25.4
+        expected_height_pt = page_height_mm * 72.0 / 25.4
+        actual_width_mm = actual_width_pt * 25.4 / 72.0
+        actual_height_mm = actual_height_pt * 25.4 / 72.0
+        if (
+            abs(actual_width_pt - expected_width_pt) > 1.0
+            or abs(actual_height_pt - expected_height_pt) > 1.0
+        ):
+            raise RuntimeError(
+                "Vector PDF page has the wrong physical size: "
+                f"{actual_width_mm:.2f} × {actual_height_mm:.2f} mm; "
+                f"expected {page_width_mm:.2f} × {page_height_mm:.2f} mm."
+            )
         writer.add_page(page)
         svg_sizes.append(len(svg.encode("utf-8")))
         page_reports.append({
             "page": page_number,
             "svg_bytes": svg_sizes[-1],
-            "pdf_page_width_pt": round(float(page.mediabox.width), 2),
-            "pdf_page_height_pt": round(float(page.mediabox.height), 2),
+            "pdf_page_width_pt": round(actual_width_pt, 2),
+            "pdf_page_height_pt": round(actual_height_pt, 2),
+            "pdf_page_width_mm": round(actual_width_mm, 2),
+            "pdf_page_height_mm": round(actual_height_mm, 2),
+            "matches_target_physical_size": True,
         })
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -307,6 +334,13 @@ def render_musicxml_to_pdf(
         "verovio_version": getattr(verovio, "__version__", "unknown"),
         "page_count": page_count,
         "page_size_mm": [page_width_mm, page_height_mm],
+        "actual_page_sizes_mm": [
+            [page["pdf_page_width_mm"], page["pdf_page_height_mm"]]
+            for page in page_reports
+        ],
+        "all_pages_match_target_size": all(
+            page["matches_target_physical_size"] for page in page_reports
+        ),
         "margin_mm": margin_mm,
         "systems_per_page_limit": systems_per_page,
         "layout_mode": "encoded",
