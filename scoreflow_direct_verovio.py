@@ -181,6 +181,25 @@ def render_musicxml_to_pdf(
         raise RuntimeError("pypdf is required to assemble the vector PDF pages.") from exc
 
     toolkit = verovio.toolkit()
+    font_registration_method = None
+    registered_font_family = ""
+    register_file = getattr(toolkit, "registerTextFontFile", None)
+    register_buffer = getattr(toolkit, "registerTextFont", None)
+    if callable(register_file):
+        registered_font_family = str(register_file(str(resolved_font_path), text_font_alias) or "")
+        font_registration_method = "registerTextFontFile"
+    elif callable(register_buffer):
+        font_bytes = resolved_font_path.read_bytes()
+        registered_font_family = str(register_buffer(font_bytes, len(font_bytes), text_font_alias) or "")
+        font_registration_method = "registerTextFont"
+    if font_registration_method:
+        if not registered_font_family:
+            raise RuntimeError(
+                f"Verovio could not register the lyric font file: {resolved_font_path}"
+            )
+        # Registration is performed through the toolkit API before loadFile.
+        # Do not register it a second time through the repeatable fontAddTextAs option.
+        options.pop("fontAddTextAs", None)
     toolkit.setOptions(options)
     loaded = toolkit.loadFile(str(source))
     if loaded is False:
@@ -248,6 +267,8 @@ def render_musicxml_to_pdf(
         "text_font_alias": text_font_alias,
         "text_font_source_family": text_font_source_family,
         "text_font_file": str(resolved_font_path),
+        "font_registration_method": font_registration_method or "fontAddTextAs_option_array",
+        "registered_font_family": registered_font_family or text_font_alias,
         "pages": page_reports,
         "principles": [
             "Verovio is explicitly set to breaks=encoded; it does not decide new system/page breaks.",
