@@ -520,5 +520,69 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
                     }],
                 )
 
+
+    def test_terminal_height_page_packing_rebalances_a_single_system_orphan(self):
+        breaks, distribution, budget = _pack_systems_by_vertical_budget(
+            [98.0, 98.0, 98.0, 98.0, 61.0, 61.0, 61.0, 61.0],
+            page_height_mm=228.6,
+            margin_mm=6.35,
+            max_systems_per_page=4,
+            terminal_heights_mm=[90.0, 90.0, 90.0, 90.0, 55.0, 55.0, 55.0, 55.0],
+        )
+        self.assertGreater(budget, 200.0)
+        self.assertEqual(distribution, [2, 2, 2, 2])
+        self.assertEqual(breaks, [2, 4, 6])
+
+    def test_optimizer_reserves_vertical_lane_before_next_system_chords(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "multi_verse.musicxml"
+            output = Path(td) / "optimized.musicxml"
+            score = XML
+            for word, second, third in (
+                ("Con", "Gọi", "Đường"),
+                ("đi", "theo", "khó"),
+                ("về", "mặc", "cùng"),
+            ):
+                lyric = (
+                    f'<lyric number="1"><syllabic>single</syllabic><text>{word}</text></lyric>'
+                )
+                expanded = (
+                    lyric
+                    + f'<lyric number="2"><syllabic>single</syllabic><text>{second}</text></lyric>'
+                    + f'<lyric number="3"><syllabic>single</syllabic><text>{third}</text></lyric>'
+                )
+                score = score.replace(lyric, expanded, 1)
+            score = score.replace(
+                '<measure number="2">',
+                '<measure number="2"><harmony><root><root-step>D</root-step></root>'
+                '<kind>minor</kind></harmony>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            report = optimize_musicxml_layout(
+                source,
+                output,
+                page_width_mm=406.4,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                target_system_count=4,
+                lyric_font_size_pt=32.95,
+                lyric_font_family="Noto Sans Condensed",
+            )
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["system_count"], 4)
+            first = report["system_distance_mm_by_system"][0]
+            second = report["system_distance_mm_by_system"][1]
+            self.assertEqual(first["system_chord_labels"], [])
+            self.assertEqual(second["system_chord_labels"], ["Dminor"])
+            self.assertEqual(first["chord_clearance_before_next_system_mm"], 8.0)
+            self.assertEqual(second["chord_clearance_before_next_system_mm"], 0.0)
+            self.assertGreater(
+                first["system_distance_mm"],
+                _system_distance_for_verses(3, 32.95),
+            )
+            self.assertFalse(report["music_content_changed"])
+
 if __name__ == "__main__":
     unittest.main()
