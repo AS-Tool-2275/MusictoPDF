@@ -535,12 +535,12 @@ def optimize_musicxml_layout(
     # A 2027-style condensed lyric face is intentionally large. Keep
     # enough vertical room for stacked verse rows and accent marks instead
     # of using the old 14 pt spacing that compressed the systems together.
-    if systems_per_page <= 3:
-        system_distance_mm = 60.0 if lyric_font_size_pt >= 40.0 else 56.0
-    elif lyric_font_size_pt >= 38.0:
-        system_distance_mm = 52.0
-    elif lyric_font_size_pt >= 32.0:
-        system_distance_mm = 48.0
+    if lyric_font_size_pt >= 54.0:
+        system_distance_mm = 62.0 if systems_per_page <= 3 else 58.0
+    elif lyric_font_size_pt >= 48.0:
+        system_distance_mm = 58.0 if systems_per_page <= 3 else 52.0
+    elif systems_per_page <= 3:
+        system_distance_mm = 56.0
     else:
         system_distance_mm = 42.0
     _set_page_defaults(
