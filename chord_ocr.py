@@ -109,21 +109,118 @@ def _append_text(parent: etree._Element, name: str, text: str) -> etree._Element
     return child
 
 
+def _visible_harmony_symbol(harmony: etree._Element) -> str | None:
+    """Return an ASCII chord label from structured MusicXML harmony fields."""
+    root = _child(harmony, "root")
+    kind = _child(harmony, "kind")
+    if root is None or kind is None:
+        return None
+
+    custom = (kind.get("text") or "").strip()
+    if custom and parse_chord_symbol(custom):
+        return parse_chord_symbol(custom)["symbol"]
+
+    step = (_child(root, "root-step").text or "").strip() if _child(root, "root-step") is not None else ""
+    if step not in "ABCDEFG":
+        return None
+    alter_node = _child(root, "root-alter")
+    try:
+        alter = int(float(alter_node.text)) if alter_node is not None and alter_node.text else 0
+    except (TypeError, ValueError):
+        return None
+    alteration = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "##"}.get(alter)
+    if alteration is None:
+        return None
+
+    kind_value = (kind.text or "").strip()
+    suffixes = {
+        "major": "",
+        "minor": "m",
+        "dominant": "7",
+        "major-seventh": "maj7",
+        "minor-seventh": "m7",
+        "major-sixth": "6",
+        "minor-sixth": "m6",
+        "suspended-second": "sus2",
+        "suspended-fourth": "sus4",
+        "diminished": "dim",
+        "diminished-seventh": "dim7",
+        "half-diminished": "m7b5",
+        "augmented": "aug",
+    }
+    suffix = suffixes.get(kind_value)
+    if suffix is None:
+        return None
+
+    symbol = f"{step}{alteration}{suffix}"
+    bass = _child(harmony, "bass")
+    if bass is not None:
+        bass_step = _child(bass, "bass-step")
+        if bass_step is not None and bass_step.text:
+            bass_alter_node = _child(bass, "bass-alter")
+            try:
+                bass_alter = int(float(bass_alter_node.text)) if bass_alter_node is not None and bass_alter_node.text else 0
+            except (TypeError, ValueError):
+                return None
+            bass_accidental = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "##"}.get(bass_alter)
+            if bass_accidental is None:
+                return None
+            symbol += f"/{bass_step.text.strip()}{bass_accidental}"
+    return symbol
+
+
+def _add_visible_chord_direction(
+    measure: etree._Element,
+    symbol: str,
+    *,
+    staff: int = 1,
+) -> bool:
+    """Print the chord as Unicode-safe text while retaining semantic <harmony>."""
+    if any(
+        _local(node) == "direction"
+        and any(
+            _local(child) == "words" and (child.text or "").strip() == symbol
+            for child in node.iter()
+        )
+        for node in measure
+    ):
+        return False
+
+    namespace = etree.QName(measure).namespace
+    tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
+    direction = etree.Element(tag("direction"), placement="above")
+    direction_type = etree.SubElement(direction, tag("direction-type"))
+    words = etree.SubElement(direction_type, tag("words"))
+    words.set("font-family", "Noto Sans")
+    words.set("font-size", "11")
+    words.set("font-weight", "bold")
+    words.text = symbol
+    etree.SubElement(direction, tag("staff")).text = str(staff)
+
+    # MusicXML directions and harmony labels are both positioned before the
+    # note stream. The text uses a normal Unicode font (ASCII b/# accidentals),
+    # not a private-use SMuFL glyph that may render as an empty square.
+    notes = [index for index, node in enumerate(measure) if _local(node) == "note"]
+    insert_at = notes[0] if notes else len(measure)
+    measure.insert(insert_at, direction)
+    return True
+
+
 def add_harmony_to_measure(
     measure: etree._Element,
     chord: dict[str, Any],
     *,
     staff: int = 1,
 ) -> bool:
-    """Insert one harmony element before the first note, preserving existing harmony."""
+    """Insert semantic harmony plus a Unicode-safe visible chord label."""
     if any(_local(node) == "harmony" for node in measure):
         return False
 
     namespace = etree.QName(measure).namespace
     tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
-    # MusicXML 3.1 harmony has no @staff attribute. Placement is schema-valid;
-    # the staff argument remains accepted for API compatibility only.
-    harmony = etree.Element(tag("harmony"), placement="above")
+    # MusicXML 3.1 harmony has no @staff attribute. Keep the semantic element
+    # hidden in print; the visible chord text is a regular Unicode direction.
+    harmony = etree.Element(tag("harmony"), placement="above", **{"print-object": "no"})
 
     root = etree.SubElement(harmony, tag("root"))
     _append_text(root, "root-step", chord["root_step"])
@@ -132,7 +229,6 @@ def add_harmony_to_measure(
 
     kind = etree.SubElement(harmony, tag("kind"))
     kind.text = chord["kind"]
-    kind.set("text", chord["symbol"])
 
     if chord.get("bass_step"):
         bass = etree.SubElement(harmony, tag("bass"))
@@ -140,11 +236,30 @@ def add_harmony_to_measure(
         if chord.get("bass_alter"):
             _append_text(bass, "bass-alter", str(chord["bass_alter"]))
 
-    # MusicXML harmony belongs before the note stream in the measure.
+    if not _add_visible_chord_direction(measure, chord["symbol"], staff=staff):
+        return False
+
     notes = [index for index, node in enumerate(measure) if _local(node) == "note"]
     insert_at = notes[0] if notes else len(measure)
-    measure.insert(insert_at, harmony)
+    measure.insert(insert_at + 1, harmony)
     return True
+
+
+def normalize_harmony_for_unicode_display(root: etree._Element) -> int:
+    """Render every structured harmony through standard text, including OMR harmonies."""
+    changed = 0
+    for measure in (node for node in root.iter() if _local(node) == "measure"):
+        for harmony in [node for node in measure if _local(node) == "harmony"]:
+            symbol = _visible_harmony_symbol(harmony)
+            if not symbol:
+                continue
+            harmony.set("print-object", "no")
+            kind = _child(harmony, "kind")
+            if kind is not None:
+                kind.attrib.pop("text", None)
+            if _add_visible_chord_direction(measure, symbol):
+                changed += 1
+    return changed
 
 
 def _render_pages(
@@ -338,7 +453,7 @@ def recover_chords_from_source(
     images = _render_pages(sources, selected_pdf_pages, dpi)
     base_report: dict[str, Any] = {
         "engine": "ScoreFlow Chord OCR",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "status": "REVIEW",
         "source_pages": len(images),
         "omr_pages": len(pages),
@@ -548,6 +663,10 @@ def recover_chords_from_source(
         base_report["pages"].append(page_report)
         offset += len(regions)
 
+    # Some OMR engines already emit <harmony> elements. Normalize those too,
+    # so every visible chord uses a regular Unicode text label and no PUA glyph.
+    unicode_labels_added = normalize_harmony_for_unicode_display(root)
+
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     tree.write(str(output), encoding="UTF-8", xml_declaration=True, pretty_print=True)
@@ -562,6 +681,8 @@ def recover_chords_from_source(
     else:
         base_report["status"] = "REVIEW"
     base_report["output_file"] = output.name
+    base_report["unicode_chord_labels_added"] = unicode_labels_added
+    base_report["chord_display"] = "ASCII-safe chord text in Noto Sans; structured harmony retained but hidden in print"
     if report_path:
         report = Path(report_path)
         report.parent.mkdir(parents=True, exist_ok=True)
