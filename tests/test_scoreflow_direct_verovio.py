@@ -269,7 +269,7 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertTrue(report["svg_text_font_embedded"])
             # Verify the rendered PDF actually uses the registered font for
             # lyric text, rather than silently falling back to Liberation Serif.
-            import fitz
+            import pymupdf as fitz
             with fitz.open(output) as document:
                 spans = [
                     span
