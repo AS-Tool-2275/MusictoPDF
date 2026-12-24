@@ -85,6 +85,8 @@ def _signature(root: etree._Element) -> str:
                     ))
                 elif _local(node) in {"backup", "forward"}:
                     events.append((pid, _local(node), _text(_child(node, "duration"))))
+                elif _local(node) in {"attributes", "barline"}:
+                    events.append((pid, _local(node), etree.tostring(node, encoding="unicode")))
                 elif _local(node) in {"harmony", "direction"}:
                     events.append((pid, _local(node), etree.tostring(node, encoding="unicode")))
     payload = json.dumps(events, ensure_ascii=False, separators=(",", ":"))
