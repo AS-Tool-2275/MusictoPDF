@@ -25,6 +25,7 @@ from scoreflow_direct_verovio import (
     _apply_mei_system_spacing,
     _pdf_content_verification,
     _extract_svg_lyric_occurrences,
+    _convert_svg_page_to_pdf_bytes,
     VEROVIO_TEXT_FONT_ALIAS,
 )
 
@@ -511,6 +512,42 @@ class DirectVerovioTests(unittest.TestCase):
         and importlib.util.find_spec("pypdf"),
         "Verovio/CairoSVG/pypdf not installed in this environment",
     )
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
+    def test_page_without_lyrics_does_not_abort_a_multi_page_score(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "no_lyrics_on_page_two.musicxml"
+            output = Path(td) / "output.pdf"
+            score = XML.replace(
+                '<lyric number="1"><syllabic>single</syllabic><text>về</text></lyric>',
+                "",
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            report = render_musicxml_to_pdf(
+                source,
+                output,
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=1,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=32.95,
+            )
+            self.assertTrue(output.is_file())
+            self.assertEqual(report["page_count"], 2)
+            statuses = [
+                page["lyric_size_verification_status"]
+                for page in report["pages"]
+            ]
+            self.assertEqual(statuses, ["PASS", "NOT_APPLICABLE"])
+            self.assertTrue(report["pdf_content_verification"]["svg_lyrics_complete"])
+            self.assertIsNone(report["pages"][1]["lyric_font_size_svg_css_px"])
+
     def test_direct_renderer_obeys_encoded_page_break_and_keeps_musicxml(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "input.musicxml"
