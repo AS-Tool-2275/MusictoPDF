@@ -430,7 +430,7 @@ def _assign_lyric_positions_for_system(
 
     reports: list[dict[str, Any]] = []
     glyph_height_pt = float(lyric_font_size_pt) * 1.36
-    row_gap_pt = 3.0
+    row_gap_pt = 4.0
     points_per_tenth = max(points_per_tenth, 1e-6)
 
     # Verovio compresses the MusicXML lyric baseline pitch after the SVG
@@ -505,10 +505,13 @@ def _lyric_vertical_metrics(
         gap_after_mm = 16.0
     else:
         glyph_height_pt = float(lyric_font_size_pt) * 1.36
-        row_gap_pt = 3.0
+        row_gap_pt = 4.0
         clearance_pt = 6.0 + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
+        baseline_render_correction_pt = 16.0 * float(lyric_font_size_pt) / 32.95
         lyric_block_pt = rows * glyph_height_pt + (rows - 1) * row_gap_pt
-        terminal_below_staff_mm = (clearance_pt + lyric_block_pt) * 25.4 / 72.0
+        terminal_below_staff_mm = (
+            clearance_pt + baseline_render_correction_pt + lyric_block_pt
+        ) * 25.4 / 72.0
         # Multi-verse blocks keep the roomier 8 mm paragraph gap. A single
         # lyric row uses 6 mm so a chorus/one-verse system does not waste the
         # vertical budget needed to keep the final system on the same page.
@@ -521,6 +524,9 @@ def _lyric_vertical_metrics(
     return {
         "staff_height_mm": staff_height_mm,
         "terminal_height_mm": terminal_height_mm,
+        "baseline_render_correction_pt": (
+            round(16.0 * float(lyric_font_size_pt) / 32.95, 2) if rows else 0.0
+        ),
         "system_distance_mm": system_distance_mm,
         "system_pitch_mm": staff_height_mm + system_distance_mm,
         "gap_after_lyric_block_mm": gap_after_mm,
