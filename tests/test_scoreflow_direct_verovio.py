@@ -3,16 +3,30 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family, _svg_css_font_size_for_physical_points, _calibrate_svg_lyric_size_to_pdf
+from scoreflow_direct_verovio import (
+    build_verovio_options,
+    render_musicxml_to_pdf,
+    _discover_text_font_file,
+    _apply_musicxml_lyric_font_family,
+    _svg_css_font_size_for_physical_points,
+    _calibrate_svg_lyric_size_to_pdf,
+    _font_missing_characters,
+    _suppress_mei_semantic_harmonies,
+    _musicxml_title_and_composer,
+)
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
+  <work><work-title>ScoreFlow Test Title</work-title></work>
+  <identification><creator type="composer">Test Composer</creator></identification>
   <defaults><lyric-font font-family="Noto Sans Condensed" font-size="54" font-weight="bold"/></defaults>
   <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
   <part id="P1">
     <measure number="1">
       <attributes><divisions>4</divisions><time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <direction placement="above"><direction-type><words font-family="Noto Sans" font-size="18">Dm</words></direction-type><staff>1</staff></direction>
+      <harmony placement="above"><root><root-step>D</root-step></root><kind text="Dm">minor</kind></harmony>
       <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric></note>
     </measure>
     <measure number="2">
@@ -45,7 +59,9 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(options["systemMaxPerPage"], 4)
         self.assertFalse(options["adjustPageWidth"])
         self.assertFalse(options["adjustPageHeight"])
-        self.assertTrue(options["justifyVertically"])
+        self.assertFalse(options["justifyVertically"])
+        self.assertEqual(options["header"], "auto")
+        self.assertGreater(options["lyricHeightFactor"], 1.5)
         self.assertEqual(options["minLastJustification"], 0.48)
         self.assertTrue(options["spacingDurDetection"])
         self.assertEqual(options["measureMinWidth"], 18)
@@ -120,6 +136,41 @@ class DirectVerovioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _svg_css_font_size_for_physical_points(
                 "0 0 0 22860", font_size_pt=32.95, output_width_px=1536
+            )
+
+    def test_font_resolver_requires_complete_vietnamese_glyph_coverage(self):
+        required = "Hồng ân Chúa nâng hồn con bước đi đêm ngày ước mơ ắ ể ố ồ ư ứ ờ"
+        font_path = _discover_text_font_file(
+            "Noto Sans Condensed",
+            required_text=required,
+        )
+        self.assertTrue(font_path.is_file())
+        self.assertEqual(_font_missing_characters(font_path, required), [])
+
+    def test_mei_harmony_suppression_keeps_the_visible_direction(self):
+        from lxml import etree
+
+        root = etree.fromstring(
+            b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
+              <music><body><mdiv><score><section><measure>
+                <harm><chord root="D">m</chord></harm>
+                <dir place="above">Dm</dir>
+                <staff><layer><note pname="c" oct="4"/></layer></staff>
+              </measure></section></score></mdiv></body></music>
+            </mei>"""
+        )
+        removed = _suppress_mei_semantic_harmonies(root)
+        self.assertEqual(removed, 1)
+        self.assertEqual(len(root.xpath("//*[local-name()='harm']")), 0)
+        self.assertEqual(root.xpath("string(//*[local-name()='dir'])"), "Dm")
+
+    def test_musicxml_title_and_composer_are_read_from_standard_metadata(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "title.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            self.assertEqual(
+                _musicxml_title_and_composer(source),
+                ("ScoreFlow Test Title", "Test Composer"),
             )
 
     def test_musicxml_lyric_family_is_normalized_to_registered_alias(self):
@@ -223,7 +274,7 @@ class DirectVerovioTests(unittest.TestCase):
                 ]
             self.assertTrue(spans, "Expected lyric text was not extractable from the vector PDF.")
             self.assertTrue(
-                all("LiberationSansNarrow" in span.get("font", "").replace(" ", "") for span in spans),
+                all("NotoSansCondensed" in span.get("font", "").replace(" ", "") for span in spans),
                 {
                     "pdf_fonts": [(span.get("text"), span.get("font")) for span in spans],
                     "svg_font_families": report.get("svg_text_font_families"),
@@ -237,6 +288,18 @@ class DirectVerovioTests(unittest.TestCase):
                 all(32.0 <= size <= 34.5 for size in lyric_sizes),
                 f"Expected ~33 pt 2027 lyrics, got {lyric_sizes}",
             )
+            self.assertTrue(report["title_present"])
+            self.assertTrue(report["all_lyric_tokens_present"])
+            self.assertEqual(report["title"], "ScoreFlow Test Title")
+            self.assertGreaterEqual(report["semantic_harmonies_suppressed_in_mei"], 1)
+            with fitz.open(output) as document:
+                all_words = [
+                    str(word[4]).strip()
+                    for page in document
+                    for word in page.get_text("words")
+                ]
+            self.assertEqual(all_words.count("Dm"), 1, f"Chord should render once, got {all_words.count('Dm')} labels")
+            self.assertIn("ScoreFlow", " ".join(all_words))
             self.assertTrue(report_path.is_file())
             self.assertTrue(normalized_musicxml.is_file())
             from lxml import etree
