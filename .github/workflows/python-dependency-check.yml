@@ -31,7 +31,7 @@ jobs:
       - name: Install native runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcairo2 libgl1 tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie
+          sudo apt-get install -y libcairo2 libgl1 fontconfig fonts-noto-core fonts-liberation tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie
 
       - name: Install Python dependencies
         run: |
