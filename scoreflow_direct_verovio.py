@@ -262,7 +262,9 @@ def render_musicxml_to_pdf(
     # family (for example, the installed Liberation Sans Narrow face). Use
     # the exact canonical family returned by Verovio everywhere downstream.
     options["fontText"] = registered_font_family
-    set_options_result = toolkit.setOptions(options)
+    # The Python Verovio binding requires a JSON-serialized options object.
+    # Passing a Python dict can leave the toolkit on defaults (Tinos/serif).
+    set_options_result = toolkit.setOptions(json.dumps(options, ensure_ascii=False))
     if set_options_result is False:
         raise RuntimeError("Verovio rejected the page/font engraving options.")
 
