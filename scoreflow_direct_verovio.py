@@ -328,8 +328,8 @@ def render_musicxml_to_pdf(
         "text_font_source_family": text_font_source_family,
         "text_font_file": str(resolved_font_path),
         "normalized_musicxml_file": str(normalized_musicxml_out) if normalized_musicxml_out else None,
-        "font_registration_method": font_registration_method or "fontAddTextAs_option_array",
-        "registered_font_family": registered_font_family or text_font_alias,
+        "font_registration_method": font_registration_method,
+        "registered_font_family": registered_font_family,
         "pages": page_reports,
         "principles": [
             "Verovio is explicitly set to breaks=encoded; it does not decide new system/page breaks.",
