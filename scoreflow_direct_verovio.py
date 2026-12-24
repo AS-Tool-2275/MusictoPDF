@@ -672,18 +672,21 @@ def _apply_mei_lyric_row_offsets(
         verse = _ancestor(syllable, "verse")
         return verse.get("n", "1") if verse is not None else "1"
 
-    def _context(syllable: etree._Element) -> tuple[tuple[int, int, str], etree._Element | None, etree._Element | None]:
+    def _context(
+        syllable: etree._Element,
+    ) -> tuple[
+        tuple[etree._Element | None, etree._Element | None, str],
+        etree._Element | None,
+        etree._Element | None,
+    ]:
         score_node = _ancestor(syllable, "score")
         section_node = _ancestor(syllable, "section")
         staff_node = _ancestor(syllable, "staff")
         staff_number = staff_node.get("n", "1") if staff_node is not None else "1"
-        return (
-            (id(score_node) if score_node is not None else 0,
-             id(section_node) if section_node is not None else 0,
-             staff_number),
-            section_node,
-            staff_node,
-        )
+        # lxml element proxies can be recreated between independent tree
+        # iterations, so id(element) is not a stable grouping key. The element
+        # nodes themselves are hashable and retain XML identity/equality.
+        return (score_node, section_node, staff_number), section_node, staff_node
 
     def _verse_sort_key(value: str) -> tuple[int, int | str]:
         try:
@@ -691,7 +694,7 @@ def _apply_mei_lyric_row_offsets(
         except (TypeError, ValueError):
             return (1, str(value).casefold())
 
-    group_verses: dict[tuple[int, int, str], set[str]] = {}
+    group_verses: dict[tuple[etree._Element | None, etree._Element | None, str], set[str]] = {}
     for syllable in syllables:
         group_key, section_node, staff_node = _context(syllable)
         group_verses.setdefault(group_key, set()).add(_verse_number(syllable))
@@ -720,9 +723,19 @@ def _apply_mei_lyric_row_offsets(
         offset = existing_vo - baseline_shift_units - row_index * row_pitch_extra_units
         syllable.set("vo", f"{offset:.3f}")
         adjusted += 1
+        score_node = _ancestor(syllable, "score")
+        score_label = (
+            score_node.get("{http://www.w3.org/XML/1998/namespace}id")
+            or score_node.get("n", "score")
+            if score_node is not None else "score"
+        )
+        section_label = (
+            section_node.get("{http://www.w3.org/XML/1998/namespace}id")
+            or section_node.get("n", "section")
+            if section_node is not None else "section"
+        )
         group_label = (
-            f"score={id(_ancestor(syllable, 'score')) if _ancestor(syllable, 'score') is not None else 0};"
-            f"section={id(section_node) if section_node is not None else 0};"
+            f"score={score_label};section={section_label};"
             f"staff={staff_node.get('n', '1') if staff_node is not None else '1'}"
         )
         row_offsets[f"{group_label};verse={verse_number}"] = round(
