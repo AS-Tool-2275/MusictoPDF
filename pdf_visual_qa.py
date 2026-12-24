@@ -107,7 +107,7 @@ def _text_geometry(page: fitz.Page) -> dict[str, Any]:
         overlap_y_ratio = max(0.0, overlap_y) / min_height
         if (
             overlap_x > 0.8
-            and overlap_y_ratio > 0.18
+            and overlap_y_ratio > 0.28
             and area > max(0.8, min_area * 0.10)
         ):
             collisions.append({
