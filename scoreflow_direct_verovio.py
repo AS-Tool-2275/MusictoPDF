@@ -940,9 +940,44 @@ def render_musicxml_to_pdf(
             f"Toolkit log: {toolkit.getLog()!r}"
         )
 
-    # Re-apply page options after the MEI import. This updates the shared
-    # Resources text family while scoreDef lyric.fam remains the explicit
-    # source of the lyric family.
+    # Loading MusicXML and then reloading the MEI intermediate can recreate
+    # the Doc resource store. Register the text font again after the final
+    # load so the alias is present in the exact FontStore used for engraving.
+    register_file_after_import = getattr(toolkit, "registerTextFontFile", None)
+    register_buffer_after_import = getattr(toolkit, "registerTextFont", None)
+    if callable(register_file_after_import):
+        canonical_font_family_after_import = str(
+            register_file_after_import(
+                str(resolved_font_path), VEROVIO_TEXT_FONT_ALIAS
+            ) or ""
+        )
+        font_registration_after_import_method = "registerTextFontFile"
+    elif callable(register_buffer_after_import):
+        font_bytes_after_import = resolved_font_path.read_bytes()
+        canonical_font_family_after_import = str(
+            register_buffer_after_import(
+                font_bytes_after_import,
+                len(font_bytes_after_import),
+                VEROVIO_TEXT_FONT_ALIAS,
+            ) or ""
+        )
+        font_registration_after_import_method = "registerTextFont"
+    else:
+        raise RuntimeError(
+            "This Verovio build lost the text-font registration API after MEI import."
+        )
+    if not canonical_font_family_after_import:
+        raise RuntimeError(
+            "The text font was not registered after the final MEI import. "
+            f"Toolkit log: {toolkit.getLog()!r}"
+        )
+    if canonical_font_family_after_import != canonical_font_family:
+        raise RuntimeError(
+            "The canonical text font changed across the MEI import: "
+            f"{canonical_font_family!r} -> {canonical_font_family_after_import!r}."
+        )
+
+    # Re-apply page options after the MEI import and final font registration.
     post_import_options_ok = toolkit.setOptions(options)
     if post_import_options_ok is False:
         raise RuntimeError(
@@ -1149,6 +1184,8 @@ def render_musicxml_to_pdf(
         "registered_font_alias": registered_font_family,
         "text_font_file": str(resolved_font_path),
         "font_registration_method": font_registration_method,
+        "font_registration_after_import_method": font_registration_after_import_method,
+        "font_registered_after_final_mei_import": True,
         "font_options_applied_after_registration": True,
         "toolkit_log_font_errors": sorted(set(unregistered_font_errors)),
         "rendered_svg_lyric_token_count": len(rendered_svg_lyric_texts),
