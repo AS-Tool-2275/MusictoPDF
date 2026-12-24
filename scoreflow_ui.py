@@ -959,7 +959,7 @@ if run and uploaded:
                         )
                     page_width_mm = 210.0 if profile == "2026" else 406.4
                     page_height_mm = 297.0 if profile == "2026" else 228.6
-                    margin_mm = 10.0 if profile == "standard" or profile == "2026" else 6.35
+                    margin_mm = 10.0 if profile == "2026" else 6.35
                     cmd = [
                         sys.executable, str(DIRECT_VEROVIO_RENDERER), str(source_for_render),
                         "--out", str(out_pdf), "--report", str(render_json),
