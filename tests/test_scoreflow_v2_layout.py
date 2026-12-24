@@ -152,8 +152,12 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(len(tree.xpath("//*[local-name()='note']")), 4)
             self.assertEqual(len(tree.xpath("//*[local-name()='measure']")), 4)
             self.assertEqual(
-                tree.xpath("string((//*[local-name()='lyric'])[1]/@font-size)"), "14"
+                tree.xpath("string((//*[local-name()='lyric-font'])[1]/@font-size)"), "14"
             )
+            for lyric in tree.xpath("//*[local-name()='lyric']"):
+                self.assertNotIn("font-size", lyric.attrib)
+                self.assertNotIn("font-family", lyric.attrib)
+                self.assertNotIn("font-weight", lyric.attrib)
             second_print = measures[2].xpath("./*[local-name()='print']")
             self.assertEqual(len(second_print), 1)
             self.assertEqual(second_print[0].get("new-system"), "yes")
