@@ -155,7 +155,9 @@ def _text_geometry(
             if token in non_lyric_dynamics:
                 continue
             x0, y0, x1, y1 = word["bbox"]
-            if x1 <= staff_left_pt or x0 >= staff_right_pt or y0 < staff_top_pt:
+            # Exclude labels entirely above the staff, but retain glyphs whose
+            # bounding boxes cross into the staff envelope (e.g. accent marks).
+            if x1 <= staff_left_pt or x0 >= staff_right_pt or y1 < staff_top_pt:
                 continue
             if y0 > staff_bottom_pt + 18.0:
                 continue
