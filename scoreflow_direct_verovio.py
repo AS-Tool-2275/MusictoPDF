@@ -86,7 +86,9 @@ def build_verovio_options(
         font_path = Path(text_font_file).expanduser()
         if not font_path.is_file():
             raise FileNotFoundError(f"Configured lyric font file does not exist: {font_path}")
-        options["fontAddTextAs"] = f"{text_font_alias}={font_path.resolve()}"
+        # fontAddTextAs is a repeatable Verovio OptionArray. The Python
+        # toolkit requires a JSON/Python list even when registering one font.
+        options["fontAddTextAs"] = [f"{text_font_alias}={font_path.resolve()}"]
     return options
 
 
