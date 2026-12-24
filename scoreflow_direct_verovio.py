@@ -218,8 +218,10 @@ def render_musicxml_to_pdf(
         text_font_family=text_font_family,
     )
     toolkit = verovio.toolkit()
-    toolkit.setOptions(options)
 
+    # Register before setOptions/loadFile. Verovio resolves its text-font
+    # family during option/import setup; setting fontText first can silently
+    # leave the lyric renderer on its default serif face.
     register_file = getattr(toolkit, "registerTextFontFile", None)
     register_buffer = getattr(toolkit, "registerTextFont", None)
     if callable(register_file):
@@ -242,6 +244,9 @@ def render_musicxml_to_pdf(
         raise RuntimeError(
             f"Verovio could not register {text_font_family!r} from {resolved_font_path}"
         )
+    set_options_result = toolkit.setOptions(options)
+    if set_options_result is False:
+        raise RuntimeError("Verovio rejected the page/font engraving options.")
 
     handle = tempfile.NamedTemporaryFile(
         prefix="scoreflow_font_alias_",
@@ -273,6 +278,13 @@ def render_musicxml_to_pdf(
         svg = toolkit.renderToSVG(page_number)
         if not isinstance(svg, str) or "<svg" not in svg[:2000]:
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
+        svg_root = etree.fromstring(svg.encode("utf-8"))
+        svg_font_families = sorted({
+            family.strip().strip('"\\'')
+            for node in svg_root.iter()
+            for family in (node.get("font-family") or "").split(",")
+            if family.strip()
+        })
         svg_buffer = io.BytesIO()
         # Verovio's abstract page units and SVG's CSS-pixel dimensions are not
         # interchangeable. Force CairoSVG to the requested physical canvas:
@@ -316,6 +328,7 @@ def render_musicxml_to_pdf(
             "pdf_page_height_pt": round(actual_height_pt, 2),
             "pdf_page_width_mm": round(actual_width_mm, 2),
             "pdf_page_height_mm": round(actual_height_mm, 2),
+            "svg_text_font_families": svg_font_families,
             "matches_target_physical_size": True,
         })
 
@@ -363,6 +376,12 @@ def render_musicxml_to_pdf(
         "registered_font_family": registered_font_family,
         "text_font_file": str(resolved_font_path),
         "font_registration_method": font_registration_method,
+        "font_options_applied_after_registration": True,
+        "svg_text_font_families": sorted({
+            family
+            for page in page_reports
+            for family in page.get("svg_text_font_families", [])
+        }),
         "pages": page_reports,
         "principles": [
             "Verovio is explicitly set to breaks=encoded; it does not decide new system/page breaks.",
