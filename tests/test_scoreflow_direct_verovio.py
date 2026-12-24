@@ -1,5 +1,7 @@
 import importlib.util
+from copy import deepcopy
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -14,6 +16,8 @@ from scoreflow_direct_verovio import (
     _font_missing_characters,
     _suppress_mei_semantic_harmonies,
     _musicxml_title_and_composer,
+    _apply_mei_lyric_row_offsets,
+    _apply_mei_system_spacing,
     _pdf_content_verification,
     _extract_svg_lyric_occurrences,
     VEROVIO_TEXT_FONT_ALIAS,
@@ -312,6 +316,37 @@ class DirectVerovioTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 _discover_text_font_file("Noto Sans Condensed", str(font_file.with_name("missing.ttf")))
 
+
+    def test_mei_system_spacing_sets_zero_minimum_for_content_aware_expansion(self):
+        from lxml import etree
+        from scoreflow_direct_verovio import _apply_mei_system_spacing
+
+        mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
+          <music><body><mdiv><score><scoreDef spacing.system="46"/>
+            <section>
+              <scoreDef spacing.system="32"/>
+              <measure n="1"/>
+              <section>
+                <scoreDef spacing.system="22" type="scoreflow-layout"/>
+                <measure n="2"/>
+              </section>
+            </section>
+          </score></mdiv></body></music>
+        </mei>""")
+        report = _apply_mei_system_spacing(mei)
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["system_spacing_mode"], "zero_minimum_auto_expand_to_content_extents")
+        self.assertEqual(report["spacing_system_minimum_mei_units"], 0)
+        self.assertEqual(report["score_defs_updated"], 2, report)
+        self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
+        score_defs = [
+            node for node in mei.iter()
+            if etree.QName(node).localname == "scoreDef"
+        ]
+        self.assertEqual([node.get("spacing.system") for node in score_defs], ["0", "0"])
+        self.assertFalse(any(node.get("type") == "scoreflow-layout" for node in score_defs))
+
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
         and importlib.util.find_spec("cairosvg")
@@ -329,7 +364,7 @@ class DirectVerovioTests(unittest.TestCase):
             report = render_musicxml_to_pdf(
                 source,
                 output,
-                page_width_mm=406.4,
+                page_width_mm=160.0,
                 page_height_mm=228.6,
                 margin_mm=6.35,
                 systems_per_page=1,
@@ -346,7 +381,7 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertTrue(report["musicxml_counts_preserved"])
             self.assertTrue(report["all_pages_match_target_size"])
             for page in report["pages"]:
-                self.assertAlmostEqual(page["pdf_page_width_mm"], 406.4, delta=0.5)
+                self.assertAlmostEqual(page["pdf_page_width_mm"], 160.0, delta=0.5)
                 self.assertAlmostEqual(page["pdf_page_height_mm"], 228.6, delta=0.5)
             self.assertIn(
                 report["font_registration_method"],
@@ -427,6 +462,209 @@ class DirectVerovioTests(unittest.TestCase):
                 node.get("font-family") == normalized_family
                 for node in normalized_tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
+
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
+    def test_renderer_keeps_three_lyric_rows_below_staff_without_vertical_overlap(self):
+        import pymupdf as fitz
+        from lxml import etree
+        from pdf_visual_qa import _staff_system_count
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "three_rows.musicxml"
+            output = Path(td) / "three_rows.pdf"
+            score = XML.replace(
+                '<print new-system="yes" new-page="yes"/>',
+                "",
+                1,
+            ).replace(
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>',
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>'
+                '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
+                '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            from scoreflow_spacing_optimizer import optimize_musicxml_layout
+            optimized = Path(td) / "three_rows.optimized.musicxml"
+            layout_report = optimize_musicxml_layout(
+                source,
+                optimized,
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                target_system_count=1,
+                lyric_font_size_pt=32.95,
+            )
+            self.assertEqual(layout_report["status"], "PASS")
+            report = render_musicxml_to_pdf(
+                optimized, output,
+                page_width_mm=160.0, page_height_mm=228.6,
+                margin_mm=6.35, systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=32.95,
+            )
+            self.assertEqual(report["page_count"], 1)
+            with fitz.open(output) as document:
+                page = document[0]
+                # PyMuPDF may combine multiple tspan nodes from one lyric
+                # baseline into a single text span. Word-level extraction is
+                # the correct unit for checking Vietnamese lyric rows.
+                staff_count, staff_systems = _staff_system_count(page, dpi=144)
+                self.assertEqual(staff_count, 1, staff_systems)
+                words = [
+                    word
+                    for word in page.get_text("words")
+                    if unicodedata.normalize("NFC", str(word[4])).strip() in {"Con", "Gọi", "Đường"}
+                ]
+                by_text = {
+                    unicodedata.normalize("NFC", str(word[4])).strip(): word
+                    for word in words
+                }
+                self.assertEqual(
+                    set(by_text),
+                    {"Con", "Gọi", "Đường"},
+                    {
+                        "pdf_word_texts": [str(word[4]) for word in page.get_text("words")],
+                        "rendered_svg_lyric_text_samples": report.get("rendered_svg_lyric_text_samples"),
+                        "mei_layout_marker_report": report.get("mei_layout_marker_report"),
+                        "lyric_vertical_positioning": layout_report.get("lyric_vertical_positioning"),
+                        "mei_lyric_row_report": report.get("mei_lyric_row_report"),
+                        "mei_system_spacing_report": report.get("mei_system_spacing_report"),
+                    },
+                )
+                staff_bottom_pt = staff_systems[0]["bottom_px"] / 2.0
+                first_lyric_top_pt = float(by_text["Con"][1])
+                self.assertGreaterEqual(
+                    first_lyric_top_pt,
+                    staff_bottom_pt + 2.0,
+                    {
+                        "first_lyric_top_pt": first_lyric_top_pt,
+                        "staff_bottom_pt": staff_bottom_pt,
+                        "mei_lyric_row_report": report.get("mei_lyric_row_report"),
+                    },
+                )
+                baselines = [
+                    (float(by_text[word][1]) + float(by_text[word][3])) / 2.0
+                    for word in ("Con", "Gọi", "Đường")
+                ]
+                gaps = [baselines[1] - baselines[0], baselines[2] - baselines[1]]
+                self.assertTrue(
+                    all(gap >= 44.0 for gap in gaps),
+                    f"Lyric rows are still too close: {gaps}",
+                )
+                optimized_tree = etree.parse(str(optimized))
+                first_lyric_y = float(optimized_tree.xpath(
+                    "string((//*[local-name()='measure' and @number='1']"
+                    "//*[local-name()='lyric' and @number='1'])[1]/@default-y)"
+                ))
+                expected_first_lyric_y = float(
+                    layout_report["lyric_vertical_positioning"][0]["lyric_baselines_tenths"]["1"]
+                )
+                self.assertAlmostEqual(first_lyric_y, expected_first_lyric_y, delta=0.02)
+                self.assertLess(
+                    first_lyric_y, -195.0,
+                    f"First lyric row did not receive the calibrated downward staff-clearance correction: {first_lyric_y}",
+                )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
+    def test_renderer_uses_compact_system_minimum_with_content_aware_spacing(self):
+        import pymupdf as fitz
+        from lxml import etree
+        from pdf_visual_qa import _staff_system_count
+        from scoreflow_spacing_optimizer import optimize_musicxml_layout
+        from scoreflow_direct_verovio import build_verovio_options
+
+        self.assertEqual(
+            build_verovio_options(
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=16.0,
+            )["spacingSystem"],
+            0,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "input.musicxml"
+            optimized = Path(td) / "optimized.musicxml"
+            output = Path(td) / "output.pdf"
+            score = XML.replace(
+                '<print new-system="yes" new-page="yes"/>', "", 1
+            )
+            fixture_root = etree.fromstring(score.encode("utf-8"))
+            fixture_part = next(
+                node for node in fixture_root
+                if etree.QName(node).localname == "part"
+            )
+            fixture_measures = [
+                node for node in fixture_part
+                if etree.QName(node).localname == "measure"
+            ]
+            for offset, fixture_measure in enumerate(fixture_measures, start=5):
+                clone = deepcopy(fixture_measure)
+                clone.set("number", str(offset))
+                fixture_part.append(clone)
+            score = etree.tostring(
+                fixture_root, encoding="unicode", xml_declaration=False
+            )
+            source.write_text(score, encoding="utf-8")
+            layout = optimize_musicxml_layout(
+                source,
+                optimized,
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                target_system_count=2,
+                lyric_font_size_pt=16.0,
+            )
+            self.assertEqual(layout["status"], "PASS")
+            self.assertEqual(layout["page_break_before_systems_1based"], [])
+            self.assertEqual(len(layout["system_starts_1based"]), 2)
+
+            report = render_musicxml_to_pdf(
+                optimized, output,
+                page_width_mm=160.0, page_height_mm=228.6,
+                margin_mm=6.35, systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=16.0,
+            )
+            self.assertEqual(report["page_count"], 1)
+            spacing_report = report.get("mei_system_spacing_report", {})
+            self.assertEqual(spacing_report.get("spacing_system_minimum_mei_units"), 0, spacing_report)
+            self.assertGreater(spacing_report.get("score_defs_updated", 0), 0, spacing_report)
+            with fitz.open(output) as document:
+                count, systems = _staff_system_count(document[0], dpi=144)
+            self.assertEqual(count, 2, {
+                "detected_systems": systems,
+                "spacing_report": spacing_report,
+                "page_report": report.get("pages", [{}])[0],
+            })
+            top_to_top_px = systems[1]["top_px"] - systems[0]["top_px"]
+            self.assertLess(
+                top_to_top_px,
+                144,
+                {
+                    "top_to_top_px": top_to_top_px,
+                    "detected_systems": systems,
+                    "spacing_report": spacing_report,
+                    "svg_system_group_samples": report.get("pages", [{}])[0].get("svg_system_group_samples"),
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

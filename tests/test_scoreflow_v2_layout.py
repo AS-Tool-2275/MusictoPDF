@@ -168,7 +168,7 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         three_verses = _system_distance_for_verses(3, 32.95)
         self.assertGreater(three_verses, one_verse)
         self.assertLess(one_verse, 45.0)
-        self.assertLessEqual(three_verses, 60.0)
+        self.assertLessEqual(three_verses, 75.0)
 
     def test_vertical_page_packing_avoids_orphan_last_system_when_safe(self):
         breaks, distribution, _ = _pack_systems_by_vertical_budget(
@@ -270,6 +270,40 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(len(first_system_layout), 1)
             self.assertEqual(len(second_system_layout), 1)
             self.assertGreater(float(first_system_layout[0].text), float(second_system_layout[0].text))
+
+            default_distance = float(tree.xpath(
+                "string((//*[local-name()='defaults']/*[local-name()='system-layout']/*[local-name()='system-distance'])[1])"
+            ))
+            scaling_mm = float(tree.xpath("string((//*[local-name()='scaling']/*[local-name()='millimeters'])[1])"))
+            scaling_tenths = float(tree.xpath("string((//*[local-name()='scaling']/*[local-name()='tenths'])[1])"))
+            default_distance_mm = default_distance / (scaling_tenths / scaling_mm)
+            self.assertAlmostEqual(
+                default_distance_mm,
+                min(item["system_distance_mm"] for item in distances),
+                delta=0.15,
+            )
+            self.assertAlmostEqual(
+                distances[0]["terminal_height_mm"]
+                - distances[0]["staff_height_mm"],
+                (
+                    distances[0]["baseline_render_correction_pt"]
+                    + distances[0]["clearance_below_lowest_note_pt"]
+                    + distances[0]["lyric_block_height_pt"]
+                ) * 25.4 / 72.0,
+                delta=0.02,
+            )
+            self.assertAlmostEqual(
+                distances[0]["system_pitch_mm"],
+                distances[0]["staff_height_mm"] + distances[0]["system_distance_mm"],
+                delta=0.02,
+            )
+            positions = report["lyric_vertical_positioning"]
+            self.assertGreater(
+                positions[0]["baseline_render_correction_tenths"], 0
+            )
+            self.assertGreater(
+                positions[0]["row_pitch_renderer_correction"], 1.0
+            )
 
     def test_source_typography_profile_increases_lyrics_without_moving_system_breaks(self):
         with tempfile.TemporaryDirectory() as td:
