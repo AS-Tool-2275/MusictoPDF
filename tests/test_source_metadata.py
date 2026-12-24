@@ -5,6 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from source_metadata import _metadata_from_lines, apply_source_metadata_to_musicxml
+from musicxml_qa import _check_schema
 
 
 class SourceMetadataTests(unittest.TestCase):
@@ -36,6 +37,7 @@ class SourceMetadataTests(unittest.TestCase):
     def test_maps_metadata_to_musicxml_without_creating_lyrics(self):
         source_xml = """<?xml version="1.0"?>
 <score-partwise version="4.0">
+  <identification><encoding><software>Existing OMR</software></encoding></identification>
   <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
   <part id="P1"><measure number="1">
     <note><pitch><step>C</step><octave>4</octave></pitch><duration>10080</duration><voice>1</voice><type>quarter</type></note>
@@ -72,6 +74,12 @@ class SourceMetadataTests(unittest.TestCase):
             self.assertEqual(fields["copyright_disclaimer"], metadata["copyright_disclaimer"])
             self.assertEqual(len(tree.xpath("//*[local-name()='lyric']")), 0)
             self.assertTrue(report["metadata_is_separate_from_lyrics"])
+            identification = tree.xpath("//*[local-name()='identification']")[0]
+            child_names = [etree.QName(node).localname for node in identification]
+            self.assertLess(child_names.index("creator"), child_names.index("encoding"))
+            schema = _check_schema(tree)
+            self.assertTrue(schema["checked"], schema)
+            self.assertTrue(schema["valid"], schema)
 
 
 if __name__ == "__main__":
