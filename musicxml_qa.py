@@ -925,15 +925,18 @@ def _validate_measure_cursors(
     for record in records:
         measure_no = record["measure"]
         if record["underfull"]:
-            if measure_no in allowed_partial_measures:
+            if measure_no in allowed_partial_measures or record.get("implicit", False):
                 record["intentional_partial"] = True
+                record["implicit_from_musicxml"] = bool(record.get("implicit", False))
                 partials.append(record)
                 issues.append(
                     {
                         "code": "intentional-partial-measure",
                         "severity": "info",
                         **record,
-                        "message": "Đây là ô nhịp thiếu có chủ ý ở đầu/cuối section; giữ nguyên, không chèn nốt lặng.",
+                        "message": (
+                            "Ô nhịp implicit đã được đánh dấu trong MusicXML hoặc được người dùng cho phép; giữ nguyên, không chèn nốt lặng."
+                        ),
                     }
                 )
             else:
