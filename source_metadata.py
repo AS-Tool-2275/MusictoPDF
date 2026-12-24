@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
-import fitz
+import pymupdf as fitz
 from lxml import etree
 from PIL import Image
 
@@ -29,6 +29,19 @@ _NAME_RE = re.compile(r"^\s*[-*]?\s*(?:name|title|tên\s*bài|tựa\s*đề)\s*[
 _LINK_RE = re.compile(r"^\s*[-*]?\s*(?:link|source|nguồn|website|url)\s*[:：-]\s*(.*)$", re.I)
 _CHANNEL_RE = re.compile(r"^\s*[-*]?\s*(.*?(?:channel|chanel|kênh|youtube|on\s+x|personal).*?)\s*[:：-]\s*(.*)$", re.I)
 _COPYRIGHT_RE = re.compile(r"copyright|disclaimer|license|licence|bản\s*quyền|miễn\s*trừ", re.I)
+_PLACEHOLDER_TITLES = {
+    "interpreted score",
+    "untitled",
+    "unknown",
+    "unknown title",
+    "score",
+    "musicxml score",
+}
+
+
+def _is_placeholder_title(value: str | None) -> bool:
+    return re.sub(r"\s+", " ", (value or "").strip()).casefold() in _PLACEHOLDER_TITLES
+
 
 
 def _normalise_lines(value: str) -> list[str]:
@@ -132,6 +145,8 @@ def _metadata_from_lines(lines: list[dict[str, Any]], document_metadata: dict[st
             title = title[:-4].strip(" .-")
     if not composer:
         composer = (metadata.get("author") or "").strip() or None
+    if _is_placeholder_title(title):
+        title = None
 
     return {
         "title": title or None,
@@ -364,21 +379,42 @@ def apply_source_metadata_to_musicxml(
     title = metadata_report.get("title")
     composer = metadata_report.get("composer")
 
-    if title:
+    updated: list[str] = []
+    if title and not _is_placeholder_title(str(title)):
         work = next((node for node in root if _local(node) == "work"), None)
-        if work is None:
-            work = etree.Element(tag("work"))
-            insert_at = next(
-                (
-                    index for index, node in enumerate(root)
-                    if _local(node) in {"movement-number", "movement-title", "identification", "defaults", "credit", "part-list", "part"}
-                ),
-                len(root),
-            )
-            root.insert(insert_at, work)
-        if not any(_local(node) == "work-title" for node in work):
-            etree.SubElement(work, tag("work-title")).text = str(title)
-            inserted.append("title")
+        work_title = next(
+            (_node for _node in (work or []) if _local(_node) == "work-title"),
+            None,
+        )
+        movement_title = next(
+            (node for node in root if _local(node) == "movement-title"),
+            None,
+        )
+        # Score Reader can emit the generic "Interpreted score" title before
+        # source metadata is attached. Replace that placeholder with the
+        # title OCR found on the source page; preserve meaningful MusicXML titles.
+        if work_title is not None:
+            current_title = (work_title.text or "").strip()
+            if _is_placeholder_title(current_title):
+                work_title.text = str(title)
+                updated.append("title")
+        elif movement_title is not None and _is_placeholder_title(movement_title.text or ""):
+            movement_title.text = str(title)
+            updated.append("title")
+        else:
+            if work is None:
+                work = etree.Element(tag("work"))
+                insert_at = next(
+                    (
+                        index for index, node in enumerate(root)
+                        if _local(node) in {"movement-number", "movement-title", "identification", "defaults", "credit", "part-list", "part"}
+                    ),
+                    len(root),
+                )
+                root.insert(insert_at, work)
+            if not any(_local(node) == "work-title" for node in work):
+                etree.SubElement(work, tag("work-title")).text = str(title)
+                inserted.append("title")
 
     identification = next(
         (node for node in root if _local(node) == "identification"),
@@ -458,6 +494,7 @@ def apply_source_metadata_to_musicxml(
     return {
         "status": "PASS",
         "inserted_fields": inserted,
+        "updated_fields": updated,
         "title": title,
         "composer": composer,
         "metadata_is_separate_from_lyrics": True,
