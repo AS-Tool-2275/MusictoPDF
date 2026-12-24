@@ -685,6 +685,37 @@ class DirectVerovioTests(unittest.TestCase):
                         '<lyric number="4"><syllabic>single</syllabic><text>Đường</text></lyric>',
                         1,
                     )
+                    # Give the staff lines enough horizontal content to remain
+                    # detectable at 144 DPI on wider landscape pages. Only the
+                    # first four measures carry lyric samples; extra measures
+                    # carry notes/rests only and do not alter the lyric test.
+                    fixture_root = etree.fromstring(score.encode("utf-8"))
+                    fixture_part = next(
+                        node for node in fixture_root
+                        if etree.QName(node).localname == "part"
+                    )
+                    fixture_measures = [
+                        node for node in fixture_part
+                        if etree.QName(node).localname == "measure"
+                    ]
+                    next_number = max(int(node.get("number", "0")) for node in fixture_measures) + 1
+                    for cycle in range(2):
+                        for original in fixture_measures:
+                            clone = deepcopy(original)
+                            clone.set("number", str(next_number))
+                            next_number += 1
+                            for child in list(clone):
+                                if etree.QName(child).localname == "print":
+                                    clone.remove(child)
+                            for lyric in list(clone.iter()):
+                                if etree.QName(lyric).localname == "lyric":
+                                    parent = lyric.getparent()
+                                    if parent is not None:
+                                        parent.remove(lyric)
+                            fixture_part.append(clone)
+                    score = etree.tostring(
+                        fixture_root, encoding="unicode", xml_declaration=False
+                    )
                     source.write_text(score, encoding="utf-8")
                     from scoreflow_spacing_optimizer import optimize_musicxml_layout
                     optimized = Path(td) / "multi_verse.optimized.musicxml"
