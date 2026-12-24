@@ -281,7 +281,9 @@ def _musicxml_unresolved_note_types(source: str | Path) -> list[dict[str, Any]]:
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
     root = etree.parse(str(source), parser).getroot()
     issues: list[dict[str, Any]] = []
-    for part_index, part in enumerate(node for node in root if _local(node) == "part", 1):
+    for part_index, part in enumerate(
+        (node for node in root if _local(node) == "part"), 1
+    ):
         for measure_index, measure in enumerate(
             (node for node in part if _local(node) == "measure"), 1
         ):
