@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -212,6 +212,15 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
+
+    def test_chord_width_uses_complete_musicxml_kind_text_once(self):
+        harmony = etree.fromstring(
+            b"""<harmony>
+              <root><root-step>B</root-step><root-alter>-1</root-alter></root>
+              <kind text="Bbmaj7">major-seventh</kind>
+            </harmony>"""
+        )
+        self.assertEqual(_harmony_text(harmony), "Bbmaj7")
 
     def test_optimizer_preserves_existing_rest_count(self):
         with tempfile.TemporaryDirectory() as td:
