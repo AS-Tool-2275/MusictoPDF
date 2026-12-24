@@ -401,6 +401,22 @@ def _pack_systems_by_vertical_budget(
         current_load += distance
     if current_count:
         distribution.append(current_count)
+
+    # Avoid a one-system final page when one system can be moved from the
+    # previous page without exceeding its vertical budget or system cap.
+    if len(distribution) >= 2 and distribution[-1] == 1 and distribution[-2] >= 3:
+        last_page_start = sum(distribution[:-1])
+        moved_system_index = last_page_start - 1
+        last_page_load = sum(float(value) for value in system_distances_mm[last_page_start:])
+        moved_system_load = float(system_distances_mm[moved_system_index])
+        if (
+            distribution[-1] + 1 <= max_systems
+            and last_page_load + moved_system_load <= budget
+        ):
+            distribution[-2] -= 1
+            distribution[-1] += 1
+            breaks[-1] -= 1
+
     return breaks, distribution, round(budget, 2)
 
 

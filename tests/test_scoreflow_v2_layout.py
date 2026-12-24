@@ -170,6 +170,14 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         self.assertLess(one_verse, 45.0)
         self.assertLessEqual(three_verses, 60.0)
 
+    def test_vertical_page_packing_avoids_orphan_last_system_when_safe(self):
+        breaks, distribution, _ = _pack_systems_by_vertical_budget(
+            [58.0, 58.0, 58.0, 58.0],
+            page_height_mm=228.6, margin_mm=6.35, max_systems_per_page=4,
+        )
+        self.assertEqual(breaks, [2])
+        self.assertEqual(distribution, [2, 2])
+
     def test_vertical_page_packing_moves_dense_systems_to_balance_pages(self):
         breaks, distribution, budget = _pack_systems_by_vertical_budget(
             [58.0, 58.0, 58.0, 58.0, 36.0, 36.0, 36.0],
