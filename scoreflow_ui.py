@@ -819,23 +819,9 @@ if run and uploaded:
                     systems if profile == "standard" else
                     (3 if presentation_mode == "projection" else 4)
                 )
-                # Format 2027 uses MusicXML units calibrated to the prior
-                # reference (about 32.95 pt in the resulting 16:9 PDF).
-                # Keep the original scale for A4/Standard profiles.
+                # One physical unit across UI, optimizer and PDF: this value
+                # is the actual lyric size in the resulting PDF, measured in pt.
                 target_lyric_size = (
-                    {
-                        "balanced": 54.0,
-                        "arranger": 48.0,
-                        "projection": 60.0,
-                    }[presentation_mode]
-                    if profile == "2027"
-                    else {
-                        "balanced": 14.0,
-                        "arranger": 12.5,
-                        "projection": 16.0,
-                    }[presentation_mode]
-                )
-                target_lyric_pdf_size_pt = (
                     {
                         "balanced": 32.95,
                         "arranger": 29.5,
@@ -856,10 +842,10 @@ if run and uploaded:
                     # Calibrated from the 2027 reference: four systems/page,
                     # 3 lyric rows, ~33 pt balanced text and ~58 mm system pitch.
                     if target_systems_per_page <= 3:
-                        target_system_distance_mm = 62.0 if target_lyric_size >= 60.0 else 58.0
-                    elif target_lyric_size >= 54.0:
+                        target_system_distance_mm = 62.0 if target_lyric_size >= 36.0 else 58.0
+                    elif target_lyric_size >= 32.5:
                         target_system_distance_mm = 58.0
-                    elif target_lyric_size >= 48.0:
+                    elif target_lyric_size >= 29.0:
                         target_system_distance_mm = 52.0
                     else:
                         target_system_distance_mm = 46.0
@@ -1095,7 +1081,7 @@ if run and uploaded:
                         "--systems-per-page", str(target_systems_per_page),
                         "--text-font-family", lyric_font_source_family,
                         "--normalized-musicxml-out", str(musicxml_out),
-                        "--lyric-font-size-pt", str(target_lyric_pdf_size_pt),
+                        "--lyric-font-size-pt", str(target_lyric_size),
                     ]
                     if lyric_font.strip():
                         cmd += ["--text-font-file", lyric_font.strip()]
