@@ -441,12 +441,12 @@ def optimize_musicxml_layout(
         root, page_width_mm, page_height_mm, margin_mm,
         system_distance_mm, lyric_font_size_pt, lyric_font_family,
     )
-    # Source files may contain CSS-style values such as "14pt", which are
-    # ignored by some engravers. Use numeric MusicXML font sizes consistently.
+    # MusicXML 3.1 defines lyric typography in <defaults><lyric-font>,
+    # not as attributes on each <lyric>. Keep per-lyric elements schema-valid
+    # and use the single defaults rule above for consistent engraving.
     for lyric in (x for x in root.iter() if _local(x) == "lyric"):
-        lyric.set("font-size", f"{lyric_font_size_pt:g}")
-        lyric.set("font-family", lyric_font_family)
-        lyric.set("font-weight", "bold")
+        for attribute in ("font-size", "font-family", "font-weight"):
+            lyric.attrib.pop(attribute, None)
     _clear_layout_flags(root)
 
     page_breaks: list[int] = []
