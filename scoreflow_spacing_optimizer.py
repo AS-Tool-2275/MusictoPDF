@@ -918,6 +918,22 @@ def apply_lyric_typography(
                 start_measure.insert(0, print_node)
             _set_print_system_distance(print_node, distance_mm, scaling_ratio)
 
+    # The global layout is only a fallback; retain the smallest local system
+    # pitch so sparse sections do not inherit the verse's largest distance.
+    default_distance_mm = min(
+        (float(item["system_distance_mm"]) for item in system_distance_report),
+        default=float(system_distance_mm),
+    )
+    _set_page_defaults(
+        root,
+        page_width_mm,
+        page_height_mm,
+        margin_mm,
+        default_distance_mm,
+        lyric_font_size_pt,
+        lyric_font_family,
+    )
+
     after_hash = _signature(root)
     after_breaks = _layout_break_signature(root)
     if before_hash != after_hash:
@@ -938,9 +954,9 @@ def apply_lyric_typography(
         "lyric_elements": lyric_count,
         "lyric_font_family": lyric_font_family,
         "lyric_font_size_pt": lyric_font_size_pt,
-        "system_distance_mm": system_distance_mm,
+        "default_system_distance_mm": default_distance_mm,
         "system_distance_mm_by_system": system_distance_report,
-        "vertical_spacing_mode": "per_system_lyric_verse_count",
+        "vertical_spacing_mode": "per_system_lyric_verse_count_with_compact_global_fallback",
         "music_content_changed": False,
         "source_system_breaks_preserved": True,
         "music_content_hash_before": before_hash,
