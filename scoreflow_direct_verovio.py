@@ -290,7 +290,7 @@ def render_musicxml_to_pdf(
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
         svg_root = etree.fromstring(svg.encode("utf-8"))
         svg_font_families = sorted({
-            family.strip().strip('"\\'')
+            family.strip().strip('"')
             for node in svg_root.iter()
             for family in (node.get("font-family") or "").split(",")
             if family.strip()
