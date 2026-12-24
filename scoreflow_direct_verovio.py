@@ -37,6 +37,17 @@ def _child(node: etree._Element | None, name: str) -> etree._Element | None:
     return next((child for child in node if _local(child) == name), None)
 
 
+def _musicxml_measure_start_print(measure: etree._Element) -> etree._Element | None:
+    """Return a print directive that occurs before the first measure event."""
+    event_names = {"note", "backup", "forward", "direction", "harmony"}
+    for node in measure:
+        if _local(node) in event_names:
+            break
+        if _local(node) == "print":
+            return node
+    return None
+
+
 def _count_musicxml(source: Path) -> dict[str, int]:
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
     root = etree.parse(str(source), parser).getroot()
@@ -680,7 +691,7 @@ def _apply_mei_system_spacing(
     parts = [node for node in music_root if _local(node) == "part"]
     if parts:
         for index, measure in enumerate(node for node in parts[0] if _local(node) == "measure", 1):
-            print_node = _measure_start_print(measure)
+            print_node = _musicxml_measure_start_print(measure)
             if print_node is None or print_node.get("new-system") != "yes":
                 continue
             layout = _child(print_node, "system-layout")
@@ -710,7 +721,7 @@ def _apply_mei_system_spacing(
         existing = [
             node for node in parent
             if _local(node) == "scoreDef"
-            and node.get("data-scoreflow-measure") == measure_number
+            and node.get("type") == "scoreflow-layout"
         ]
         for node in existing:
             parent.remove(node)
@@ -718,7 +729,7 @@ def _apply_mei_system_spacing(
         tag = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
         score_def = etree.Element(tag)
         score_def.set("spacing.system", f"{measure_spacing[measure_number]:.3f}")
-        score_def.set("data-scoreflow-measure", measure_number)
+        score_def.set("type", "scoreflow-layout")
         parent.insert(parent.index(measure), score_def)
         inserted += 1
         if len(samples) < 16:
