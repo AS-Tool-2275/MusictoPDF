@@ -82,8 +82,15 @@ def _render_pages(
 
 
 def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, Any]]:
+    """Read a complete source page once so lyric glyphs are never clipped by lane crops.
+
+    The caller filters these page-coordinate lines into each staff's lyric lane.
+    This is materially more reliable than OCR-ing a narrow crop: in compact
+    systems, Vietnamese accents and the upper halves of letters can sit above
+    the old crop boundary even though their baselines are below it.
+    """
     with tempfile.TemporaryDirectory(prefix="scoreflow_lyrics_") as td:
-        path = Path(td) / "lyric-band.png"
+        path = Path(td) / "source-page.png"
         image.convert("RGB").save(path, format="PNG")
         proc = subprocess.run(
             ["tesseract", str(path), "stdout", "-l", language, "--psm", "6", "tsv"],
@@ -91,7 +98,7 @@ def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, 
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=90,
+            timeout=120,
         )
     if proc.returncode:
         raise RuntimeError(proc.stderr.strip() or "Tesseract Vietnamese OCR failed.")
@@ -115,7 +122,7 @@ def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, 
             confidence = float(cells[positions["conf"]])
             left, top = int(cells[positions["left"]]), int(cells[positions["top"]])
             width, height = int(cells[positions["width"]]), int(cells[positions["height"]])
-        except (ValueError, IndexError):
+        except (ValueError, TypeError, IndexError):
             continue
         if not word or confidence < 18 or width <= 0 or height <= 0:
             continue
@@ -125,8 +132,11 @@ def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, 
             "confidence": confidence,
             "x": (left + width / 2) / image.width,
             "y": (top + height / 2) / image.height,
+            "x_left": left / image.width,
+            "x_right": (left + width) / image.width,
             "left": left,
             "top": top,
+            "width": width,
             "height": height,
         })
     output = []
@@ -139,11 +149,109 @@ def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, 
                 "words": words,
                 "confidence": sum(item["confidence"] for item in words) / len(words),
                 "y": sum(item["y"] for item in words) / len(words),
+                "top": min(item["top"] for item in words),
+                "bottom": max(item["top"] + item["height"] for item in words),
             })
-    # Lyric rows are ordered vertically (verse 1, verse 2, verse 3), not by
-    # the x-coordinate of each row's first word.
     return sorted(output, key=lambda item: (item["y"], item["words"][0]["left"] if item["words"] else 0))
 
+
+_VIETNAMESE_ONSETS = (
+    "ngh", "ng", "gh", "gi", "kh", "ph", "th", "tr", "ch", "nh", "qu",
+    "b", "c", "d", "đ", "g", "h", "k", "l", "m", "n", "p", "q", "r", "s", "t", "v", "x",
+)
+_VIETNAMESE_CODAS = ("ng", "nh", "ch", "c", "m", "n", "p", "t", "")
+_VIETNAMESE_NUCLEI = {
+    "a", "ai", "ao", "au", "ay", "e", "eo", "eu", "i", "ia", "ie", "ieu", "iu",
+    "o", "oa", "oe", "oi", "oo", "u", "ua", "ue", "ui", "uo", "uoi",
+    "uy", "uye", "y", "ye", "yeu",
+}
+_VIETNAMESE_VOWELS = set("aeiouy")
+
+
+def _strip_vietnamese_marks(value: str) -> str:
+    normalized = unicodedata.normalize("NFD", (value or "").casefold().replace("đ", "d"))
+    return "".join(char for char in normalized if unicodedata.category(char) != "Mn")
+
+
+def _is_plausible_vietnamese_syllable(value: str) -> bool:
+    """Reject OCR garbage using Vietnamese syllable structure, not confidence alone."""
+    token = unicodedata.normalize("NFC", (value or "").strip())
+    if not token or not token.isalpha():
+        return False
+    base = _strip_vietnamese_marks(token)
+    if len(base) == 1:
+        return base in _VIETNAMESE_VOWELS
+    onsets = ("",) + tuple(sorted(_VIETNAMESE_ONSETS, key=len, reverse=True))
+    for onset in onsets:
+        if onset and not base.startswith(onset):
+            continue
+        body = base[len(onset):]
+        if not body:
+            continue
+        for coda in _VIETNAMESE_CODAS:
+            if coda and not body.endswith(coda):
+                continue
+            nucleus = body[:-len(coda)] if coda else body
+            if nucleus in _VIETNAMESE_NUCLEI:
+                return True
+    return False
+
+
+def _expand_vietnamese_ocr_word(word: dict[str, Any]) -> list[dict[str, Any]]:
+    """Keep valid syllables; split a fused pair only when Vietnamese phonotactics support it."""
+    token = unicodedata.normalize("NFC", str(word.get("text", "")).strip())
+    if _is_plausible_vietnamese_syllable(token):
+        return [word]
+    if len(token) < 4 or not token.isalpha():
+        return []
+
+    candidates: list[tuple[int, str, str, bool]] = []
+    for split_at in range(2, len(token) - 1):
+        first, second = token[:split_at], token[split_at:]
+        if _is_plausible_vietnamese_syllable(first) and _is_plausible_vietnamese_syllable(second):
+            second_base = _strip_vietnamese_marks(second)
+            starts_with_vowel = bool(second_base) and second_base[0] in _VIETNAMESE_VOWELS
+            candidates.append((split_at, first, second, starts_with_vowel))
+    if not candidates:
+        return []
+    vowel_start = [item for item in candidates if item[3]]
+    if vowel_start:
+        candidates = vowel_start
+    if len(candidates) != 1:
+        return []
+
+    split_at, first, second, _ = candidates[0]
+    left_edge = float(word.get("x_left", float(word.get("x", 0.0))))
+    right_edge = float(word.get("x_right", float(word.get("x", 0.0))))
+    if right_edge <= left_edge:
+        return []
+    ratio = split_at / len(token)
+    split_x = left_edge + (right_edge - left_edge) * ratio
+    confidence = float(word.get("confidence", 0.0))
+    return [
+        {
+            **word,
+            "text": first,
+            "x": (left_edge + split_x) / 2,
+            "x_left": left_edge,
+            "x_right": split_x,
+            "confidence": confidence * 0.98,
+        },
+        {
+            **word,
+            "text": second,
+            "x": (split_x + right_edge) / 2,
+            "x_left": split_x,
+            "x_right": right_edge,
+            "confidence": confidence * 0.98,
+        },
+    ]
+
+
+def _has_unmatched_lyric_between(left_x: float, right_x: float, unmatched_x: Iterable[float]) -> bool:
+    """A missing OCR syllable is not evidence of a melisma extender."""
+    left, right = sorted((float(left_x), float(right_x)))
+    return any(left < float(value) < right for value in unmatched_x)
 
 def _is_chord_line(line: dict[str, Any]) -> bool:
     tokens = [re.sub(r"[^A-Za-z0-9#b♭♯/+\-]", "", word["text"]) for word in line["words"]]
@@ -370,7 +478,7 @@ def _align_words_to_anchors(
                 continue
             if i < n:
                 confidence = float(words[i].get("confidence", 50.0))
-                skip_word = 0.80 + 0.003 * max(0.0, confidence - 50.0)
+                skip_word = 0.38 + 0.002 * max(0.0, confidence - 50.0)
                 update(i + 1, j, base + skip_word, (i, j, "skip_word"))
             if j < m:
                 update(i, j + 1, base + 0.20, (i, j, "skip_anchor"))
@@ -635,7 +743,7 @@ def recover_lyrics_from_source(
     if len(voices) > 1:
         return {
             "engine": "ScoreFlow Vietnamese Lyrics OCR",
-            "version": "2.3.0",
+            "version": "2.4.2",
             "status": "REVIEW",
             "error": "multi_voice_alignment_requires_review",
             "voices_detected": sorted(voices),
@@ -667,6 +775,10 @@ def recover_lyrics_from_source(
             continue
         systems = _systems(regions)
         lyric_lanes = _lyric_lanes_for_systems(image, systems)
+        # Run OCR once on the untouched full page; each system then filters
+        # these page-coordinate boxes into its own lyric lane. Never OCR a
+        # short crop that can cut Vietnamese accents or letter tops.
+        page_ocr_lines = _ocr_lines(image, language)
         anchors_by_measure, anchor_issues = _match_notes(score, offset, measures)
         page_systems = []
         page_unresolved = 0
@@ -683,8 +795,10 @@ def recover_lyrics_from_source(
                 continue
             crop_top = int(lane["top"])
             crop_bottom = int(lane["bottom"])
-            crop_height = crop_bottom - crop_top
-            lines = _ocr_lines(image.crop((0, crop_top, image.width, crop_bottom)), language)
+            lines = [
+                line for line in page_ocr_lines
+                if crop_top <= float(line.get("y", 0.0)) * image.height <= crop_bottom
+            ]
             # The section marker may be printed alone on its own line and fail
             # the lyric-line word-count filter. Preserve it as section metadata.
             if any(_SECTION_MARKER.match(line["text"].strip()) for line in lines):
@@ -698,18 +812,12 @@ def recover_lyrics_from_source(
             # number in later systems even when the printed 1./2./3. marker
             # appears only at the beginning of the stanza.
             for line in lyric_lines:
-                line["y_page"] = (crop_top + line.get("y", 0.0) * crop_height) / image.height
+                line["y_page"] = float(line.get("y", 0.0))
                 line["row_offset_spaces"] = (
                     line["y_page"] * image.height - lane["staff_bottom"]
                 ) / max(1.0, lane["spacing"])
-                line["words"] = [
-                    {
-                        **word,
-                        "x": word["x"],
-                        "y": (crop_top + word.get("y", 0.0) * crop_height) / image.height,
-                    }
-                    for word in line["words"]
-                ]
+                # Word x/y coordinates are already normalized to the complete
+                # source page by _ocr_lines().
             anchors = [];
             measure_numbers = [offset + index + 1 for index in system["measure_indices"]]
             for local_index in system["measure_indices"]:
@@ -752,15 +860,30 @@ def recover_lyrics_from_source(
                     verse = 1
                     verse_row_offsets.setdefault(verse, row_offset)
 
-                words = list(line["words"])
-                if words and re.fullmatch(r"\d{1,2}[.)]?", words[0]["text"]):
-                    words.pop(0)
-                if chorus_marker and words and re.match(r"^(?:ĐK|D\.?K\.?)", words[0]["text"], re.I):
-                    words.pop(0)
-                words = sorted(words, key=lambda item: item["x"])
+                raw_words = list(line["words"])
+                if raw_words and re.fullmatch(r"\d{1,2}[.)]?", raw_words[0]["text"]):
+                    raw_words.pop(0)
+                if chorus_marker and raw_words and re.match(r"^(?:ĐK|D\.?K\.?)", raw_words[0]["text"], re.I):
+                    raw_words.pop(0)
+                raw_words = sorted(raw_words, key=lambda item: item["x"])
+
+                words: list[dict[str, Any]] = []
+                invalid_words: list[dict[str, Any]] = []
+                for raw_word in raw_words:
+                    expanded = _expand_vietnamese_ocr_word(raw_word)
+                    if expanded:
+                        words.extend(expanded)
+                    else:
+                        invalid_words.append(raw_word)
+                words.sort(key=lambda item: item["x"])
                 alignable_words = [
                     word for word in words
                     if float(word.get("confidence", 0.0)) >= min_confidence
+                    and _is_plausible_vietnamese_syllable(word["text"])
+                ]
+                low_confidence_words = [
+                    word for word in words
+                    if float(word.get("confidence", 0.0)) < min_confidence
                 ]
                 pairs, skipped_indices = _align_words_to_anchors(
                     alignable_words,
@@ -768,14 +891,11 @@ def recover_lyrics_from_source(
                     max_alignment_distance,
                 )
                 matched_word_indices = {word_index for word_index, _ in pairs}
-                unaligned = [
-                    word["text"] for word in words
-                    if float(word.get("confidence", 0.0)) < min_confidence
+                unaligned_words = invalid_words + low_confidence_words + [
+                    alignable_words[index] for index in skipped_indices
                 ]
-                unaligned.extend(
-                    alignable_words[index]["text"]
-                    for index in skipped_indices
-                )
+                unaligned = [word["text"] for word in unaligned_words]
+                unmatched_word_positions = [float(word["x"]) for word in unaligned_words]
                 matches = []
                 matched_anchors = []
                 for word_index, anchor_index in pairs:
@@ -794,6 +914,7 @@ def recover_lyrics_from_source(
                         existing_text = _text(_child(existing_lyric, "text"))
                         if unicodedata.normalize("NFC", existing_text) != unicodedata.normalize("NFC", word["text"]):
                             unaligned.append(word["text"])
+                            unmatched_word_positions.append(float(word["x"]))
                             continue
                     else:
                         if not _append_lyric(anchor["note"], word["text"], verse):
@@ -811,6 +932,7 @@ def recover_lyrics_from_source(
                         "anchor_index": anchor_index,
                         "anchor": anchor,
                         "word": word["text"],
+                        "word_x": float(word["x"]),
                     })
                     # Each verse row is aligned independently to the same
                     # ordered note anchors; this produces stacked MusicXML
@@ -823,6 +945,13 @@ def recover_lyrics_from_source(
                 for left_match, right_match in zip(matched_anchors, matched_anchors[1:]):
                     left_index = left_match["anchor_index"]
                     right_index = right_match["anchor_index"]
+                    # Never infer a melisma across an OCR word that was rejected
+                    # or could not be aligned. A missed syllable is not a lyric
+                    # extender; only an otherwise empty note gap is eligible.
+                    if _has_unmatched_lyric_between(
+                        left_match["word_x"], right_match["word_x"], unmatched_word_positions
+                    ):
+                        continue
                     if right_index > left_index + 1:
                         start_note = left_match["anchor"]["note"]
                         end_note = right_match["anchor"]["note"]
@@ -842,7 +971,7 @@ def recover_lyrics_from_source(
                 unresolved.extend({"page": page_number, "system": system_index + 1, "verse": verse, "word": value} for value in unaligned)
                 system_result["lines"].append({
                     "verse": verse, "text": raw, "row_offset_staff_spaces": round(row_offset, 2),
-                    "words_detected": len(line["words"]), "words_aligned": len(matches), "words_unaligned": unaligned,
+                    "words_detected": len(raw_words), "words_aligned": len(matches), "words_unaligned": unaligned,
                     "confidence": round(line["confidence"], 1),
                 })
             page_systems.append(system_result)
