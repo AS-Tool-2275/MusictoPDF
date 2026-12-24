@@ -121,7 +121,7 @@ def _visible_harmony_symbol(harmony: etree._Element) -> str | None:
         return parse_chord_symbol(custom)["symbol"]
 
     step = (_child(root, "root-step").text or "").strip() if _child(root, "root-step") is not None else ""
-    if step not in "ABCDEFG":
+    if not step or step not in "ABCDEFG":
         return None
     alter_node = _child(root, "root-alter")
     try:
@@ -192,7 +192,7 @@ def _add_visible_chord_direction(
     direction_type = etree.SubElement(direction, tag("direction-type"))
     words = etree.SubElement(direction_type, tag("words"))
     words.set("font-family", "Noto Sans")
-    words.set("font-size", "11")
+    words.set("font-size", "18")
     words.set("font-weight", "bold")
     words.text = symbol
     etree.SubElement(direction, tag("staff")).text = str(staff)
@@ -229,6 +229,7 @@ def add_harmony_to_measure(
 
     kind = etree.SubElement(harmony, tag("kind"))
     kind.text = chord["kind"]
+    kind.set("text", chord["symbol"])
 
     if chord.get("bass_step"):
         bass = etree.SubElement(harmony, tag("bass"))
@@ -244,6 +245,40 @@ def add_harmony_to_measure(
     return True
 
 
+def normalize_musicxml_chord_display(
+    input_musicxml: str | Path,
+    output_musicxml: str | Path,
+) -> dict[str, Any]:
+    """Make uploaded MusicXML chord labels visible as Unicode-safe text.
+
+    Semantic <harmony> is retained for editors/MIDI; its renderer output is
+    suppressed to avoid duplicated root/quality text. A regular-text
+    <direction><words> label is created once per harmony.
+    """
+    source = Path(input_musicxml)
+    target = Path(output_musicxml)
+    tree = etree.parse(
+        str(source),
+        etree.XMLParser(resolve_entities=False, no_network=True),
+    )
+    root = tree.getroot()
+    before = sum(1 for node in root.iter() if _local(node) == "harmony")
+    added = normalize_harmony_for_unicode_display(root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    after = sum(1 for node in root.iter() if _local(node) == "harmony")
+    return {
+        "engine": "ScoreFlow Unicode Chord Display",
+        "status": "PASS",
+        "input_file": source.name,
+        "output_file": target.name,
+        "semantic_harmonies": before,
+        "visible_text_labels_added": added,
+        "semantic_harmonies_preserved": before == after,
+        "display": "Noto Sans bold text using ASCII-safe chord symbols",
+    }
+
+
 def normalize_harmony_for_unicode_display(root: etree._Element) -> int:
     """Render every structured harmony through standard text, including OMR harmonies."""
     changed = 0
@@ -255,7 +290,9 @@ def normalize_harmony_for_unicode_display(root: etree._Element) -> int:
             harmony.set("print-object", "no")
             kind = _child(harmony, "kind")
             if kind is not None:
-                kind.attrib.pop("text", None)
+                # Keep the textual chord symbol on hidden semantic harmony so
+                # the spacing optimizer measures the label, not an enum name.
+                kind.set("text", symbol)
             if _add_visible_chord_direction(measure, symbol):
                 changed += 1
     return changed
