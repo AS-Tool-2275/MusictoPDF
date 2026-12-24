@@ -82,6 +82,7 @@ def build_verovio_options(
         "mmOutput": True,
         "svgViewBox": True,
         "svgFormatRaw": True,
+        "svgTextEmbedFont": True,
         "scale": 100,
         "lyricWordSpace": 1.6,
         "lyricHeightFactor": 1.15,
@@ -254,6 +255,10 @@ def render_musicxml_to_pdf(
         raise RuntimeError(
             f"Verovio could not register {text_font_family!r} from {resolved_font_path}"
         )
+    # The alias passed at registration may resolve to a different canonical
+    # family (for example, the installed Liberation Sans Narrow face). Use
+    # the exact canonical family returned by Verovio everywhere downstream.
+    options["fontText"] = registered_font_family
     set_options_result = toolkit.setOptions(options)
     if set_options_result is False:
         raise RuntimeError("Verovio rejected the page/font engraving options.")
@@ -266,7 +271,7 @@ def render_musicxml_to_pdf(
     )
     normalized_musicxml_path = Path(handle.name)
     handle.close()
-    _apply_musicxml_lyric_font_family(source, normalized_musicxml_path, text_font_family)
+    _apply_musicxml_lyric_font_family(source, normalized_musicxml_path, registered_font_family)
     normalized_counts = _count_musicxml(normalized_musicxml_path)
     if normalized_counts != before_counts:
         normalized_musicxml_path.unlink(missing_ok=True)
@@ -295,6 +300,18 @@ def render_musicxml_to_pdf(
             for family in (node.get("font-family") or "").split(",")
             if family.strip()
         })
+        canonical_font_key = "".join(
+            char for char in registered_font_family.casefold() if char.isalnum()
+        )
+        svg_font_keys = {
+            "".join(char for char in family.casefold() if char.isalnum())
+            for family in svg_font_families
+        }
+        if canonical_font_key and canonical_font_key not in svg_font_keys:
+            raise RuntimeError(
+                "Verovio did not apply the registered Unicode text font. "
+                f"Expected {registered_font_family!r}; SVG reports {svg_font_families!r}."
+            )
         svg_buffer = io.BytesIO()
         # Verovio's abstract page units and SVG's CSS-pixel dimensions are not
         # interchangeable. Force CairoSVG to the requested physical canvas:
@@ -387,6 +404,7 @@ def render_musicxml_to_pdf(
         "text_font_file": str(resolved_font_path),
         "font_registration_method": font_registration_method,
         "font_options_applied_after_registration": True,
+        "svg_text_font_embedded": True,
         "svg_text_font_families": sorted({
             family
             for page in page_reports
