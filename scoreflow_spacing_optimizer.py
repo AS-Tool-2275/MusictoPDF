@@ -476,6 +476,59 @@ def apply_lyric_typography(
             text_node.set("font-weight", "bold")
             text_node.set("font-size", f"{lyric_font_size_pt:g}")
 
+    # Keep source system/page starts, but make vertical pitch responsive to
+    # the number of lyric verses in each already-defined system.
+    parts = [node for node in root if _local(node) == "part"]
+    measures_by_part = [
+        [node for node in part if _local(node) == "measure"]
+        for part in parts
+    ]
+    first_part_measures = measures_by_part[0] if measures_by_part else []
+    system_starts = [0] if first_part_measures else []
+    for index, measure in enumerate(first_part_measures[1:], 1):
+        print_node = _measure_start_print(measure)
+        if print_node is not None and print_node.get("new-system") == "yes":
+            system_starts.append(index)
+
+    scaling = _child(_child(root, "defaults"), "scaling")
+    scaling_mm = float(_text(_child(scaling, "millimeters"), "7"))
+    scaling_tenths = float(_text(_child(scaling, "tenths"), "40"))
+    scaling_ratio = scaling_tenths / scaling_mm if scaling_mm else 40.0 / 7.0
+    system_distance_report: list[dict[str, Any]] = []
+    for system_no, start in enumerate(system_starts):
+        end = (
+            system_starts[system_no + 1]
+            if system_no + 1 < len(system_starts)
+            else len(first_part_measures)
+        )
+        verse_numbers: set[str] = set()
+        for part_measures in measures_by_part:
+            for measure in part_measures[start:end]:
+                for note in _children(measure, "note"):
+                    for lyric in _children(note, "lyric"):
+                        if _text(_child(lyric, "text")):
+                            verse_numbers.add(lyric.get("number", "1"))
+        distance_mm = _system_distance_for_verses(
+            len(verse_numbers), lyric_font_size_pt
+        )
+        system_distance_report.append({
+            "system": system_no + 1,
+            "first_measure": start + 1,
+            "last_measure": end,
+            "lyric_verse_rows": len(verse_numbers),
+            "system_distance_mm": distance_mm,
+        })
+        for part_measures in measures_by_part:
+            start_measure = part_measures[start]
+            print_node = _measure_start_print(start_measure)
+            if print_node is None:
+                namespace = etree.QName(start_measure).namespace
+                print_node = etree.Element(
+                    f"{{{namespace}}}print" if namespace else "print"
+                )
+                start_measure.insert(0, print_node)
+            _set_print_system_distance(print_node, distance_mm, scaling_ratio)
+
     after_hash = _signature(root)
     after_breaks = _layout_break_signature(root)
     if before_hash != after_hash:
@@ -713,6 +766,8 @@ def optimize_musicxml_layout(
         "lyric_font_size_unit": "numeric MusicXML font size, no CSS suffix",
         "chord_font_size_pt": chord_font_size_pt,
         "system_distance_mm": system_distance_mm,
+        "system_distance_mm_by_system": system_distance_report,
+        "vertical_spacing_mode": "per_system_lyric_verse_count",
         "target_system_count_relaxed": relaxed,
         "music_content_hash_before": before_hash,
         "music_content_hash_after": after_hash,
