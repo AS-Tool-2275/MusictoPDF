@@ -264,16 +264,18 @@ def render_musicxml_to_pdf(
     options["fontText"] = registered_font_family
     # The Python Verovio binding requires a JSON-serialized options object.
     # Passing a Python dict can leave the toolkit on defaults (Tinos/serif).
-    serialized_options = json.dumps(options, ensure_ascii=False)
-    set_options_result = toolkit.setOptions(serialized_options)
+    # The pinned Python binding accepts a Python dict and serializes it
+    # internally. Passing a JSON string here would serialize a string literal,
+    # not an options object, and Verovio would reject the whole configuration.
+    set_options_result = toolkit.setOptions(options)
     if set_options_result is False:
-        # Probe each setting separately so the failure points to a concrete
-        # unsupported key/value instead of silently keeping Verovio defaults.
+        # Probe each setting as a one-key dictionary to identify an unsupported
+        # name/value without silently reverting the renderer to default layout.
         individual_results: dict[str, Any] = {}
         for option_name, option_value in options.items():
             try:
                 individual_results[option_name] = toolkit.setOptions(
-                    json.dumps({option_name: option_value}, ensure_ascii=False)
+                    {option_name: option_value}
                 )
             except Exception as option_exc:
                 individual_results[option_name] = (
@@ -284,10 +286,12 @@ def render_musicxml_to_pdf(
             for name, result in individual_results.items()
             if result is False or isinstance(result, str)
         }
+        available_options = toolkit.getAvailableOptions()
         raise RuntimeError(
             "Verovio rejected the combined engraving options. "
             f"Individually rejected options: {rejected!r}; "
-            "check the pinned Verovio toolkit contract."
+            f"available options snapshot: {available_options!r}; "
+            f"toolkit log: {toolkit.getLog()!r}"
         )
 
     persistent_normalized_path = (
