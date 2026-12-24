@@ -351,6 +351,94 @@ def _set_page_defaults(
     defaults.append(lyric_font)
 
 
+
+def _layout_break_signature(root: etree._Element) -> list[tuple[str, str, str]]:
+    """Capture explicit system/page starts so typography-only changes cannot reflow."""
+    signature = []
+    for measure in (node for node in root.iter() if _local(node) == "measure"):
+        print_node = _measure_start_print(measure)
+        signature.append((
+            measure.get("number", ""),
+            print_node.get("new-system", "") if print_node is not None else "",
+            print_node.get("new-page", "") if print_node is not None else "",
+        ))
+    return signature
+
+
+def apply_lyric_typography(
+    input_musicxml: str | Path,
+    output_musicxml: str | Path,
+    *,
+    page_width_mm: float = 406.4,
+    page_height_mm: float = 228.6,
+    margin_mm: float = 6.35,
+    system_distance_mm: float = 52.0,
+    lyric_font_size_pt: float = 40.0,
+    lyric_font_family: str = "Noto Sans Condensed",
+) -> dict[str, Any]:
+    """Apply the 2027 typography profile without changing source system breaks.
+
+    This is the source-layout path: it applies page defaults and the Unicode
+    lyric face, but it never recalculates measure/system boundaries.
+    """
+    source, target = Path(input_musicxml), Path(output_musicxml)
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    tree = etree.parse(str(source), parser)
+    root = tree.getroot()
+    if _local(root) != "score-partwise":
+        raise ValueError("Chỉ hỗ trợ MusicXML score-partwise.")
+    before_hash = _signature(root)
+    before_breaks = _layout_break_signature(root)
+    part_count = sum(1 for node in root if _local(node) == "part")
+    measure_count = sum(
+        1 for part in root if _local(part) == "part"
+        for measure in part if _local(measure) == "measure"
+    )
+    lyric_count = sum(1 for node in root.iter() if _local(node) == "lyric")
+
+    _set_page_defaults(
+        root,
+        page_width_mm,
+        page_height_mm,
+        margin_mm,
+        system_distance_mm,
+        lyric_font_size_pt,
+        lyric_font_family,
+    )
+    # MusicXML 3.1 stores lyric typography in <defaults><lyric-font>; individual
+    # <lyric> elements must not carry unsupported font-family/size/weight attrs.
+    for lyric in (node for node in root.iter() if _local(node) == "lyric"):
+        for attribute in ("font-size", "font-family", "font-weight"):
+            lyric.attrib.pop(attribute, None)
+
+    after_hash = _signature(root)
+    after_breaks = _layout_break_signature(root)
+    if before_hash != after_hash:
+        raise RuntimeError("Typography-only pass changed the musical event signature.")
+    if before_breaks != after_breaks:
+        raise RuntimeError("Typography-only pass changed source system/page breaks.")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    return {
+        "engine": "ScoreFlow Lyric Typography Profile",
+        "version": "1.0.0",
+        "status": "PASS",
+        "input_file": source.name,
+        "output_file": target.name,
+        "parts": part_count,
+        "measures": measure_count,
+        "lyric_elements": lyric_count,
+        "lyric_font_family": lyric_font_family,
+        "lyric_font_size_pt": lyric_font_size_pt,
+        "system_distance_mm": system_distance_mm,
+        "music_content_changed": False,
+        "source_system_breaks_preserved": True,
+        "music_content_hash_before": before_hash,
+        "music_content_hash_after": after_hash,
+    }
+
+
 def optimize_musicxml_layout(
     input_musicxml: str | Path,
     output_musicxml: str | Path,
