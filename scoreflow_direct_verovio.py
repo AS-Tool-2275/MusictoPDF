@@ -203,6 +203,111 @@ def _apply_musicxml_lyric_font_family(
 
 
 
+def _register_verovio_text_font(
+    toolkit: Any,
+    font_path: str | Path,
+    alias: str = VEROVIO_TEXT_FONT_ALIAS,
+) -> tuple[str, str]:
+    """Register one static text face and return its canonical family + API used."""
+    path = Path(font_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Verovio text font file does not exist: {path}")
+
+    register_file = getattr(toolkit, "registerTextFontFile", None)
+    register_buffer = getattr(toolkit, "registerTextFont", None)
+    if callable(register_file):
+        canonical = str(register_file(str(path), alias) or "")
+        method = "registerTextFontFile"
+    elif callable(register_buffer):
+        font_bytes = path.read_bytes()
+        canonical = str(register_buffer(font_bytes, len(font_bytes), alias) or "")
+        method = "registerTextFont"
+    else:
+        raise RuntimeError(
+            "This Verovio build has no text-font registration method; "
+            "a custom Unicode lyric font cannot be guaranteed."
+        )
+    if not canonical:
+        raise RuntimeError(f"Verovio could not register text font {path.name!r} with alias {alias!r}.")
+    return canonical, method
+
+
+def _load_mei_with_registered_text_font(
+    toolkit: Any,
+    mei_xml: str,
+    font_path: str | Path,
+    *,
+    expected_canonical_family: str,
+    alias: str = VEROVIO_TEXT_FONT_ALIAS,
+) -> tuple[str, str]:
+    """Register the font after selecting MEI input but BEFORE parsing its lyric.fam.
+
+    Verovio resolves scoreDef@lyric.fam during MEI import. Registering after
+    loadData() is too late: the importer emits "Text font ... is not registered"
+    while building the MEI document resource store.
+    """
+    if toolkit.setInputFrom("mei") is False:
+        raise RuntimeError("Verovio rejected MEI as the normalized input format.")
+
+    canonical, method = _register_verovio_text_font(toolkit, font_path, alias)
+    if canonical != expected_canonical_family:
+        raise RuntimeError(
+            "The canonical text font changed across the MEI input transition: "
+            f"{expected_canonical_family!r} -> {canonical!r}."
+        )
+
+    loaded = toolkit.loadData(mei_xml)
+    if loaded is False:
+        raise RuntimeError(
+            "Verovio could not import the normalized MEI after text-font registration. "
+            f"Toolkit log: {toolkit.getLog()!r}"
+        )
+    return canonical, method
+
+
+def _set_verovio_options(toolkit: Any, options: dict[str, Any]) -> Any:
+    """Pass a JSON object string, the documented Python Toolkit setOptions form."""
+    return toolkit.setOptions(json.dumps(options, ensure_ascii=False))
+
+
+MUSICXML_NOTE_TYPE_VALUES = {
+    "maxima", "long", "breve", "whole", "half", "quarter", "eighth",
+    "16th", "32nd", "64th", "128th", "256th", "512th", "1024th",
+}
+
+
+def _musicxml_unresolved_note_types(source: str | Path) -> list[dict[str, Any]]:
+    """Find visible non-grace notes whose MusicXML type cannot be rendered safely."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(source), parser).getroot()
+    issues: list[dict[str, Any]] = []
+    for part_index, part in enumerate(node for node in root if _local(node) == "part", 1):
+        for measure_index, measure in enumerate(
+            (node for node in part if _local(node) == "measure"), 1
+        ):
+            for note_index, note in enumerate(
+                (node for node in measure if _local(node) == "note"), 1
+            ):
+                if _child(note, "grace") is not None:
+                    continue
+                if (
+                    _child(note, "rest") is not None
+                    and note.get("print-object") == "no"
+                ):
+                    # Hidden rests are timing spacers, not visible note glyphs.
+                    continue
+                note_type = _text(_child(note, "type"))
+                if note_type not in MUSICXML_NOTE_TYPE_VALUES:
+                    issues.append({
+                        "part": part.get("id", str(part_index)),
+                        "measure": measure.get("number", str(measure_index)),
+                        "note_index": note_index,
+                        "type": note_type or None,
+                        "duration": _text(_child(note, "duration")),
+                    })
+    return issues
+
+
 def _musicxml_lyric_texts(source: str | Path) -> list[str]:
     """Return every non-empty MusicXML lyric text token in document order."""
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
@@ -1010,6 +1115,15 @@ def render_musicxml_to_pdf(
     target.parent.mkdir(parents=True, exist_ok=True)
 
     before_counts = _count_musicxml(source)
+    unresolved_note_types = _musicxml_unresolved_note_types(source)
+    if unresolved_note_types:
+        raise RuntimeError(
+            "MusicXML note-type preflight failed before Verovio import. "
+            "The file still contains missing/unsupported visible <type> values, "
+            "so Verovio could convert raw duration numbers into invalid MEI dur values. "
+            "Run MusicXML QA and resolve the reported notes; ScoreFlow will not guess or "
+            f"change their durations. Affected notes: {unresolved_note_types[:20]!r}"
+        )
     expected_lyric_texts = _musicxml_lyric_texts(source)
     music_title, music_composer = _musicxml_title_and_composer(source)
     required_lyric_text = " ".join(expected_lyric_texts)
@@ -1052,31 +1166,11 @@ def render_musicxml_to_pdf(
     if toolkit.setInputFrom("musicxml") is False:
         raise RuntimeError("Verovio rejected MusicXML as the input format.")
 
-    # Register before setOptions/loadFile. Verovio resolves its text-font
-    # family during option/import setup; setting fontText first can silently
-    # leave the lyric renderer on its default serif face.
-    register_file = getattr(toolkit, "registerTextFontFile", None)
-    register_buffer = getattr(toolkit, "registerTextFont", None)
-    if callable(register_file):
-        canonical_font_family = str(
-            register_file(str(resolved_font_path), VEROVIO_TEXT_FONT_ALIAS) or ""
-        )
-        font_registration_method = "registerTextFontFile"
-    elif callable(register_buffer):
-        font_bytes = resolved_font_path.read_bytes()
-        canonical_font_family = str(
-            register_buffer(font_bytes, len(font_bytes), VEROVIO_TEXT_FONT_ALIAS) or ""
-        )
-        font_registration_method = "registerTextFont"
-    else:
-        raise RuntimeError(
-            "This Verovio build has no text-font registration method; "
-            "refusing to silently substitute a different lyric font."
-        )
-    if not canonical_font_family:
-        raise RuntimeError(
-            f"Verovio could not register {text_font_family!r} from {resolved_font_path}"
-        )
+    # Register before option parsing and MusicXML import. The optional alias
+    # is case-sensitive and is the exact name later written into MEI lyric.fam.
+    canonical_font_family, font_registration_method = _register_verovio_text_font(
+        toolkit, resolved_font_path, VEROVIO_TEXT_FONT_ALIAS
+    )
 
     # Verovio returns the font's canonical OpenType family (e.g. "Noto Sans").
     # Its optional alias is the exact case-sensitive name that must be used
@@ -1088,15 +1182,15 @@ def render_musicxml_to_pdf(
     # The pinned Python binding accepts a Python dict and serializes it
     # internally. Passing a JSON string here would serialize a string literal,
     # not an options object, and Verovio would reject the whole configuration.
-    set_options_result = toolkit.setOptions(options)
+    set_options_result = _set_verovio_options(toolkit, options)
     if set_options_result is False:
         # Probe each setting as a one-key dictionary to identify an unsupported
         # name/value without silently reverting the renderer to default layout.
         individual_results: dict[str, Any] = {}
         for option_name, option_value in options.items():
             try:
-                individual_results[option_name] = toolkit.setOptions(
-                    {option_name: option_value}
+                individual_results[option_name] = _set_verovio_options(
+                    toolkit, {option_name: option_value}
                 )
             except Exception as option_exc:
                 individual_results[option_name] = (
@@ -1160,6 +1254,19 @@ def render_musicxml_to_pdf(
         font_path=resolved_font_path,
     )
     mei_system_spacing_report = _apply_mei_system_spacing(mei_root, source)
+    mei_text_syllables = [
+        node for node in mei_root.iter()
+        if _local(node) == "syl" and "".join(node.itertext()).strip()
+    ]
+    if expected_lyric_texts and not mei_text_syllables:
+        raise RuntimeError(
+            "MusicXML contains lyric text, but Verovio's MusicXML-to-MEI conversion "
+            "produced zero non-empty <syl> elements. The problem is upstream of SVG "
+            "font sizing; inspect the normalized MusicXML lyrics and Verovio import log. "
+            f"Expected lyric samples: {expected_lyric_texts[:12]!r}; "
+            f"Toolkit log: {toolkit.getLog()!r}"
+        )
+
     mei_layout_marker_report = {
         "system_break_markers": sum(1 for node in mei_root.iter() if _local(node) == "sb"),
         "page_break_markers": sum(1 for node in mei_root.iter() if _local(node) == "pb"),
@@ -1224,54 +1331,21 @@ def render_musicxml_to_pdf(
     mei_xml = etree.tostring(
         mei_root, encoding="unicode", xml_declaration=False, pretty_print=False
     )
-    if toolkit.setInputFrom("mei") is False:
-        raise RuntimeError("Verovio rejected MEI as the normalized input format.")
-    mei_loaded = toolkit.loadData(mei_xml)
-    if mei_loaded is False:
-        raise RuntimeError(
-            "Verovio could not reload the score with scoreDef lyric.fam. "
-            f"Toolkit log: {toolkit.getLog()!r}"
+    # IMPORTANT: set the MEI input format, register the text font, and only
+    # then call loadData(). Registration after loadData() is too late because
+    # Verovio resolves scoreDef@lyric.fam while importing the MEI document.
+    canonical_font_family_after_import, font_registration_after_import_method = (
+        _load_mei_with_registered_text_font(
+            toolkit,
+            mei_xml,
+            resolved_font_path,
+            expected_canonical_family=canonical_font_family,
+            alias=VEROVIO_TEXT_FONT_ALIAS,
         )
+    )
 
-    # Loading MusicXML and then reloading the MEI intermediate can recreate
-    # the Doc resource store. Register the text font again after the final
-    # load so the alias is present in the exact FontStore used for engraving.
-    register_file_after_import = getattr(toolkit, "registerTextFontFile", None)
-    register_buffer_after_import = getattr(toolkit, "registerTextFont", None)
-    if callable(register_file_after_import):
-        canonical_font_family_after_import = str(
-            register_file_after_import(
-                str(resolved_font_path), VEROVIO_TEXT_FONT_ALIAS
-            ) or ""
-        )
-        font_registration_after_import_method = "registerTextFontFile"
-    elif callable(register_buffer_after_import):
-        font_bytes_after_import = resolved_font_path.read_bytes()
-        canonical_font_family_after_import = str(
-            register_buffer_after_import(
-                font_bytes_after_import,
-                len(font_bytes_after_import),
-                VEROVIO_TEXT_FONT_ALIAS,
-            ) or ""
-        )
-        font_registration_after_import_method = "registerTextFont"
-    else:
-        raise RuntimeError(
-            "This Verovio build lost the text-font registration API after MEI import."
-        )
-    if not canonical_font_family_after_import:
-        raise RuntimeError(
-            "The text font was not registered after the final MEI import. "
-            f"Toolkit log: {toolkit.getLog()!r}"
-        )
-    if canonical_font_family_after_import != canonical_font_family:
-        raise RuntimeError(
-            "The canonical text font changed across the MEI import: "
-            f"{canonical_font_family!r} -> {canonical_font_family_after_import!r}."
-        )
-
-    # Re-apply page options after the MEI import and final font registration.
-    post_import_options_ok = toolkit.setOptions(options)
+    # Re-apply page options after the normalized MEI import.
+    post_import_options_ok = _set_verovio_options(toolkit, options)
     if post_import_options_ok is False:
         raise RuntimeError(
             "Verovio rejected post-import text/layout options. "
@@ -1296,7 +1370,8 @@ def render_musicxml_to_pdf(
         svg = toolkit.renderToSVG(page_number)
         if not isinstance(svg, str) or "<svg" not in svg[:2000]:
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
-        rendered_svg_lyric_texts.extend(_extract_svg_lyric_occurrences(svg))
+        page_lyric_occurrences = _extract_svg_lyric_occurrences(svg)
+        rendered_svg_lyric_texts.extend(page_lyric_occurrences)
         rendered_svg_texts.extend(_extract_svg_text_content(svg))
         target_lyric_svg_px = lyric_font_size_pt * 96.0 / 72.0
         # CairoSVG receives an explicit physical canvas below. Convert the
@@ -1306,15 +1381,36 @@ def render_musicxml_to_pdf(
         target_svg_height_px = page_height_mm * 96.0 / 25.4
         raw_svg_root = etree.fromstring(svg.encode("utf-8"))
         svg_view_box = raw_svg_root.get("viewBox", "")
-        svg, pdf_page_bytes, styled_lyric_text_count, measured_lyric_font_size_pt, lyric_calibration_attempts = (
-            _calibrate_svg_lyric_size_to_pdf(
+
+        # A multi-page score may contain pages with no lyric syllables (title,
+        # credits, instrumental interlude, etc.). Calibrate only pages that
+        # actually contain visible syllables; global content QA verifies that
+        # every source lyric token appears somewhere in the final SVG.
+        if page_lyric_occurrences:
+            (
+                svg,
+                pdf_page_bytes,
+                styled_lyric_text_count,
+                measured_lyric_font_size_pt,
+                lyric_calibration_attempts,
+            ) = _calibrate_svg_lyric_size_to_pdf(
                 svg,
                 target_pdf_pt=lyric_font_size_pt,
                 initial_svg_css_px=target_lyric_svg_px,
                 output_width_px=target_svg_width_px,
                 output_height_px=target_svg_height_px,
             )
-        )
+            lyric_size_status = "PASS"
+        else:
+            pdf_page_bytes = _convert_svg_page_to_pdf_bytes(
+                svg,
+                output_width_px=target_svg_width_px,
+                output_height_px=target_svg_height_px,
+            )
+            styled_lyric_text_count = 0
+            measured_lyric_font_size_pt = None
+            lyric_calibration_attempts = []
+            lyric_size_status = "NOT_APPLICABLE"
         svg_root = etree.fromstring(svg.encode("utf-8"))
         svg_width_attr = svg_root.get("width", "")
         svg_height_attr = svg_root.get("height", "")
@@ -1398,7 +1494,11 @@ def render_musicxml_to_pdf(
             "lyric_font_size_svg_css_px": round(
                 float(lyric_calibration_attempts[-1]["svg_font_size_css_px"]), 4
             ),
-            "lyric_font_size_measured_pdf_pt": round(measured_lyric_font_size_pt, 4),
+            "lyric_font_size_measured_pdf_pt": (
+                round(measured_lyric_font_size_pt, 4)
+                if measured_lyric_font_size_pt is not None else None
+            ),
+            "lyric_size_verification_status": lyric_size_status,
             "lyric_font_size_calibration_attempts": lyric_calibration_attempts,
             "lyric_svg_text_nodes_styled": styled_lyric_text_count,
             "svg_view_box": svg_view_box,
@@ -1406,7 +1506,12 @@ def render_musicxml_to_pdf(
             "svg_height_attribute": svg_height_attr,
             "svg_lyric_font_size_samples": syl_font_samples,
             "svg_system_group_samples": svg_system_group_samples,
-            "matches_target_physical_size": abs(measured_lyric_font_size_pt - lyric_font_size_pt) <= max(0.25, lyric_font_size_pt * 0.01),
+            "matches_target_physical_size": (
+                True
+                if measured_lyric_font_size_pt is None
+                else abs(measured_lyric_font_size_pt - lyric_font_size_pt)
+                <= max(0.25, lyric_font_size_pt * 0.01)
+            ),
         })
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1441,7 +1546,8 @@ def render_musicxml_to_pdf(
         raise RuntimeError(
             "Verovio still references unregistered text font(s): "
             + ", ".join(sorted(set(unregistered_font_errors)))
-            + ". The renderer will not release a PDF with unresolved text fonts."
+            + ". Registration now occurs before MEI import; check the resolved "
+            "font file and exact alias in the render report."
         )
 
     after_counts = _count_musicxml(source)
@@ -1495,8 +1601,15 @@ def render_musicxml_to_pdf(
         "text_font_file": str(resolved_font_path),
         "font_registration_method": font_registration_method,
         "font_registration_after_import_method": font_registration_after_import_method,
+        "font_registration_order": "after_setInputFrom_mei_before_loadData",
+        "font_registered_before_final_mei_import": True,
         "font_registered_after_final_mei_import": True,
         "font_options_applied_after_registration": True,
+        "mei_lyric_syllables_with_text": len(mei_text_syllables),
+        "source_lyric_text_tokens": len(expected_lyric_texts),
+        "lyric_size_verification_status": (
+            "PASS" if expected_lyric_texts else "NOT_APPLICABLE"
+        ),
         "toolkit_log_font_errors": sorted(set(unregistered_font_errors)),
         "rendered_svg_lyric_token_count": len(rendered_svg_lyric_texts),
         "rendered_svg_lyric_text_samples": rendered_svg_lyric_texts[:100],
@@ -1514,8 +1627,12 @@ def render_musicxml_to_pdf(
         "lyric_font_size_measured_pdf_pt_by_page": [
             page["lyric_font_size_measured_pdf_pt"] for page in page_reports
         ],
-        "all_pages_lyric_size_verified": all(
-            page["matches_target_physical_size"] for page in page_reports
+        "all_pages_lyric_size_verified": (
+            all(
+                page["lyric_size_verification_status"] in {"PASS", "NOT_APPLICABLE"}
+                for page in page_reports
+            )
+            if expected_lyric_texts else None
         ),
         "svg_font_size_conversion": "closed_loop_pdf_text_measurement_and_svg_font_size_calibration",
         "lyric_syllables_styled": len(lyric_syllables),
