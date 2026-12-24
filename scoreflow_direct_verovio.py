@@ -191,8 +191,42 @@ def _discover_text_font_file(family: str, configured: str | None = None) -> Path
     )
 
 
-def _apply_lyric_svg_font_size(svg: str, font_size_px: float) -> tuple[str, int]:
-    """Set the exact final size on lyric-only SVG text (Verovio groups it as class=syl)."""
+def _svg_user_font_size_for_physical_points(
+    view_box: str,
+    *,
+    font_size_pt: float,
+    output_width_px: float,
+) -> float:
+    """Convert a physical PDF point size to SVG user units for a fixed output canvas.
+
+    Verovio can emit an SVG whose viewBox uses a much larger internal
+    coordinate space than its physical page dimensions. CairoSVG maps that
+    viewBox onto the explicitly requested output canvas. A CSS-pixel font
+    size written directly into that coordinate space is scaled down again.
+    This conversion keeps the resulting PDF text at the requested point size.
+    """
+    values = [value for value in re.split(r"[\\s,]+", (view_box or "").strip()) if value]
+    if len(values) != 4:
+        raise ValueError(f"Invalid SVG viewBox: {view_box!r}")
+    try:
+        _min_x, _min_y, view_width, view_height = (float(value) for value in values)
+    except ValueError as exc:
+        raise ValueError(f"SVG viewBox contains non-numeric values: {view_box!r}") from exc
+    if view_width <= 0 or view_height <= 0:
+        raise ValueError(f"SVG viewBox dimensions must be positive: {view_box!r}")
+    if font_size_pt <= 0:
+        raise ValueError("Physical lyric font size must be positive.")
+    if output_width_px <= 0:
+        raise ValueError("SVG output width must be positive.")
+
+    css_px_at_96_dpi = float(font_size_pt) * 96.0 / 72.0
+    return css_px_at_96_dpi * view_width / float(output_width_px)
+
+
+def _apply_lyric_svg_font_size(svg: str, font_size_user_units: float) -> tuple[str, int]:
+    """Set an SVG-user-unit font size on lyric-only text (Verovio groups it as class=syl)."""
+    if font_size_user_units <= 0:
+        raise ValueError("SVG lyric font size must be positive.")
     root = etree.fromstring(svg.encode("utf-8"))
     lyric_groups = []
     for node in root.iter():
@@ -201,6 +235,7 @@ def _apply_lyric_svg_font_size(svg: str, font_size_px: float) -> tuple[str, int]
             lyric_groups.append(node)
 
     styled_text_nodes = []
+    value = f"{font_size_user_units:.4f}"
     for group in lyric_groups:
         candidates = (
             [group]
@@ -211,17 +246,19 @@ def _apply_lyric_svg_font_size(svg: str, font_size_px: float) -> tuple[str, int]
             ]
         )
         for text_node in candidates:
-            text_node.set("font-size", f"{font_size_px:.2f}px")
+            # Unitless SVG font-size is expressed in the current user
+            # coordinate system; its value is calibrated to the final canvas.
+            text_node.set("font-size", value)
             style = text_node.get("style")
             if style:
-                if re.search(r"(?:^|;)\s*font-size\s*:", style):
+                if re.search(r"(?:^|;)\\s*font-size\\s*:", style):
                     style = re.sub(
-                        r"(^|;)\s*font-size\s*:[^;]+",
-                        lambda match: f"{match.group(1)}font-size:{font_size_px:.2f}px",
+                        r"(^|;)\\s*font-size\\s*:[^;]+",
+                        lambda match: f"{match.group(1)}font-size:{value}",
                         style,
                     )
                 else:
-                    style = style.rstrip(";") + f";font-size:{font_size_px:.2f}px"
+                    style = style.rstrip(";") + f";font-size:{value}"
                 text_node.set("style", style)
             styled_text_nodes.append(text_node)
 
@@ -434,11 +471,22 @@ def render_musicxml_to_pdf(
         if not isinstance(svg, str) or "<svg" not in svg[:2000]:
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
         target_lyric_svg_px = lyric_font_size_pt * 96.0 / 72.0
+        # CairoSVG receives an explicit physical canvas below. Convert the
+        # requested font size into this page's viewBox coordinates before
+        # styling; otherwise the viewBox-to-canvas scale shrinks the text.
+        target_svg_width_px = page_width_mm * 96.0 / 25.4
+        target_svg_height_px = page_height_mm * 96.0 / 25.4
+        raw_svg_root = etree.fromstring(svg.encode("utf-8"))
+        svg_view_box = raw_svg_root.get("viewBox", "")
+        svg_font_size_user_units = _svg_user_font_size_for_physical_points(
+            svg_view_box,
+            font_size_pt=lyric_font_size_pt,
+            output_width_px=target_svg_width_px,
+        )
         svg, styled_lyric_text_count = _apply_lyric_svg_font_size(
-            svg, target_lyric_svg_px
+            svg, svg_font_size_user_units
         )
         svg_root = etree.fromstring(svg.encode("utf-8"))
-        svg_view_box = svg_root.get("viewBox", "")
         svg_width_attr = svg_root.get("width", "")
         svg_height_attr = svg_root.get("height", "")
         syl_font_samples = [
@@ -467,11 +515,8 @@ def render_musicxml_to_pdf(
                 f"Expected {registered_font_family!r}; SVG reports {svg_font_families!r}."
             )
         svg_buffer = io.BytesIO()
-        # Verovio's abstract page units and SVG's CSS-pixel dimensions are not
-        # interchangeable. Force CairoSVG to the requested physical canvas:
-        # 96 CSS px = 1 inch, then PDF points are checked below.
-        target_svg_width_px = page_width_mm * 96.0 / 25.4
-        target_svg_height_px = page_height_mm * 96.0 / 25.4
+        # The SVG font size above is now in viewBox user units, calibrated
+        # to this exact physical output canvas (96 CSS px = 1 inch).
         cairosvg.svg2pdf(
             bytestring=svg.encode("utf-8"),
             write_to=svg_buffer,
@@ -512,6 +557,7 @@ def render_musicxml_to_pdf(
             "svg_text_font_families": svg_font_families,
             "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
             "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
+            "lyric_font_size_svg_user_units": round(svg_font_size_user_units, 4),
             "lyric_svg_text_nodes_styled": styled_lyric_text_count,
             "svg_view_box": svg_view_box,
             "svg_width_attribute": svg_width_attr,
@@ -572,6 +618,7 @@ def render_musicxml_to_pdf(
         "lyric_font_scoredef_count": len(score_defs),
         "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
         "lyric_font_size_svg_px": round(lyric_font_size_svg_px, 2),
+        "svg_font_size_conversion": "physical_pdf_points -> svg_viewBox_user_units -> fixed_cairosvg_canvas",
         "lyric_syllables_styled": len(lyric_syllables),
         "lyric_svg_text_nodes_styled_total": sum(
             page["lyric_svg_text_nodes_styled"] for page in page_reports
