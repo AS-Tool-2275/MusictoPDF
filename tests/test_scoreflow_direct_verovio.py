@@ -1,5 +1,6 @@
 import importlib.util
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -447,7 +448,7 @@ class DirectVerovioTests(unittest.TestCase):
                 1,
             ).replace(
                 '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>',
-                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>'
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>'
                 '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
                 '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
                 1,
@@ -482,9 +483,12 @@ class DirectVerovioTests(unittest.TestCase):
                 words = [
                     word
                     for word in page.get_text("words")
-                    if str(word[4]).strip() in {"Con", "Gọi", "Đường"}
+                    if unicodedata.normalize("NFC", str(word[4])).strip() in {"Con", "Gọi", "Đường"}
                 ]
-                by_text = {str(word[4]).strip(): word for word in words}
+                by_text = {
+                    unicodedata.normalize("NFC", str(word[4])).strip(): word
+                    for word in words
+                }
                 self.assertEqual(
                     set(by_text),
                     {"Con", "Gọi", "Đường"},
