@@ -929,6 +929,8 @@ def apply_lyric_typography(
         for measure in part if _local(measure) == "measure"
     )
     lyric_count = sum(1 for node in root.iter() if _local(node) == "lyric")
+    font = _font(None, lyric_font_size_pt)
+    font_line_height_pt = _font_line_height_pt(font, lyric_font_size_pt)
 
     _set_page_defaults(
         root,
@@ -982,7 +984,8 @@ def apply_lyric_typography(
                         if _text(_child(lyric, "text")):
                             verse_numbers.add(lyric.get("number", "1"))
         distance_mm = _system_distance_for_verses(
-            len(verse_numbers), lyric_font_size_pt
+            len(verse_numbers), lyric_font_size_pt,
+            font_line_height_pt=font_line_height_pt,
         )
         system_distance_report.append({
             "system": system_no + 1,
@@ -1083,7 +1086,8 @@ def _optimize_musicxml_layout_once(
 
     before_hash = _signature(root)
     font = _font(lyric_font_path, lyric_font_size_pt)
-    chord_font_size_pt = float(chord_font_size_pt) if chord_font_size_pt is not None else lyric_font_size_pt * 0.92
+    font_line_height_pt = _font_line_height_pt(font, lyric_font_size_pt)
+    chord_font_size_pt= float(chord_font_size_pt) if chord_font_size_pt is not None else lyric_font_size_pt * 0.92
     records: list[dict[str, Any]] = []
     for measure_index in range(len(measures)):
         per_part = [
@@ -1149,7 +1153,9 @@ def _optimize_musicxml_layout_once(
         )
         metrics = _lyric_vertical_metrics(
             verse_count, lyric_font_size_pt,
-            lowest_note_y_tenths=lowest_note, points_per_tenth=points_per_tenth,
+            lowest_note_y_tenths=lowest_note,
+            points_per_tenth=points_per_tenth,
+            font_line_height_pt=font_line_height_pt,
         )
         system_plans.append({
             "system": system_no + 1,
@@ -1221,6 +1227,7 @@ def _optimize_musicxml_layout_once(
                 part_measures, start, end,
                 lyric_font_size_pt=lyric_font_size_pt,
                 points_per_tenth=points_per_tenth,
+                font_line_height_pt=font_line_height_pt,
             ):
                 lyric_position_report.append({
                     "system": system_no + 1,
