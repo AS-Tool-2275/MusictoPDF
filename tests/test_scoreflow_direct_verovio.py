@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family, _svg_css_font_size_for_physical_points
+from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family, _svg_css_font_size_for_physical_points, _calibrate_svg_lyric_size_to_pdf
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -88,6 +88,30 @@ class DirectVerovioTests(unittest.TestCase):
         effective_css_px = user_units * output_width_px / 40640
         effective_pdf_pt = effective_css_px * 72.0 / 96.0
         self.assertAlmostEqual(effective_pdf_pt, 32.95, delta=0.001)
+
+    def test_pdf_feedback_calibrates_through_nested_svg_transform(self):
+        svg = """<svg xmlns="http://www.w3.org/2000/svg" width="100px" height="100px"
+          viewBox="0 0 100 100">
+          <g transform="scale(0.01)">
+            <g class="syl"><text x="10" y="20" font-family="DejaVu Sans">Con</text></g>
+            <g class="syl"><text x="10" y="40" font-family="DejaVu Sans">về</text></g>
+          </g>
+        </svg>"""
+        calibrated_svg, pdf_bytes, styled, measured_pt, attempts = (
+            _calibrate_svg_lyric_size_to_pdf(
+                svg,
+                target_pdf_pt=32.95,
+                initial_svg_css_px=32.95 * 96.0 / 72.0,
+                output_width_px=100,
+                output_height_px=100,
+            )
+        )
+        self.assertGreater(len(pdf_bytes), 100)
+        self.assertEqual(styled, 2)
+        self.assertGreaterEqual(len(attempts), 2)
+        self.assertAlmostEqual(measured_pt, 32.95, delta=0.33)
+        self.assertIn('font-size:', calibrated_svg)
+        self.assertIn('4393', calibrated_svg)
 
     def test_svg_font_size_rejects_missing_or_invalid_viewbox(self):
         with self.assertRaises(ValueError):
