@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 
 from pdf_visual_qa import inspect_pdf_layout
 
