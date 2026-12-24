@@ -317,48 +317,35 @@ class DirectVerovioTests(unittest.TestCase):
                 _discover_text_font_file("Noto Sans Condensed", str(font_file.with_name("missing.ttf")))
 
 
-    def test_mei_system_spacing_retains_multiple_overrides_in_one_section(self):
-        import tempfile
-        from pathlib import Path
+    def test_mei_system_spacing_sets_zero_minimum_for_content_aware_expansion(self):
         from lxml import etree
         from scoreflow_direct_verovio import _apply_mei_system_spacing
 
-        musicxml = """<?xml version="1.0"?>
-        <score-partwise version="4.0">
-          <defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling></defaults>
-          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
-          <part id="P1">
-            <measure number="1"><print new-system="yes"><system-layout><system-distance>200</system-distance></system-layout></print><note><rest/><duration>1</duration></note></measure>
-            <measure number="2"><print new-system="yes"><system-layout><system-distance>250</system-distance></system-layout></print><note><rest/><duration>1</duration></note></measure>
-            <measure number="3"><print new-system="yes"><system-layout><system-distance>300</system-distance></system-layout></print><note><rest/><duration>1</duration></note></measure>
-          </part>
-        </score-partwise>"""
         mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
-          <music><body><mdiv><score><section>
-            <measure n="1"/><measure n="2"/><measure n="3"/>
-          </section></score></mdiv></body></music>
+          <music><body><mdiv><score><scoreDef spacing.system="46"/>
+            <section>
+              <scoreDef spacing.system="32"/>
+              <measure n="1"/>
+              <section>
+                <scoreDef spacing.system="22" type="scoreflow-layout"/>
+                <measure n="2"/>
+              </section>
+            </section>
+          </score></mdiv></body></music>
         </mei>""")
-        with tempfile.TemporaryDirectory() as td:
-            source = Path(td) / "spacing.musicxml"
-            source.write_text(musicxml, encoding="utf-8")
-            report = _apply_mei_system_spacing(mei, source)
+        report = _apply_mei_system_spacing(mei)
 
-        self.assertEqual(report["system_spacing_overrides_inserted"], 3, report)
-        section = next(node for node in mei.iter() if etree.QName(node).localname == "section")
-        defs = [
-            node for node in section
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["system_spacing_mode"], "zero_minimum_auto_expand_to_content_extents")
+        self.assertEqual(report["spacing_system_minimum_mei_units"], 0)
+        self.assertEqual(report["score_defs_updated"], 2, report)
+        self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
+        score_defs = [
+            node for node in mei.iter()
             if etree.QName(node).localname == "scoreDef"
-            and node.get("type") == "scoreflow-layout"
         ]
-        self.assertEqual(len(defs), 3)
-        self.assertEqual(
-            [node.get("spacing.system") for node in defs],
-            ["40.000", "50.000", "60.000"],
-        )
-        self.assertEqual(
-            [etree.QName(node).localname for node in section],
-            ["scoreDef", "measure", "scoreDef", "measure", "scoreDef", "measure"],
-        )
+        self.assertEqual([node.get("spacing.system") for node in score_defs], ["0", "0"])
+        self.assertFalse(any(node.get("type") == "scoreflow-layout" for node in score_defs))
 
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
@@ -507,7 +494,7 @@ class DirectVerovioTests(unittest.TestCase):
             layout_report = optimize_musicxml_layout(
                 source,
                 optimized,
-                page_width_mm=406.4,
+                page_width_mm=160.0,
                 page_height_mm=228.6,
                 margin_mm=6.35,
                 systems_per_page=4,
@@ -591,107 +578,92 @@ class DirectVerovioTests(unittest.TestCase):
         and importlib.util.find_spec("pypdf"),
         "Verovio/CairoSVG/pypdf not installed in this environment",
     )
-    def test_optimizer_system_distance_override_changes_rendered_pdf_spacing(self):
+    def test_renderer_uses_compact_system_minimum_with_content_aware_spacing(self):
         import pymupdf as fitz
         from lxml import etree
         from pdf_visual_qa import _staff_system_count
         from scoreflow_spacing_optimizer import optimize_musicxml_layout
+        from scoreflow_direct_verovio import build_verovio_options
 
-        observed_deltas = []
-        spacing_reports = []
-        svg_system_samples = []
-        for distance_tenths in (220, 460):
-            with tempfile.TemporaryDirectory() as td:
-                source = Path(td) / "input.musicxml"
-                optimized = Path(td) / "optimized.musicxml"
-                output = Path(td) / "output.pdf"
-                score = XML.replace(
-                    '<print new-system="yes" new-page="yes"/>', "", 1
-                )
-                # The second system must be long enough for the PDF staff
-                # detector to measure it. Replicate the four-measure fixture
-                # into an eight-measure score so both systems carry content.
-                fixture_root = etree.fromstring(score.encode("utf-8"))
-                fixture_part = next(
-                    node for node in fixture_root
-                    if etree.QName(node).localname == "part"
-                )
-                fixture_measures = [
-                    node for node in fixture_part
-                    if etree.QName(node).localname == "measure"
-                ]
-                for offset, fixture_measure in enumerate(fixture_measures, start=5):
-                    clone = deepcopy(fixture_measure)
-                    clone.set("number", str(offset))
-                    fixture_part.append(clone)
-                score = etree.tostring(
-                    fixture_root, encoding="unicode", xml_declaration=False
-                )
-                source.write_text(score, encoding="utf-8")
-                layout = optimize_musicxml_layout(
-                    source,
-                    optimized,
-                    page_width_mm=160.0,
-                    page_height_mm=228.6,
-                    margin_mm=6.35,
-                    systems_per_page=4,
-                    target_system_count=2,
-                    lyric_font_size_pt=16.0,
-                )
-                self.assertEqual(layout["status"], "PASS")
-                self.assertEqual(layout["page_break_before_systems_1based"], [])
-                self.assertEqual(len(layout["system_starts_1based"]), 2)
-
-                tree = etree.parse(str(optimized))
-                defaults = tree.xpath("//*[local-name()='defaults']/*[local-name()='system-layout']/*[local-name()='system-distance']")
-                self.assertEqual(len(defaults), 1)
-                defaults[0].text = str(distance_tenths)
-                second_start = layout["system_starts_1based"][1]
-                second_measure = tree.xpath(
-                    f"//*[local-name()='measure' and @number='{second_start}']"
-                )[0]
-                local_distance = second_measure.xpath(
-                    "./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance']"
-                )
-                self.assertEqual(len(local_distance), 1)
-                local_distance[0].text = str(distance_tenths)
-                tree.write(str(optimized), encoding="UTF-8", xml_declaration=True)
-
-                report = render_musicxml_to_pdf(
-                    optimized, output,
-                    page_width_mm=160.0, page_height_mm=228.6,
-                    margin_mm=6.35, systems_per_page=4,
-                    text_font_family="Noto Sans Condensed",
-                    lyric_font_size_pt=16.0,
-                )
-                self.assertEqual(report["page_count"], 1)
-                spacing_reports.append(report.get("mei_system_spacing_report"))
-                svg_system_samples.append(report.get("pages", [{}])[0].get("svg_system_group_samples"))
-                self.assertGreater(
-                    report.get("mei_system_spacing_report", {}).get("system_spacing_overrides_inserted", 0),
-                    0,
-                    report.get("mei_system_spacing_report"),
-                )
-                with fitz.open(output) as document:
-                    count, systems = _staff_system_count(document[0], dpi=144)
-                self.assertEqual(
-                    count,
-                    2,
-                    {
-                        "detected_systems": systems,
-                        "mei_layout_marker_report": report.get("mei_layout_marker_report"),
-                        "mei_system_spacing_report": report.get("mei_system_spacing_report"),
-                        "page_report": report.get("pages", [{}])[0],
-                    },
-                )
-                observed_deltas.append(systems[1]["top_px"] - systems[0]["top_px"])
-
-        self.assertGreater(
-            observed_deltas[1],
-            observed_deltas[0] + 100,
-            f"Per-system print distance was not reflected in PDF: {observed_deltas}; "
-            f"MEI reports={spacing_reports}; SVG groups={svg_system_samples}",
+        self.assertEqual(
+            build_verovio_options(
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=16.0,
+            )["spacingSystem"],
+            0,
         )
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "input.musicxml"
+            optimized = Path(td) / "optimized.musicxml"
+            output = Path(td) / "output.pdf"
+            score = XML.replace(
+                '<print new-system="yes" new-page="yes"/>', "", 1
+            )
+            fixture_root = etree.fromstring(score.encode("utf-8"))
+            fixture_part = next(
+                node for node in fixture_root
+                if etree.QName(node).localname == "part"
+            )
+            fixture_measures = [
+                node for node in fixture_part
+                if etree.QName(node).localname == "measure"
+            ]
+            for offset, fixture_measure in enumerate(fixture_measures, start=5):
+                clone = deepcopy(fixture_measure)
+                clone.set("number", str(offset))
+                fixture_part.append(clone)
+            score = etree.tostring(
+                fixture_root, encoding="unicode", xml_declaration=False
+            )
+            source.write_text(score, encoding="utf-8")
+            layout = optimize_musicxml_layout(
+                source,
+                optimized,
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                target_system_count=2,
+                lyric_font_size_pt=16.0,
+            )
+            self.assertEqual(layout["status"], "PASS")
+            self.assertEqual(layout["page_break_before_systems_1based"], [])
+            self.assertEqual(len(layout["system_starts_1based"]), 2)
+
+            report = render_musicxml_to_pdf(
+                optimized, output,
+                page_width_mm=160.0, page_height_mm=228.6,
+                margin_mm=6.35, systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=16.0,
+            )
+            self.assertEqual(report["page_count"], 1)
+            spacing_report = report.get("mei_system_spacing_report", {})
+            self.assertEqual(spacing_report.get("system_spacing_minimum_mei_units"), 0, spacing_report)
+            self.assertGreater(spacing_report.get("score_defs_updated", 0), 0, spacing_report)
+            with fitz.open(output) as document:
+                count, systems = _staff_system_count(document[0], dpi=144)
+            self.assertEqual(count, 2, {
+                "detected_systems": systems,
+                "spacing_report": spacing_report,
+                "page_report": report.get("pages", [{}])[0],
+            })
+            top_to_top_px = systems[1]["top_px"] - systems[0]["top_px"]
+            self.assertLess(
+                top_to_top_px,
+                144,
+                {
+                    "top_to_top_px": top_to_top_px,
+                    "detected_systems": systems,
+                    "spacing_report": spacing_report,
+                    "svg_system_group_samples": report.get("pages", [{}])[0].get("svg_system_group_samples"),
+                },
+            )
 
 
 if __name__ == "__main__":
