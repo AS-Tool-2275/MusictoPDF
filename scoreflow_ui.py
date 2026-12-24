@@ -37,7 +37,7 @@ from omr_rest_reconcile import reconcile_partial_boundary_rests, reconcile_unbac
 from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
 from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
-from scoreflow_direct_verovio import _discover_text_font_file  # noqa: E402
+from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
@@ -836,9 +836,11 @@ if run and uploaded:
                     }[presentation_mode]
                 )
                 try:
+                    required_lyric_text = " ".join(_musicxml_lyric_texts(source_for_render))
                     resolved_lyric_font_path = _discover_text_font_file(
                         lyric_font_source_family,
                         lyric_font.strip() or None,
+                        required_text=required_lyric_text,
                     )
                     font_resolution_status = "PASS"
                     st.caption(f"Unicode lyric font: {resolved_lyric_font_path.name}")
@@ -900,6 +902,9 @@ if run and uploaded:
                             "lyric_font_size_musicxml": spacing_report.get("lyric_font_size_pt"),
                             "target_systems_per_page": target_systems_per_page,
                             "page_break_before_systems_1based": spacing_report.get("page_break_before_systems_1based"),
+                            "system_distance_mm": spacing_report.get("system_distance_mm"),
+                            "system_distance_mm_by_system": spacing_report.get("system_distance_mm_by_system"),
+                            "vertical_spacing_mode": spacing_report.get("vertical_spacing_mode"),
                             "music_content_changed": spacing_report.get("music_content_changed"),
                         })
                         if spacing_report.get("status") != "PASS":
