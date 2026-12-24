@@ -316,6 +316,50 @@ class DirectVerovioTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 _discover_text_font_file("Noto Sans Condensed", str(font_file.with_name("missing.ttf")))
 
+
+    def test_mei_system_spacing_retains_multiple_overrides_in_one_section(self):
+        import tempfile
+        from pathlib import Path
+        from lxml import etree
+        from scoreflow_direct_verovio import _apply_mei_system_spacing
+
+        musicxml = """<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling></defaults>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1">
+            <measure number="1"><print new-system="yes"><system-layout><system-distance>200</system-distance></system-layout></print><note><rest/><duration>1</duration></note></measure>
+            <measure number="2"><print new-system="yes"><system-layout><system-distance>250</system-distance></system-layout></print><note><rest/><duration>1</duration></note></measure>
+            <measure number="3"><print new-system="yes"><system-layout><system-distance>300</system-distance></system-layout></print><note><rest/><duration>1</duration></note></measure>
+          </part>
+        </score-partwise>"""
+        mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
+          <music><body><mdiv><score><section>
+            <measure n="1"/><measure n="2"/><measure n="3"/>
+          </section></score></mdiv></body></music>
+        </mei>""")
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "spacing.musicxml"
+            source.write_text(musicxml, encoding="utf-8")
+            report = _apply_mei_system_spacing(mei, source)
+
+        self.assertEqual(report["system_spacing_overrides_inserted"], 3, report)
+        section = next(node for node in mei.iter() if etree.QName(node).localname == "section")
+        defs = [
+            node for node in section
+            if etree.QName(node).localname == "scoreDef"
+            and node.get("type") == "scoreflow-layout"
+        ]
+        self.assertEqual(len(defs), 3)
+        self.assertEqual(
+            [node.get("spacing.system") for node in defs],
+            ["40.000", "50.000", "60.000"],
+        )
+        self.assertEqual(
+            [etree.QName(node).localname for node in section],
+            ["scoreDef", "measure", "scoreDef", "measure", "scoreDef", "measure"],
+        )
+
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
         and importlib.util.find_spec("cairosvg")
