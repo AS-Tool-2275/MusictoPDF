@@ -394,15 +394,21 @@ def apply_source_metadata_to_musicxml(
         # Score Reader can emit the generic "Interpreted score" title before
         # source metadata is attached. Replace that placeholder with the
         # title OCR found on the source page; preserve meaningful MusicXML titles.
+        title_written = False
         if work_title is not None:
             current_title = (work_title.text or "").strip()
             if _is_placeholder_title(current_title):
                 work_title.text = str(title)
                 updated.append("title")
-        elif movement_title is not None and _is_placeholder_title(movement_title.text or ""):
+                title_written = True
+
+        if movement_title is not None and _is_placeholder_title(movement_title.text or ""):
             movement_title.text = str(title)
-            updated.append("title")
-        else:
+            if "title" not in updated:
+                updated.append("title")
+            title_written = True
+
+        if not title_written and work_title is None:
             if work is None:
                 work = etree.Element(tag("work"))
                 insert_at = next(
@@ -413,9 +419,8 @@ def apply_source_metadata_to_musicxml(
                     len(root),
                 )
                 root.insert(insert_at, work)
-            if not any(_local(node) == "work-title" for node in work):
-                etree.SubElement(work, tag("work-title")).text = str(title)
-                inserted.append("title")
+            etree.SubElement(work, tag("work-title")).text = str(title)
+            inserted.append("title")
 
     identification = next(
         (node for node in root if _local(node) == "identification"),
