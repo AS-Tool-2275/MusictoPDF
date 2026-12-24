@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Reconcile OMR boundary rests with detected source rests for explicit partial bars.
+"""Consolidated OMR boundary-rest reconciliation with conservative evidence rules.
 
-Some OMR MusicXML writers convert horizontal whitespace inside the system into
-visible rests. On explicitly allowlisted section-boundary measures, this module
-removes only leading/trailing visible rests that have no corresponding OMR rest
-observation. It never changes note/rest durations, pitches, ties, or event order.
+Some OMR MusicXML writers convert horizontal whitespace inside a system into
+visible boundary rests. Global cleanup requires explicit zero-beat evidence;
+user-allowlisted partial bars may remove unsupported boundary padding when the
+beat hint is absent. Source-observed and internal rests are always preserved.
+Musical event signatures are checked before and after any removal.
 """
 from __future__ import annotations
 
@@ -265,9 +266,9 @@ def reconcile_unbacked_omr_rests(
         )
 
         removed_here = []
-        for zone, candidates, observed, zero_beat_hint in (
-            ("leading", leading, leading_rest_observed, leading_beats_zero),
-            ("trailing", trailing, trailing_rest_observed, following_beats_zero),
+        for zone, candidates, observed, beat_hint in (
+            ("leading", leading, leading_rest_observed, leading_beats),
+            ("trailing", trailing, trailing_rest_observed, following_beats),
         ):
             if not candidates:
                 continue
@@ -281,19 +282,31 @@ def reconcile_unbacked_omr_rests(
                 report["summary"]["source_backed_boundary_rests_preserved"] += len(candidates)
                 continue
 
-            if not zero_beat_hint and not is_allowlisted_partial:
+            beat_hint_known = beat_hint is not None
+            beat_hint_zero = beat_hint_known and abs(float(beat_hint)) <= 1e-9
+            if beat_hint_known and not beat_hint_zero:
                 report["preserved_rests"].append({
                     "measure": measure_number,
                     "zone": zone,
                     "count": len(candidates),
-                    "reason": "omr_boundary_rest_beats_unknown_or_nonzero",
+                    "reason": "omr_note_reports_nonzero_boundary_rest_beats",
+                })
+                report["summary"]["source_backed_boundary_rests_preserved"] += len(candidates)
+                continue
+
+            if not beat_hint_known and not is_allowlisted_partial:
+                report["preserved_rests"].append({
+                    "measure": measure_number,
+                    "zone": zone,
+                    "count": len(candidates),
+                    "reason": "omr_boundary_rest_beats_unknown",
                 })
                 report["summary"]["unverified_boundary_rests_preserved"] += len(candidates)
                 continue
 
             removal_reason = (
                 "user_allowlisted_partial_measure_without_omr_rest_candidate"
-                if is_allowlisted_partial and not zero_beat_hint
+                if is_allowlisted_partial and not beat_hint_known
                 else "no_omr_rest_candidate_and_boundary_rest_beats_zero"
             )
             for node in candidates:
