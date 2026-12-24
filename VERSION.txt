@@ -1,5 +1,5 @@
 ScoreFlow Streamlit Community Cloud 1.6.0
-Recognition Pipeline: 2.3.0
+Recognition Pipeline: 2.4.1
 MusicXML QA Engine: 2.1.0
 Source Analyzer: 1.1.0
 Lyrics OCR / Note Alignment: 2.3.0 (Tesseract vie+eng)
