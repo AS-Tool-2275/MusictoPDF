@@ -97,7 +97,7 @@ class DirectVerovioTests(unittest.TestCase):
                 for lyric in lyrics
             ))
             self.assertTrue(all(
-                text.get("font-family") == "Liberation Sans Narrow"
+                text.get("font-family") == "Noto Sans Condensed"
                 and text.get("font-size") == "46"
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
