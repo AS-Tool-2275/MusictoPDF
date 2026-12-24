@@ -94,8 +94,10 @@ def _signature(root: etree._Element) -> str:
 
 
 def _font(font_path: str | None, size_pt: float):
+    """Load a font at 96-DPI pixels for a physical point-size input."""
     if ImageFont is None:
         return None
+    size_px = max(1, round(float(size_pt) * 96.0 / 72.0))
     candidates = [font_path] if font_path else []
     candidates += [
         "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
@@ -107,7 +109,7 @@ def _font(font_path: str | None, size_pt: float):
     for candidate in candidates:
         if candidate:
             try:
-                return ImageFont.truetype(candidate, max(1, round(size_pt)))
+                return ImageFont.truetype(candidate, size_px)
             except Exception:
                 pass
     return ImageFont.load_default()
@@ -535,10 +537,12 @@ def optimize_musicxml_layout(
     # A 2027-style condensed lyric face is intentionally large. Keep
     # enough vertical room for stacked verse rows and accent marks instead
     # of using the old 14 pt spacing that compressed the systems together.
-    if lyric_font_size_pt >= 54.0:
+    if lyric_font_size_pt >= 36.0:
         system_distance_mm = 62.0 if systems_per_page <= 3 else 58.0
-    elif lyric_font_size_pt >= 48.0:
-        system_distance_mm = 58.0 if systems_per_page <= 3 else 52.0
+    elif lyric_font_size_pt >= 32.5:
+        system_distance_mm = 58.0 if systems_per_page <= 3 else 58.0
+    elif lyric_font_size_pt >= 29.0:
+        system_distance_mm = 52.0 if systems_per_page <= 3 else 52.0
     elif systems_per_page <= 3:
         system_distance_mm = 56.0
     else:
