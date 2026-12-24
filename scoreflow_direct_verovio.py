@@ -726,6 +726,15 @@ def _apply_mei_system_spacing(
                 1.0, distance_tenths / 5.0
             )
 
+    # Remove adapter-owned scoreDefs once before rebuilding the local
+    # system layout. Removing them inside the measure loop would delete the
+    # override inserted for the previous measure when multiple system starts
+    # share one MEI section.
+    for parent in mei_root.iter():
+        for node in list(parent):
+            if _local(node) == "scoreDef" and node.get("type") == "scoreflow-layout":
+                parent.remove(node)
+
     inserted = 0
     samples: list[dict[str, Any]] = []
     for measure in (node for node in mei_root.iter() if _local(node) == "measure"):
@@ -735,15 +744,8 @@ def _apply_mei_system_spacing(
         parent = measure.getparent()
         if parent is None or _local(parent) not in {"section", "ending"}:
             continue
-        # Remove only duplicate layout-only scoreDefs we previously added for
-        # this exact measure; no musical scoreDef attributes are overwritten.
-        existing = [
-            node for node in parent
-            if _local(node) == "scoreDef"
-            and node.get("type") == "scoreflow-layout"
-        ]
-        for node in existing:
-            parent.remove(node)
+        # The adapter-owned scoreDefs were removed once above. Existing
+        # musical scoreDef nodes and their attributes are never overwritten.
         namespace = etree.QName(mei_root).namespace
         tag = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
         score_def = etree.Element(tag)
