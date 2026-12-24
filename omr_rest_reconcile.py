@@ -117,6 +117,7 @@ def reconcile_unbacked_omr_rests(
             "rest_events_after": 0,
             "unsupported_boundary_rests_removed": 0,
             "explicit_partial_boundary_rests_removed": 0,
+            "allowlisted_measures_found": 0,
             "source_backed_boundary_rests_preserved": 0,
             "unverified_boundary_rests_preserved": 0,
             "internal_rests_preserved": 0,
@@ -186,6 +187,8 @@ def reconcile_unbacked_omr_rests(
         )
         if not global_cleanup and not is_allowlisted_partial:
             continue
+        if is_allowlisted_partial:
+            report["summary"]["allowlisted_measures_found"] += 1
         notes = [x for x in measure if _local(x) == "note"]
         pitched = [
             x for x in notes
@@ -254,8 +257,6 @@ def reconcile_unbacked_omr_rests(
         last_omr = source_notes[-1]
         leading_beats = first_omr.get("leadingRestBeats")
         following_beats = last_omr.get("followingRestBeats")
-        leading_beats_zero = leading_beats is not None and abs(float(leading_beats)) <= 1e-9
-        following_beats_zero = following_beats is not None and abs(float(following_beats)) <= 1e-9
         leading_rest_observed = any(
             float(item.get("positionInMeasure", 0.0)) < first_x - spatial_tolerance
             for item in source_rests
@@ -380,9 +381,9 @@ def reconcile_unbacked_omr_rests(
         or report["summary"]["unverified_boundary_rests_preserved"]
     ):
         report["status"] = "REVIEW"
-    elif not global_cleanup and not report["measures_checked"]:
+    elif not global_cleanup and not report["summary"]["allowlisted_measures_found"]:
         report["status"] = "REVIEW"
-        report["error"] = "no_allowlisted_boundary_measure_was_processed"
+        report["error"] = "no_allowlisted_measure_was_found"
     else:
         report["status"] = "PASS"
 
