@@ -485,7 +485,10 @@ def _lyric_vertical_metrics(
         clearance_pt = 6.0 + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
         lyric_block_pt = rows * glyph_height_pt + (rows - 1) * row_gap_pt
         terminal_below_staff_mm = (clearance_pt + lyric_block_pt) * 25.4 / 72.0
-        gap_after_mm = 8.0
+        # Multi-verse blocks keep the roomier 8 mm paragraph gap. A single
+        # lyric row uses 6 mm so a chorus/one-verse system does not waste the
+        # vertical budget needed to keep the final system on the same page.
+        gap_after_mm = 6.0 if rows == 1 else 8.0
     terminal_height_mm = staff_height_mm + terminal_below_staff_mm
     system_distance_mm = terminal_below_staff_mm + gap_after_mm
     return {
@@ -1151,7 +1154,7 @@ def _optimize_musicxml_layout_once(
             "No note or rest is inserted, removed, or changed by the spacing optimizer.",
             "Every lyric row is placed below the lowest notehead in its system.",
             "Rows use estimated glyph height plus inter-row clearance.",
-            "The gap after a lyric block is larger than the gap between verse rows.",
+            "Multi-verse lyric blocks retain an 8 mm paragraph gap; one-row blocks use 6 mm.",
             "Pages are packed using staff height, lyric block height and the gap after each block.",
             "The actual PDF must pass independent raster and text-geometry QA.",
         ],
