@@ -284,7 +284,9 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             )
             self.assertAlmostEqual(
                 distances[0]["system_distance_mm"],
-                distances[0]["terminal_height_mm"] + distances[0]["gap_after_lyric_block_mm"],
+                distances[0]["terminal_height_mm"]
+                - distances[0]["staff_height_mm"]
+                + distances[0]["gap_after_lyric_block_mm"],
                 delta=0.02,
             )
             self.assertAlmostEqual(
