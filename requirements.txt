@@ -13,6 +13,7 @@ CairoSVG>=2.7,<3
 pypdf>=5,<7
 reportlab>=4,<5
 PyMuPDF>=1.24,<2
+fonttools>=4.50,<5
 
 # MusicXML validation and independent symbolic-music parsers.
 lxml==6.2.1
