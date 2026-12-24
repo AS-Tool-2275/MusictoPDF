@@ -21,6 +21,13 @@ from typing import Any
 
 from lxml import etree
 
+from musicxml_utils import (
+    child_elements as _children,
+    element_text as _text,
+    first_child as _first,
+    local_name as _local,
+)
+
 
 _NOTE_TYPE_QUARTERS = {
     "maxima": 32.0,
@@ -48,22 +55,6 @@ _CHILD_ORDER = {
         )
     )
 }
-
-
-def _local(element: etree._Element) -> str:
-    return etree.QName(element).localname
-
-
-def _children(element: etree._Element, name: str) -> list[etree._Element]:
-    return [child for child in element if _local(child) == name]
-
-
-def _first(element: etree._Element, name: str) -> etree._Element | None:
-    return next((child for child in element if _local(child) == name), None)
-
-
-def _text(element: etree._Element | None, default: str = "") -> str:
-    return (element.text or "").strip() if element is not None else default
 
 
 def _new_child(parent: etree._Element, name: str, value: str) -> etree._Element:

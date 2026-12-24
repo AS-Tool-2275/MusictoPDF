@@ -114,7 +114,7 @@ jobs:
 
       - name: Compile application and recognition modules
         run: |
-          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py source_preprocessor.py lyrics_ocr.py chord_ocr.py pdf_visual_qa.py
+          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py musicxml_utils.py source_preprocessor.py lyrics_ocr.py chord_ocr.py pdf_visual_qa.py
 
       - name: Run package tests
         run: python -m unittest discover -s tests -v

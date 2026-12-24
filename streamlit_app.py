@@ -33,6 +33,7 @@ MANUAL_MERGE = ROOT / "scoreflow_manual_merge.py"
 DIRECT_VEROVIO = ROOT / "scoreflow_direct_verovio.py"
 OMR_REST_RECONCILE = ROOT / "omr_rest_reconcile.py"
 OMR_LAYOUT_PRESERVE = ROOT / "omr_layout_preserve.py"
+MUSICXML_UTILS = ROOT / "musicxml_utils.py"
 PARTS = [ROOT / ".runtime_bundle" / f"part{i:02d}.txt" for i in range(12)]
 
 try:
@@ -40,7 +41,7 @@ try:
         raise FileNotFoundError("scoreflow_ui.py is missing.")
     if not QA_SOURCE.is_file():
         raise FileNotFoundError("musicxml_qa.py is missing.")
-    for required in (SOURCE_PREPROCESSOR, LYRICS_OCR, PDF_VISUAL_QA, CHORD_OCR, SOURCE_METADATA, SPACING_OPTIMIZER, MANUAL_MERGE, DIRECT_VEROVIO, OMR_REST_RECONCILE, OMR_LAYOUT_PRESERVE):
+    for required in (SOURCE_PREPROCESSOR, LYRICS_OCR, PDF_VISUAL_QA, CHORD_OCR, SOURCE_METADATA, SPACING_OPTIMIZER, MANUAL_MERGE, DIRECT_VEROVIO, OMR_REST_RECONCILE, OMR_LAYOUT_PRESERVE, MUSICXML_UTILS):
         if not required.is_file():
             raise FileNotFoundError(f"{required.name} is missing.")
     missing = [p.name for p in PARTS if not p.is_file()]
@@ -87,6 +88,7 @@ try:
     shutil.copyfile(DIRECT_VEROVIO, package_root / "scoreflow_direct_verovio.py")
     shutil.copyfile(OMR_REST_RECONCILE, package_root / "omr_rest_reconcile.py")
     shutil.copyfile(OMR_LAYOUT_PRESERVE, package_root / "omr_layout_preserve.py")
+    shutil.copyfile(MUSICXML_UTILS, package_root / "musicxml_utils.py")
     sys.path.insert(0, str(package_root / "core"))
     sys.path.insert(0, str(package_root))
 
@@ -105,6 +107,7 @@ try:
         "scoreflow_direct_verovio",
         "omr_rest_reconcile",
         "omr_layout_preserve",
+        "musicxml_utils",
     )
     for module_name in runtime_module_names:
         sys.modules.pop(module_name, None)

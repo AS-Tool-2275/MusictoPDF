@@ -20,6 +20,12 @@ from typing import Any, Iterable
 
 import pymupdf as fitz
 from lxml import etree
+
+from musicxml_utils import (
+    element_text as _text,
+    first_child as _child,
+    local_name as _local,
+)
 from PIL import Image
 
 from source_preprocessor import detect_staff_bands
@@ -28,18 +34,6 @@ _STEP = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
 _CHORD = re.compile(r"^[A-G](?:#|b|♯|♭)?(?:maj|min|m|M|dim|aug|sus|add|\d|\+|-)*(?:/[A-G](?:#|b)?)?$", re.I)
 _SECTION_MARKER = re.compile(r"^\s*(?:ĐK|D\.?K\.?|ĐIỆP\s*KHÚC)\s*[:.)-]?\s*", re.I)
 _VERSE_MARKER = re.compile(r"^\s*(\d{1,2})[.)]\s*")
-
-
-def _local(node: etree._Element) -> str:
-    return etree.QName(node).localname
-
-
-def _child(node: etree._Element, name: str) -> etree._Element | None:
-    return next((item for item in node if _local(item) == name), None)
-
-
-def _text(node: etree._Element | None) -> str:
-    return (node.text or "").strip() if node is not None else ""
 
 
 def _pitch_index(note: etree._Element) -> int | None:
