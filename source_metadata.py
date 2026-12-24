@@ -399,8 +399,20 @@ def apply_source_metadata_to_musicxml(
         _local(node) == "creator" and node.get("type") == "composer"
         for node in identification
     ):
-        etree.SubElement(identification, tag("creator"), type="composer").text = str(composer)
+        creator = etree.Element(tag("creator"), type="composer")
+        creator.text = str(composer)
+        identification.insert(0, creator)
         inserted.append("composer")
+
+    # MusicXML identification sequence requires all <creator> elements before
+    # <rights>, <encoding>, <source>, <relation> and <miscellaneous>. Older
+    # ScoreFlow versions appended the composer after an existing <encoding>,
+    # producing an XSD-invalid score. Normalize creator ordering idempotently.
+    creators = [node for node in identification if _local(node) == "creator"]
+    for creator in creators:
+        identification.remove(creator)
+    for index, creator in enumerate(creators):
+        identification.insert(index, creator)
 
     miscellaneous = next(
         (node for node in identification if _local(node) == "miscellaneous"),
