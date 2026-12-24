@@ -19,6 +19,13 @@ from typing import Any
 
 from lxml import etree
 
+from musicxml_utils import (
+    child_elements as _children,
+    element_text as _text,
+    first_child as _child,
+    local_name as _local,
+)
+
 try:
     from PIL import ImageFont
 except Exception:  # pragma: no cover
@@ -75,22 +82,6 @@ def _verovio_default_row_pitch_pt(
         / VEROVIO_REFERENCE_LYRIC_HEIGHT_FACTOR
     )
     return VEROVIO_REFERENCE_ROW_PITCH_PT * size_scale * height_scale
-
-
-def _local(node: etree._Element) -> str:
-    return etree.QName(node).localname
-
-
-def _child(node: etree._Element, name: str) -> etree._Element | None:
-    return next((x for x in node if _local(x) == name), None)
-
-
-def _children(node: etree._Element, name: str) -> list[etree._Element]:
-    return [x for x in node if _local(x) == name]
-
-
-def _text(node: etree._Element | None, default: str = "") -> str:
-    return (node.text or "").strip() if node is not None else default
 
 
 def _signature(root: etree._Element) -> str:
