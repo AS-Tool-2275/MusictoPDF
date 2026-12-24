@@ -13,6 +13,9 @@ from lyrics_ocr import (
     _is_lyric_line,
     _source_metadata,
     _align_words_to_anchors,
+    _is_plausible_vietnamese_syllable,
+    _expand_vietnamese_ocr_word,
+    _has_unmatched_lyric_between,
 )
 
 
@@ -55,6 +58,31 @@ class LyricsOcrTests(unittest.TestCase):
         pairs, skipped = _align_words_to_anchors(words, anchors, 0.04)
         self.assertEqual(pairs, [(0, 0), (2, 1)])
         self.assertEqual(skipped, [1])
+
+    def test_vietnamese_syllable_filter_rejects_ocr_garbage_without_rejecting_lyrics(self):
+        for word in ("Hồng", "ân", "Chúa", "nâng", "hồn", "Thánh", "Nhan", "thiên", "đàng", "vinh", "nguy", "cùng"):
+            with self.subTest(word=word):
+                self.assertTrue(_is_plausible_vietnamese_syllable(word))
+        for word in ("11U11Ð", "dii", "shud", "lidilg", "Udlig", "VII1I", "_nøơuv"):
+            with self.subTest(word=word):
+                self.assertFalse(_is_plausible_vietnamese_syllable(word))
+
+    def test_fused_vietnamese_ocr_word_is_split_using_syllable_structure_and_geometry(self):
+        word = {
+            "text": "Hồngân",
+            "confidence": 95.0,
+            "x": 0.5,
+            "x_left": 0.4,
+            "x_right": 0.6,
+        }
+        expanded = _expand_vietnamese_ocr_word(word)
+        self.assertEqual([item["text"] for item in expanded], ["Hồng", "ân"])
+        self.assertLess(expanded[0]["x"], expanded[1]["x"])
+        self.assertAlmostEqual(expanded[0]["x_right"], expanded[1]["x_left"])
+
+    def test_unmatched_word_prevents_false_melisma_extender(self):
+        self.assertTrue(_has_unmatched_lyric_between(0.2, 0.8, [0.48]))
+        self.assertFalse(_has_unmatched_lyric_between(0.2, 0.8, [0.1, 0.9]))
 
     def test_melisma_extender_uses_start_continue_stop(self):
         root = etree.fromstring(
