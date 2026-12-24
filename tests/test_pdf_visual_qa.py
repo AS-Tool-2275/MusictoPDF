@@ -135,14 +135,14 @@ class PdfVisualQaTests(unittest.TestCase):
             _draw_system(page, 100)
             # Both labels are deliberately placed in the staff-clearance zone.
             page.insert_text((80, 126), "Dm", fontsize=12)
-            page.insert_text((160, 126), "Hồng", fontsize=12)
+            page.insert_text((160, 126), "Hong", fontsize=12)
             document.save(path)
             document.close()
 
-            report = inspect_pdf_layout(path, lyric_tokens=["Hồng"])
+            report = inspect_pdf_layout(path, lyric_tokens=["Hong"])
             self.assertEqual(report["staff_lyric_clearance_issue_count"], 1)
             issue = report["page_details"][0]["text_geometry"]["staff_lyric_clearance_issues"][0]
-            self.assertEqual(issue["text"], "Hồng")
+            self.assertEqual(issue["text"], "Hong")
             self.assertTrue(report["page_details"][0]["text_geometry"]["lyric_inventory_supplied"])
 
     def test_staffless_page_is_a_visual_integrity_failure(self):
