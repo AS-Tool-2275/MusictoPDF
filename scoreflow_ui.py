@@ -687,7 +687,7 @@ if run and uploaded:
                                 section_number_report = normalize_section_lyric_numbers(
                                     source_for_render,
                                     normalized_sections_xml,
-                                    chorus_sections,
+                                    (lyrics_report or {}).get("sections", []),
                                     section_id="chorus",
                                     display_lyric_number="1",
                                 )
