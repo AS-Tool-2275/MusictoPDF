@@ -504,5 +504,76 @@ class DirectVerovioTests(unittest.TestCase):
                     f"First lyric row did not receive the downward staff-clearance correction: {first_lyric_y}",
                 )
 
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
+    def test_optimizer_system_distance_override_changes_rendered_pdf_spacing(self):
+        import pymupdf as fitz
+        from lxml import etree
+        from pdf_visual_qa import _staff_system_count
+        from scoreflow_spacing_optimizer import optimize_musicxml_layout
+
+        observed_deltas = []
+        for distance_tenths in (220, 460):
+            with tempfile.TemporaryDirectory() as td:
+                source = Path(td) / "input.musicxml"
+                optimized = Path(td) / "optimized.musicxml"
+                output = Path(td) / "output.pdf"
+                score = XML.replace(
+                    '<print new-system="yes" new-page="yes"/>', "", 1
+                )
+                source.write_text(score, encoding="utf-8")
+                layout = optimize_musicxml_layout(
+                    source,
+                    optimized,
+                    page_width_mm=203.2,
+                    page_height_mm=228.6,
+                    margin_mm=6.35,
+                    systems_per_page=4,
+                    target_system_count=2,
+                    lyric_font_size_pt=16.0,
+                )
+                self.assertEqual(layout["status"], "PASS")
+                self.assertEqual(layout["page_break_before_systems_1based"], [])
+                self.assertEqual(len(layout["system_starts_1based"]), 2)
+
+                tree = etree.parse(str(optimized))
+                defaults = tree.xpath("//*[local-name()='defaults']/*[local-name()='system-layout']/*[local-name()='system-distance']")
+                self.assertEqual(len(defaults), 1)
+                defaults[0].text = "40"
+                second_start = layout["system_starts_1based"][1]
+                second_measure = tree.xpath(
+                    f"//*[local-name()='measure' and @number='{second_start}']"
+                )[0]
+                local_distance = second_measure.xpath(
+                    "./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance']"
+                )
+                self.assertEqual(len(local_distance), 1)
+                local_distance[0].text = str(distance_tenths)
+                tree.write(str(optimized), encoding="UTF-8", xml_declaration=True)
+
+                report = render_musicxml_to_pdf(
+                    optimized, output,
+                    page_width_mm=203.2, page_height_mm=228.6,
+                    margin_mm=6.35, systems_per_page=4,
+                    text_font_family="Noto Sans Condensed",
+                    lyric_font_size_pt=16.0,
+                )
+                self.assertEqual(report["page_count"], 1)
+                with fitz.open(output) as document:
+                    count, systems = _staff_system_count(document[0], dpi=144)
+                self.assertEqual(count, 2, systems)
+                observed_deltas.append(systems[1]["top_px"] - systems[0]["top_px"])
+
+        self.assertGreater(
+            observed_deltas[1],
+            observed_deltas[0] + 100,
+            f"Per-system print distance was not reflected in PDF: {observed_deltas}",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
