@@ -1114,7 +1114,7 @@ if run and uploaded:
                         # panel below is rendered on every rerun from Session State.
                         download_files = []
                         _store_download(download_files, "⬇️ Tải PDF", out_pdf, "application/pdf")
-                        final_musicxml_path = qa_xml if qa_report is not None and qa_xml.is_file() else musicxml_out
+                        final_musicxml_path = musicxml_out if musicxml_out.is_file() else (qa_xml if qa_report is not None and qa_xml.is_file() else source_for_render)
                         _store_download(
                             download_files,
                             "Tải MusicXML đã QA",
