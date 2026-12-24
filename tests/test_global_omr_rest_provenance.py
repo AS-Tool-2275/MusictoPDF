@@ -62,6 +62,69 @@ class GlobalOmrRestProvenanceTests(unittest.TestCase):
         report = reconcile_unbacked_omr_rests(source, omr_file, output)
         return report, etree.parse(str(output))
 
+    def test_global_cleanup_preserves_boundary_rests_when_beat_hint_is_unknown(self):
+        events = _rest(2) + _pitch("C") + _pitch("D") + _rest(2)
+        omr = _omr([0.3, 0.7])
+        for note in omr["pages"][0]["score"]["notes"]:
+            note.pop("leadingRestBeats", None)
+            note.pop("followingRestBeats", None)
+        with tempfile.TemporaryDirectory() as td:
+            report, tree = self._run(events, omr, td)
+            self.assertEqual(report["status"], "REVIEW")
+            self.assertEqual(report["summary"]["unsupported_boundary_rests_removed"], 0)
+            self.assertEqual(report["summary"]["unverified_boundary_rests_preserved"], 2)
+            self.assertEqual(report["summary"]["source_backed_boundary_rests_preserved"], 0)
+            self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 2)
+
+    def test_allowlisted_partial_measure_removes_only_unobserved_rests_with_missing_beat_hint(self):
+        events = _rest(2) + _pitch("C") + _pitch("D") + _rest(2)
+        omr = _omr([0.3, 0.7])
+        for note in omr["pages"][0]["score"]["notes"]:
+            note.pop("leadingRestBeats", None)
+            note.pop("followingRestBeats", None)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "source.musicxml"
+            omr_file = root / "source.omr.json"
+            output = root / "clean.musicxml"
+            source.write_text(_score_xml(events), encoding="utf-8")
+            omr_file.write_text(json.dumps(omr), encoding="utf-8")
+            report = reconcile_unbacked_omr_rests(
+                source, omr_file, output, partial_measures=["1"]
+            )
+            tree = etree.parse(str(output))
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["summary"]["unsupported_boundary_rests_removed"], 2)
+            self.assertEqual(report["summary"]["explicit_partial_boundary_rests_removed"], 2)
+            self.assertTrue(report["pitched_event_signature_preserved"])
+            self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 0)
+            self.assertEqual(len(tree.xpath("//*[local-name()='pitch']")), 2)
+            self.assertEqual(
+                tree.xpath("string(//*[local-name()='measure']/@implicit)"), "yes"
+            )
+
+    def test_allowlisted_measure_still_preserves_explicit_nonzero_omr_rest_hint(self):
+        events = _rest(2) + _pitch("C") + _pitch("D") + _rest(2)
+        omr = _omr([0.3, 0.7])
+        for note in omr["pages"][0]["score"]["notes"]:
+            note["leadingRestBeats"] = 0.5
+            note["followingRestBeats"] = 0.5
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "source.musicxml"
+            omr_file = root / "source.omr.json"
+            output = root / "clean.musicxml"
+            source.write_text(_score_xml(events), encoding="utf-8")
+            omr_file.write_text(json.dumps(omr), encoding="utf-8")
+            report = reconcile_unbacked_omr_rests(
+                source, omr_file, output, partial_measures=["1"]
+            )
+            tree = etree.parse(str(output))
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["summary"]["unsupported_boundary_rests_removed"], 0)
+            self.assertEqual(report["summary"]["source_backed_boundary_rests_preserved"], 2)
+            self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 2)
+
     def test_removes_all_unbacked_leading_and_trailing_rests(self):
         events = _rest(2) + _pitch("C") + _pitch("D") + _rest(2)
         with tempfile.TemporaryDirectory() as td:
