@@ -614,7 +614,11 @@ def _apply_mei_lyric_row_offsets(
     mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
     tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
     points_per_tenth = 72.0 * (mm / max(tenths, 1e-6)) / 25.4
-    points_per_mei_unit = points_per_tenth * 5.0
+    # Verovio's MEI virtual unit maps to one MusicXML adjacent-line
+    # spacing in the rendered staff geometry (10 MusicXML tenths). This
+    # calibration is confirmed by the PDF integration test: using 5 tenths
+    # produced a 24 pt baseline pitch where the target was ~49 pt.
+    points_per_mei_unit = points_per_tenth * 10.0
     if points_per_mei_unit <= 0:
         raise ValueError("MusicXML scaling produced an invalid MEI lyric offset unit.")
 
@@ -713,9 +717,10 @@ def _apply_mei_system_spacing(
                 distance_tenths = float(distance.text)
             except (TypeError, ValueError):
                 continue
-            # MusicXML tenths -> MEI virtual units: 5 tenths per half-interline.
+            # Verovio MEI virtual units are calibrated to one
+            # adjacent staff-line spacing, i.e. 10 MusicXML tenths.
             measure_spacing[measure.get("number", str(index))] = max(
-                1.0, distance_tenths / 5.0
+                1.0, distance_tenths / 10.0
             )
 
     inserted = 0
