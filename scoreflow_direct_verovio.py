@@ -642,12 +642,6 @@ def render_musicxml_to_pdf(
         target_svg_height_px = page_height_mm * 96.0 / 25.4
         raw_svg_root = etree.fromstring(svg.encode("utf-8"))
         svg_view_box = raw_svg_root.get("viewBox", "")
-        svg_font_size_css_px = _svg_css_font_size_for_physical_points(
-            svg_view_box,
-            font_size_pt=lyric_font_size_pt,
-            output_width_px=target_svg_width_px,
-        )
-        svg_lyric_texts = _extract_svg_lyric_texts(svg)
         svg, pdf_page_bytes, styled_lyric_text_count, measured_lyric_font_size_pt, lyric_calibration_attempts = (
             _calibrate_svg_lyric_size_to_pdf(
                 svg,
@@ -729,7 +723,7 @@ def render_musicxml_to_pdf(
             "svg_width_attribute": svg_width_attr,
             "svg_height_attribute": svg_height_attr,
             "svg_lyric_font_size_samples": syl_font_samples,
-            "matches_target_physical_size": True,
+            "matches_target_physical_size": abs(measured_lyric_font_size_pt - lyric_font_size_pt) <= max(0.25, lyric_font_size_pt * 0.01),
         })
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -785,7 +779,13 @@ def render_musicxml_to_pdf(
         "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
         "lyric_font_size_mei_pt": round(lyric_font_size_mei_pt, 2),
         "lyric_font_size_svg_px": round(lyric_font_size_svg_px, 2),
-        "svg_font_size_conversion": "physical_pdf_points -> svg_viewBox_user_units -> fixed_cairosvg_canvas",
+        "lyric_font_size_measured_pdf_pt_by_page": [
+            page["lyric_font_size_measured_pdf_pt"] for page in page_reports
+        ],
+        "all_pages_lyric_size_verified": all(
+            page["matches_target_physical_size"] for page in page_reports
+        ),
+        "svg_font_size_conversion": "closed_loop_pdf_text_measurement_and_svg_font_size_calibration",
         "lyric_syllables_styled": len(lyric_syllables),
         "lyric_svg_text_nodes_styled_total": sum(
             page["lyric_svg_text_nodes_styled"] for page in page_reports
