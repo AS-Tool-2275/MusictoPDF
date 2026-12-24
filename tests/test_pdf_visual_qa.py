@@ -72,6 +72,20 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertGreater(report["text_collision_count"], 0)
             self.assertEqual(report["text_geometry_status"], "REVIEW")
 
+    def test_detects_large_overlap_between_large_lyric_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "score.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((80, 250), "Hồng ân Chúa", fontsize=32.95)
+            page.insert_text((80, 228.3), "Lòng hân hoan", fontsize=32.95)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(path)
+            self.assertGreater(report["text_collision_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+
     def test_stacked_verse_rows_are_not_mistaken_for_collisions(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "score.pdf"
