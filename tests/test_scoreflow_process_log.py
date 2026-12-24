@@ -94,7 +94,7 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         source = UI_SOURCE.read_text(encoding="utf-8")
         self.assertNotIn("show_command", source)
         self.assertNotIn("Hiện lệnh xử lý", source)
-        self.assertIn("with _capture_process_ui(process_log):", source)
+        self.assertIn("with _capture_process_ui(process_log, process_log_placeholder):", source)
         self.assertIn('with st.expander("Process log", expanded=True):', source)
 
 
