@@ -125,6 +125,8 @@ class DirectVerovioTests(unittest.TestCase):
             source = Path(td) / "input.musicxml"
             output = Path(td) / "output.pdf"
             report_path = Path(td) / "render.json"
+
+            normalized_musicxml = Path(td) / "normalized.musicxml"
             source.write_text(XML, encoding="utf-8")
             report = render_musicxml_to_pdf(
                 source,
@@ -135,6 +137,7 @@ class DirectVerovioTests(unittest.TestCase):
                 systems_per_page=1,
                 text_font_family="Noto Sans Condensed",
                 report_path=report_path,
+                normalized_musicxml_output=normalized_musicxml,
             )
             self.assertTrue(output.is_file())
             self.assertGreater(output.stat().st_size, 1000)
@@ -183,6 +186,18 @@ class DirectVerovioTests(unittest.TestCase):
                 f"Expected ~33 pt 2027 lyrics, got {lyric_sizes}",
             )
             self.assertTrue(report_path.is_file())
+            self.assertTrue(normalized_musicxml.is_file())
+            from lxml import etree
+            normalized_tree = etree.parse(str(normalized_musicxml))
+            normalized_family = report["registered_font_family"]
+            self.assertEqual(
+                normalized_tree.xpath("string((//*[local-name()='lyric-font'])[1]/@font-family)"),
+                normalized_family,
+            )
+            self.assertTrue(all(
+                node.get("font-family") == normalized_family
+                for node in normalized_tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
+            ))
 
 if __name__ == "__main__":
     unittest.main()
