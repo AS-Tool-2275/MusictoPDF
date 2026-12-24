@@ -373,8 +373,8 @@ def _system_distance_for_verses(
         return 28.0
     # 33 pt lyrics need more room than the legacy 14 pt profile. A single
     # verse should not inherit the same 58 mm pitch as a three-verse staff.
-    line_height_mm = float(lyric_font_size_pt) * 25.4 / 72.0 * 1.12
-    return round(18.0 + rows * line_height_mm + 4.0, 2)
+    line_pitch_mm = 11.0 * max(0.75, float(lyric_font_size_pt) / 32.95)
+    return round(25.0 + rows * line_pitch_mm, 2)
 
 
 def _set_print_system_distance(
