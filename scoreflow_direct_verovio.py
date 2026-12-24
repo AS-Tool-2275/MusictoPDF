@@ -627,6 +627,7 @@ def _apply_mei_lyric_row_offsets(
         VEROVIO_DEFAULT_ROW_PITCH_EM,
         LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO,
         LYRIC_ROW_GAP_PT,
+        DEFAULT_FONT_LINE_HEIGHT_EM,
         _font_vertical_metrics,
     )
 
@@ -648,7 +649,12 @@ def _apply_mei_lyric_row_offsets(
         else font_line_height_pt * LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO
     )
     target_row_pitch_pt = font_line_height_pt + LYRIC_ROW_GAP_PT
-    default_row_pitch_pt = float(lyric_font_size_pt) * VEROVIO_DEFAULT_ROW_PITCH_EM
+    default_row_pitch_pt = (
+        float(lyric_font_size_pt)
+        * VEROVIO_DEFAULT_ROW_PITCH_EM
+        * float(font_metrics["line_height_em"])
+        / DEFAULT_FONT_LINE_HEIGHT_EM
+    )
     extra_row_pitch_pt = max(0.0, target_row_pitch_pt - default_row_pitch_pt)
     baseline_shift_units = baseline_shift_pt_scaled / points_per_mei_unit
     row_pitch_extra_units = extra_row_pitch_pt / points_per_mei_unit
@@ -688,11 +694,9 @@ def _apply_mei_lyric_row_offsets(
             return (1, str(value).casefold())
 
     group_verses: dict[tuple[int, int, str], set[str]] = {}
-    group_contexts: dict[tuple[int, int, str], tuple[etree._Element | None, etree._Element | None]] = {}
     for syllable in syllables:
         group_key, section_node, staff_node = _context(syllable)
         group_verses.setdefault(group_key, set()).add(_verse_number(syllable))
-        group_contexts[group_key] = (section_node, staff_node)
 
     row_rank_by_group = {
         group_key: {
