@@ -658,6 +658,7 @@ class DirectVerovioTests(unittest.TestCase):
     )
     def test_lyric_spacing_generalizes_across_font_sizes_and_page_shapes(self):
         import pymupdf as fitz
+        from lxml import etree
         from pdf_visual_qa import _staff_system_count
 
         profiles = (
