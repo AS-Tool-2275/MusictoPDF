@@ -121,7 +121,9 @@ def add_harmony_to_measure(
 
     namespace = etree.QName(measure).namespace
     tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
-    harmony = etree.Element(tag("harmony"), placement="above", staff=str(staff))
+    # MusicXML 3.1 harmony has no @staff attribute. Placement is schema-valid;
+    # the staff argument remains accepted for API compatibility only.
+    harmony = etree.Element(tag("harmony"), placement="above")
 
     root = etree.SubElement(harmony, tag("root"))
     _append_text(root, "root-step", chord["root_step"])
