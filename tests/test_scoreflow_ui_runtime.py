@@ -21,6 +21,15 @@ class StreamlitRuntimeImportTests(unittest.TestCase):
         )
 
 
+    def test_streamlit_bootstrap_preloads_the_current_chord_ocr_api(self):
+        source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
+        source = source_path.read_text(encoding="utf-8")
+        self.assertIn("load_runtime_module(", source)
+        self.assertIn('package_root / "chord_ocr.py"', source)
+        self.assertIn('"recover_chords_from_source"', source)
+        self.assertIn('"normalize_musicxml_chord_display"', source)
+        self.assertIn('sys.modules.pop(module_name, None)', source)
+
     def test_runtime_loader_replaces_a_stale_cached_module(self):
         import sys
         import tempfile
