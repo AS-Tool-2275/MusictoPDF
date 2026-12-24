@@ -105,6 +105,10 @@ def build_verovio_options(
         "pageMarginTop": int(round(margin_mm * 10)),
         "pageMarginBottom": int(round(margin_mm * 10)),
         "systemMaxPerPage": int(systems_per_page),
+        # Let each system's actual lyrics/notation extents determine the
+        # required gap. A global minimum of four MEI units wastes vertical
+        # space in one-line chorus systems.
+        "spacingSystem": 0,
         "adjustPageHeight": False,
         "adjustPageWidth": False,
         # Do not vertically stretch sparse pages: the source break plan
@@ -687,86 +691,37 @@ def _apply_mei_lyric_row_offsets(
 
 def _apply_mei_system_spacing(
     mei_root: etree._Element,
-    musicxml_source: str | Path,
+    musicxml_source: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Translate MusicXML per-system bottom-to-top gaps into MEI scoreDef.
+    """Set a compact system-spacing minimum and let content extents expand it.
 
-    Verovio's MusicXML import produces explicit <sb>/<pb> markers in MEI, but
-    per-measure MusicXML print/system-layout overrides are not consistently
-    retained when the MEI intermediate is reloaded. MEI scoreDef@spacing.system
-    is the supported per-section system-spacing control.
+    Verovio's per-section scoreDef spacing.system import was not reflected in
+    rendered PDF integration measurements. A zero minimum is the supported
+    layout mode for content-aware spacing: lyric blocks and notation extents
+    still force the next system down when required, while one-row chorus
+    systems do not inherit a large fixed minimum.
     """
-    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
-    music_root = etree.parse(str(musicxml_source), parser).getroot()
-    scaling = next((node for node in music_root.iter() if _local(node) == "scaling"), None)
-    mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
-    tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
-
-    measure_spacing: dict[str, float] = {}
-    parts = [node for node in music_root if _local(node) == "part"]
-    if parts:
-        for index, measure in enumerate(
-            (node for node in parts[0] if _local(node) == "measure"),
-            1,
-        ):
-            print_node = _musicxml_measure_start_print(measure)
-            if print_node is None or print_node.get("new-system") != "yes":
-                continue
-            layout = _child(print_node, "system-layout")
-            distance = _child(layout, "system-distance") if layout is not None else None
-            if distance is None or not (distance.text or "").strip():
-                continue
-            try:
-                distance_tenths = float(distance.text)
-            except (TypeError, ValueError):
-                continue
-            # MEI virtual unit is half the MusicXML adjacent-line spacing:
-            # 5 MusicXML tenths per unit.
-            measure_spacing[measure.get("number", str(index))] = max(
-                1.0, distance_tenths / 5.0
-            )
-
-    # Remove adapter-owned scoreDefs once before rebuilding the local
-    # system layout. Removing them inside the measure loop would delete the
-    # override inserted for the previous measure when multiple system starts
-    # share one MEI section.
+    removed = 0
+    updated = 0
     for parent in mei_root.iter():
         for node in list(parent):
             if _local(node) == "scoreDef" and node.get("type") == "scoreflow-layout":
                 parent.remove(node)
+                removed += 1
 
-    inserted = 0
-    samples: list[dict[str, Any]] = []
-    for measure in (node for node in mei_root.iter() if _local(node) == "measure"):
-        measure_number = measure.get("n", "")
-        if measure_number not in measure_spacing:
-            continue
-        parent = measure.getparent()
-        if parent is None or _local(parent) not in {"section", "ending"}:
-            continue
-        # The adapter-owned scoreDefs were removed once above. Existing
-        # musical scoreDef nodes and their attributes are never overwritten.
-        namespace = etree.QName(mei_root).namespace
-        tag = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
-        score_def = etree.Element(tag)
-        score_def.set("spacing.system", f"{measure_spacing[measure_number]:.3f}")
-        score_def.set("type", "scoreflow-layout")
-        parent.insert(parent.index(measure), score_def)
-        inserted += 1
-        if len(samples) < 16:
-            samples.append({
-                "measure": measure_number,
-                "spacing_system_mei_units": round(measure_spacing[measure_number], 3),
-            })
+    score_defs = [node for node in mei_root.iter() if _local(node) == "scoreDef"]
+    for score_def in score_defs:
+        score_def.set("spacing.system", "0")
+        updated += 1
+
     return {
-        "engine": "ScoreFlow MEI Per-System Spacing",
-        "version": "1.0.0",
-        "status": "PASS" if inserted else "SKIPPED",
-        "system_spacing_overrides_inserted": inserted,
-        "measure_spacing_map": {
-            key: round(value, 3) for key, value in measure_spacing.items()
-        },
-        "samples": samples,
+        "engine": "ScoreFlow MEI Content-Aware System Spacing",
+        "version": "1.1.0",
+        "status": "PASS" if updated else "REVIEW",
+        "system_spacing_mode": "zero_minimum_auto_expand_to_content_extents",
+        "spacing_system_minimum_mei_units": 0,
+        "score_defs_updated": updated,
+        "stale_scoreflow_layout_defs_removed": removed,
         "musicxml_content_changed": False,
     }
 
