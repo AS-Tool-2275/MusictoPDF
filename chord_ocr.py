@@ -236,12 +236,11 @@ def add_harmony_to_measure(
         if chord.get("bass_alter"):
             _append_text(bass, "bass-alter", str(chord["bass_alter"]))
 
-    if not _add_visible_chord_direction(measure, chord["symbol"], staff=staff):
-        return False
+    _add_visible_chord_direction(measure, chord["symbol"], staff=staff)
 
     notes = [index for index, node in enumerate(measure) if _local(node) == "note"]
     insert_at = notes[0] if notes else len(measure)
-    measure.insert(insert_at + 1, harmony)
+    measure.insert(insert_at, harmony)
     return True
 
 
