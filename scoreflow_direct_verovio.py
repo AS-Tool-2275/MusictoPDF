@@ -325,6 +325,17 @@ def render_musicxml_to_pdf(
             normalized_musicxml_path.unlink(missing_ok=True)
     if loaded is False:
         raise RuntimeError("Verovio rejected the optimized MusicXML input.")
+
+    # MusicXML import builds staff/lyric layout after the initial Toolkit
+    # options are set. Re-apply the canonical text font after import so the
+    # document Resources receives it before the first SVG layout pass.
+    post_import_options_ok = toolkit.setOptions(options)
+    if post_import_options_ok is False:
+        raise RuntimeError(
+            "Verovio rejected post-import text/layout options. "
+            f"Toolkit log: {toolkit.getLog()!r}"
+        )
+
     page_count = int(toolkit.getPageCount())
     if page_count < 1:
         raise RuntimeError("Verovio returned zero pages.")
