@@ -35,6 +35,8 @@ _NOTE_TYPE_QUARTERS = {
     "64th": 0.0625,
     "128th": 0.03125,
     "256th": 0.015625,
+    "512th": 0.0078125,
+    "1024th": 0.00390625,
 }
 _NOTE_TYPE_ORDER = list(_NOTE_TYPE_QUARTERS)
 _CHILD_ORDER = {
