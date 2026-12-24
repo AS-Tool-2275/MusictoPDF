@@ -35,7 +35,7 @@ from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_partial_boundary_rests, reconcile_unbacked_omr_rests  # noqa: E402
 from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography  # noqa: E402
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
 
@@ -447,6 +447,7 @@ if run and uploaded:
             typography_report = None
             manual_merge_report = None
             lyrics_report = None
+            section_number_report = None
             chords_report = None
             chord_display_report = None
             source_for_render: Path
@@ -673,6 +674,53 @@ if run and uploaded:
                                 "Lyrics OCR/Alignment còn vị trí cần soát. Chỉ những âm tiết căn được vào note mới được ghi vào MusicXML; "
                                 "không tự sinh lời cho phần chưa chắc chắn."
                             )
+                    # The fourth OCR row is the chorus in this workflow. Normalize
+                    # its MusicXML lyric number to row 1 only inside the declared
+                    # chorus measure range, so it starts at the top lyric lane.
+                    chorus_sections = [
+                        section for section in (lyrics_report or {}).get("sections", [])
+                        if str(section.get("section_id", "")).casefold() == "chorus"
+                    ]
+                    if chorus_sections and source_for_render is not None and source_for_render.is_file():
+                        normalized_sections_xml = work / f"{output_stem}.section_lyrics.musicxml"
+                        try:
+                            section_number_report = normalize_section_lyric_numbers(
+                                source_for_render,
+                                normalized_sections_xml,
+                                chorus_sections,
+                                section_id="chorus",
+                                display_lyric_number="1",
+                            )
+                            if section_number_report.get("status") == "PASS" and normalized_sections_xml.is_file():
+                                source_for_render = normalized_sections_xml
+                                for section in (lyrics_report or {}).get("sections", []):
+                                    if str(section.get("section_id", "")).casefold() == "chorus":
+                                        section["source_lyric_number"] = section.get("lyric_number", 4)
+                                        section["lyric_number"] = 1
+                                        section["display_lyric_number"] = 1
+                                lyrics_report["section_number_normalization"] = section_number_report
+                                st.write("**Section-aware Lyrics Layout**")
+                                st.json(section_number_report)
+                            else:
+                                section_number_report = {
+                                    "engine": "ScoreFlow Section-aware Lyrics Layout",
+                                    "status": "REVIEW",
+                                    "reason": "Chorus lyric rows could not be safely normalized.",
+                                }
+                                lyrics_report["section_number_normalization"] = section_number_report
+                                st.warning("Không thể đưa điệp khúc về dòng lời đầu tiên một cách an toàn.")
+                        except Exception as section_exc:
+                            section_number_report = {
+                                "engine": "ScoreFlow Section-aware Lyrics Layout",
+                                "status": "REVIEW",
+                                "error": f"{type(section_exc).__name__}: {section_exc}",
+                            }
+                            lyrics_report["section_number_normalization"] = section_number_report
+                            st.warning(
+                                "Chuẩn hóa dòng lời điệp khúc chưa hoàn tất: "
+                                f"{type(section_exc).__name__}: {section_exc}"
+                            )
+
                     except Exception as lyric_exc:
                         lyrics_report = {
                             "engine": "ScoreFlow Vietnamese Lyrics OCR",
@@ -1167,38 +1215,35 @@ if run and uploaded:
                         else:
                             expected_system_count = None
                             expected_distribution = None
-                        if expected_system_count is not None:
-                            pdf_visual_report = inspect_pdf_layout(
-                                out_pdf,
-                                expected_system_count=expected_system_count,
-                                expected_systems_per_page=expected_distribution,
-                            )
-                            st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
-                            st.json({
-                                "status": pdf_visual_report.get("status"),
-                                "expected_system_count": pdf_visual_report.get("expected_system_count"),
-                                "actual_system_count": pdf_visual_report.get("actual_system_count"),
-                                "expected_systems_per_page": pdf_visual_report.get("expected_systems_per_page"),
-                                "actual_systems_per_page": pdf_visual_report.get("actual_systems_per_page"),
-                                "warnings": pdf_visual_report.get("warnings"),
-                                "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
-                            })
-                            pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
-                            pdf_visual_json.write_text(
-                                json.dumps(pdf_visual_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                        else:
-                            pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
-                            pdf_visual_report = {
-                                "engine": "ScoreFlow PDF Visual QA",
-                                "status": "SKIPPED",
-                                "reason": "No image/PDF source system inventory was available for this MusicXML input.",
-                            }
-                            pdf_visual_json.write_text(
-                                json.dumps(pdf_visual_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
+                        # Always inspect the actual PDF, even for MusicXML-only
+                        # inputs. Missing source-system inventory suppresses only
+                        # the comparison, never text/page geometry QA.
+                        lyric_inventory = _musicxml_lyric_texts(source_for_render)
+                        pdf_visual_report = inspect_pdf_layout(
+                            out_pdf,
+                            expected_system_count=expected_system_count,
+                            expected_systems_per_page=expected_distribution,
+                            lyric_tokens=lyric_inventory,
+                        )
+                        st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
+                        st.json({
+                            "status": pdf_visual_report.get("status"),
+                            "expected_system_count": pdf_visual_report.get("expected_system_count"),
+                            "actual_system_count": pdf_visual_report.get("actual_system_count"),
+                            "expected_systems_per_page": pdf_visual_report.get("expected_systems_per_page"),
+                            "actual_systems_per_page": pdf_visual_report.get("actual_systems_per_page"),
+                            "lyric_tokens_checked": sum(
+                                page.get("text_geometry", {}).get("lyric_tokens_checked", 0)
+                                for page in pdf_visual_report.get("page_details", [])
+                            ),
+                            "warnings": pdf_visual_report.get("warnings"),
+                            "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
+                        })
+                        pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
+                        pdf_visual_json.write_text(
+                            json.dumps(pdf_visual_report, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
 
                         report_data = {}
                         if render_json.is_file():
@@ -1208,6 +1253,15 @@ if run and uploaded:
                                 report_data = {}
 
                         release_blockers = []
+                        if report_data.get("status") != "PASS":
+                            release_blockers.append("Direct Renderer chưa PASS.")
+                        if report_data.get("musicxml_counts_preserved") is not True:
+                            release_blockers.append("Renderer chưa chứng minh bảo toàn số lượng sự kiện MusicXML.")
+                        content_verification = report_data.get("pdf_content_verification") or {}
+                        if content_verification.get("status") != "PASS" or content_verification.get("svg_lyrics_complete") is not True:
+                            release_blockers.append("Đối chiếu nội dung lời ca giữa MusicXML và SVG chưa PASS.")
+                        if section_number_report is not None and section_number_report.get("status") != "PASS":
+                            release_blockers.append("Section-aware Lyrics Layout chưa PASS.")
                         if not is_musicxml:
                             if source_meter is None:
                                 release_blockers.append(
@@ -1250,8 +1304,8 @@ if run and uploaded:
                             release_blockers.append("Manual Measure Merge còn cặp cần review.")
                         if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
                             release_blockers.append("Source System Layout Preservation chưa PASS.")
-                        if pdf_visual_report is None or pdf_visual_report.get("status") not in {"PASS", "SKIPPED"}:
-                            release_blockers.append("PDF Visual QA chưa PASS.")
+                        if pdf_visual_report is None or pdf_visual_report.get("status") != "PASS":
+                            release_blockers.append("PDF Visual QA chưa PASS; không chấp nhận bỏ qua kiểm tra trang.")
                         elif pdf_visual_report.get("text_geometry_status") not in {"PASS", None}:
                             release_blockers.append("PDF text geometry còn va chạm/khoảng cách chữ cần review.")
                         if release_blockers:
