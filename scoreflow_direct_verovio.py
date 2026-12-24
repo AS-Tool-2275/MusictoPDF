@@ -14,6 +14,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -47,18 +48,16 @@ def build_verovio_options(
     page_height_mm: float,
     margin_mm: float,
     systems_per_page: int,
-    text_font_alias: str = "ScoreFlowLyrics",
-    text_font_file: str | None = None,
+    text_font_family: str = "Liberation Sans",
 ) -> dict[str, Any]:
-    """Build deterministic options; encoded MusicXML controls system/page breaks."""
+    """Build deterministic options; the MusicXML carries the encoded system/page breaks."""
     if page_width_mm <= 0 or page_height_mm <= 0:
         raise ValueError("Page dimensions must be positive.")
     if margin_mm < 0 or 2 * margin_mm >= min(page_width_mm, page_height_mm):
         raise ValueError("Page margin is invalid for the selected page size.")
     if systems_per_page < 1:
         raise ValueError("systems_per_page must be at least 1.")
-    # Verovio page dimensions use tenths of a millimetre (2100 x 2970 = A4).
-    options = {
+    return {
         "inputFrom": "musicxml",
         "breaks": "encoded",
         "pageWidth": int(round(page_width_mm * 10)),
@@ -82,21 +81,54 @@ def build_verovio_options(
         "svgViewBox": True,
         "svgFormatRaw": True,
         "scale": 100,
-        "fontText": text_font_alias,
+        "fontText": text_font_family,
         "lyricWordSpace": 1.6,
         "lyricHeightFactor": 1.15,
         "lyricVerseCollapse": False,
         "lyricNoStartHyphen": False,
     }
-    if text_font_file:
-        font_path = Path(text_font_file).expanduser()
-        if not font_path.is_file():
-            raise FileNotFoundError(f"Configured lyric font file does not exist: {font_path}")
-        # fontAddTextAs is a repeatable Verovio OptionArray. The Python
-        # toolkit requires a JSON/Python list even when registering one font.
-        options["fontAddTextAs"] = [f"{text_font_alias}={font_path.resolve()}"]
-    return options
 
+
+def _apply_canonical_lyric_font(
+    input_musicxml: str | Path,
+    output_musicxml: str | Path,
+    family: str,
+) -> Path:
+    """Normalize every lyric font-family hint to the exact font family Verovio registered."""
+    source = Path(input_musicxml)
+    target = Path(output_musicxml)
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    tree = etree.parse(str(source), parser)
+    root = tree.getroot()
+    namespace = etree.QName(root).namespace
+
+    def q(name: str) -> str:
+        return f"{{{namespace}}}{name}" if namespace else name
+
+    defaults = next((x for x in root if _local(x) == "defaults"), None)
+    if defaults is None:
+        defaults = etree.Element(q("defaults"))
+        part_list = next((x for x in root if _local(x) == "part-list"), None)
+        if part_list is None:
+            root.insert(0, defaults)
+        else:
+            root.insert(list(root).index(part_list), defaults)
+
+    lyric_font = next((x for x in defaults if _local(x) == "lyric-font"), None)
+    if lyric_font is None:
+        lyric_font = etree.SubElement(defaults, q("lyric-font"))
+    lyric_font.set("font-family", family)
+    lyric_font.set("font-weight", "bold")
+
+    lyric_count = 0
+    for lyric in (x for x in root.iter() if _local(x) == "lyric"):
+        lyric.set("font-family", family)
+        lyric.set("font-weight", "bold")
+        lyric_count += 1
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    return target
 
 def _discover_text_font_file(family: str, configured: str | None = None) -> Path:
     """Resolve an installed static font and fail rather than silently substituting."""
@@ -150,9 +182,9 @@ def render_musicxml_to_pdf(
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
     systems_per_page: int = 4,
-    text_font_alias: str = "ScoreFlowLyrics",
     text_font_source_family: str = "Noto Sans Condensed",
     text_font_file: str | None = None,
+    normalized_musicxml_out: str | Path | None = None,
     report_path: str | Path | None = None,
 ) -> dict[str, Any]:
     source = Path(input_musicxml)
@@ -162,14 +194,6 @@ def render_musicxml_to_pdf(
 
     before_counts = _count_musicxml(source)
     resolved_font_path = _discover_text_font_file(text_font_source_family, text_font_file)
-    options = build_verovio_options(
-        page_width_mm=page_width_mm,
-        page_height_mm=page_height_mm,
-        margin_mm=margin_mm,
-        systems_per_page=systems_per_page,
-        text_font_alias=text_font_alias,
-        text_font_file=str(resolved_font_path),
-    )
 
     try:
         import verovio
@@ -189,30 +213,55 @@ def render_musicxml_to_pdf(
     toolkit = verovio.toolkit()
     register_file = getattr(toolkit, "registerTextFontFile", None)
     register_buffer = getattr(toolkit, "registerTextFont", None)
-    use_file_registration = callable(register_file)
-    use_buffer_registration = not use_file_registration and callable(register_buffer)
-    if use_file_registration or use_buffer_registration:
-        # The font file is registered after setOptions because setOptions may
-        # rebuild the option registry. Registering afterwards ensures that the
-        # chosen family alias exists when the MusicXML importer starts.
-        options.pop("fontAddTextAs", None)
-    toolkit.setOptions(options)
-
-    font_registration_method = None
-    registered_font_family = ""
-    if use_file_registration:
-        registered_font_family = str(register_file(str(resolved_font_path), text_font_alias) or "")
+    if callable(register_file):
+        registered_font_family = str(register_file(str(resolved_font_path), "") or "")
         font_registration_method = "registerTextFontFile"
-    elif use_buffer_registration:
+    elif callable(register_buffer):
         font_bytes = resolved_font_path.read_bytes()
-        registered_font_family = str(register_buffer(font_bytes, len(font_bytes), text_font_alias) or "")
+        registered_font_family = str(register_buffer(font_bytes, len(font_bytes), "") or "")
         font_registration_method = "registerTextFont"
-
-    if font_registration_method and not registered_font_family:
+    else:
+        raise RuntimeError(
+            "This Verovio Python build does not expose registerTextFontFile/registerTextFont; "
+            "refusing to silently substitute a different lyric font."
+        )
+    if not registered_font_family:
         raise RuntimeError(
             f"Verovio could not register the lyric font file: {resolved_font_path}"
         )
-    loaded = toolkit.loadFile(str(source))
+
+    options = build_verovio_options(
+        page_width_mm=page_width_mm,
+        page_height_mm=page_height_mm,
+        margin_mm=margin_mm,
+        systems_per_page=systems_per_page,
+        text_font_family=registered_font_family,
+    )
+    toolkit.setOptions(options)
+
+    temporary_normalized_path: Path | None = None
+    if normalized_musicxml_out:
+        render_musicxml = _apply_canonical_lyric_font(
+            source, normalized_musicxml_out, registered_font_family
+        )
+    else:
+        handle = tempfile.NamedTemporaryFile(
+            prefix="scoreflow_font_normalized_",
+            suffix=".musicxml",
+            dir=str(target.parent),
+            delete=False,
+        )
+        temporary_normalized_path = Path(handle.name)
+        handle.close()
+        render_musicxml = _apply_canonical_lyric_font(
+            source, temporary_normalized_path, registered_font_family
+        )
+
+    try:
+        loaded = toolkit.loadFile(str(render_musicxml))
+    finally:
+        if temporary_normalized_path is not None:
+            temporary_normalized_path.unlink(missing_ok=True)
     if loaded is False:
         raise RuntimeError("Verovio rejected the optimized MusicXML input.")
     page_count = int(toolkit.getPageCount())
@@ -275,9 +324,10 @@ def render_musicxml_to_pdf(
         "musicxml_counts_after": after_counts,
         "musicxml_counts_preserved": before_counts == after_counts,
         "verovio_options": options,
-        "text_font_alias": text_font_alias,
+        "text_font_family": registered_font_family,
         "text_font_source_family": text_font_source_family,
         "text_font_file": str(resolved_font_path),
+        "normalized_musicxml_file": str(normalized_musicxml_out) if normalized_musicxml_out else None,
         "font_registration_method": font_registration_method or "fontAddTextAs_option_array",
         "registered_font_family": registered_font_family or text_font_alias,
         "pages": page_reports,
@@ -304,9 +354,9 @@ def main() -> int:
     parser.add_argument("--page-height-mm", type=float, default=228.6)
     parser.add_argument("--margin-mm", type=float, default=6.35)
     parser.add_argument("--systems-per-page", type=int, default=4)
-    parser.add_argument("--text-font-alias", default="ScoreFlowLyrics")
     parser.add_argument("--text-font-source-family", default="Noto Sans Condensed")
     parser.add_argument("--text-font-file", default=None)
+    parser.add_argument("--musicxml-out", default=None)
     args = parser.parse_args()
     try:
         report = render_musicxml_to_pdf(
@@ -316,9 +366,9 @@ def main() -> int:
             page_height_mm=args.page_height_mm,
             margin_mm=args.margin_mm,
             systems_per_page=args.systems_per_page,
-            text_font_alias=args.text_font_alias,
             text_font_source_family=args.text_font_source_family,
             text_font_file=args.text_font_file,
+            normalized_musicxml_out=args.musicxml_out,
             report_path=args.report,
         )
         print(json.dumps({
