@@ -24,7 +24,7 @@ from typing import Any
 from lxml import etree
 
 
-VEROVIO_TEXT_FONT_ALIAS = "ScoreFlow Lyrics Condensed"
+VEROVIO_TEXT_FONT_ALIAS = "Noto Sans"
 
 
 def _local(node: etree._Element) -> str:
@@ -829,7 +829,7 @@ def render_musicxml_to_pdf(
 
     # Verovio returns the font's canonical OpenType family (e.g. "Noto Sans").
     # Its optional alias is the exact case-sensitive name that must be used
-    # in fontText, MEI lyric.fam and MusicXML text style attributes.
+    # in fontText, MEI lyric.fam and MusicXML text style attributes. Keep this canonical family so CairoSVG/Pango can resolve it.
     registered_font_family = VEROVIO_TEXT_FONT_ALIAS
     options["fontText"] = registered_font_family
     # The Python Verovio binding requires a JSON-serialized options object.
