@@ -103,6 +103,13 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         self.assertEqual(helper("standard", "balanced", 1), 2)
         self.assertEqual(helper("standard", "balanced", 12), 10)
 
+    def test_omr_uncertainty_is_a_release_blocker(self):
+        source = UI_SOURCE.read_text(encoding="utf-8")
+        self.assertIn("Source Analyzer chưa PASS", source)
+        self.assertIn("OMR còn ô nhịp có timing cần review", source)
+        self.assertIn("OMR phải suy luận khóa nhạc", source)
+        self.assertIn("OMR có duration fallback", source)
+
     def test_command_toggle_is_removed_and_process_log_is_the_run_output(self):
         source = UI_SOURCE.read_text(encoding="utf-8")
         self.assertNotIn("show_command", source)
