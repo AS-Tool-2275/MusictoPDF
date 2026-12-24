@@ -116,16 +116,20 @@ def _font(font_path: str | None, size_pt: float):
 
 
 def _text_width_mm(text: str, size_pt: float, font: Any) -> float:
+    """Estimate rendered width in mm using a 96-DPI font and physical points."""
     if not text:
         return 0.0
+    requested_px = max(1.0, float(size_pt) * 96.0 / 72.0)
     if font is not None:
         try:
-            width_px = float(font.getlength(text))
+            base_px = float(getattr(font, "size", requested_px))
+            scale = requested_px / max(1.0, base_px)
+            width_px = float(font.getlength(text)) * scale
         except Exception:
-            width_px = len(text) * size_pt * 0.54
+            width_px = len(text) * requested_px * 0.54
     else:
-        width_px = len(text) * size_pt * 0.54
-    return width_px * 25.4 / 72.0
+        width_px = len(text) * requested_px * 0.54
+    return width_px * 25.4 / 96.0
 
 
 def _lyric_row_width(words: list[tuple[str, str]], size_pt: float, font: Any) -> float:
