@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -162,6 +162,50 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(len(second_print), 1)
             self.assertEqual(second_print[0].get("new-system"), "yes")
             self.assertEqual(second_print[0].get("new-page"), "yes")
+
+    def test_source_typography_profile_increases_lyrics_without_moving_system_breaks(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                "<measure number=\"2\">",
+                "<measure number=\"2\"><print new-system=\"yes\" new-page=\"yes\"/>",
+            )
+            source.write_text(score, encoding="utf-8")
+            before = etree.parse(str(source))
+            before_breaks = [
+                (m.get("number"), m.xpath("string(./*[local-name()='print']/@new-system)"),
+                 m.xpath("string(./*[local-name()='print']/@new-page)"))
+                for m in before.xpath("//*[local-name()='measure']")
+            ]
+
+            report = apply_lyric_typography(
+                source,
+                output,
+                page_width_mm=406.4,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                system_distance_mm=52.0,
+                lyric_font_size_pt=40.0,
+                lyric_font_family="Noto Sans Condensed",
+            )
+            tree = etree.parse(str(output))
+            lyrics = tree.xpath("//*[local-name()='lyric']")
+            lyric_font = tree.xpath("//*[local-name()='lyric-font']")[0]
+            after_breaks = [
+                (m.get("number"), m.xpath("string(./*[local-name()='print']/@new-system)"),
+                 m.xpath("string(./*[local-name()='print']/@new-page)"))
+                for m in tree.xpath("//*[local-name()='measure']")
+            ]
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["lyric_font_size_pt"], 40.0)
+            self.assertEqual(lyric_font.get("font-size"), "40")
+            self.assertEqual(lyric_font.get("font-family"), "Noto Sans Condensed")
+            self.assertEqual(before_breaks, after_breaks)
+            self.assertTrue(report["source_system_breaks_preserved"])
+            for lyric in lyrics:
+                for attr in ("font-size", "font-family", "font-weight"):
+                    self.assertNotIn(attr, lyric.attrib)
 
     def test_optimizer_preserves_existing_rest_count(self):
         with tempfile.TemporaryDirectory() as td:
