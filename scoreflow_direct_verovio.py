@@ -913,6 +913,17 @@ def render_musicxml_to_pdf(
     if not isinstance(mei_data, str) or "<mei" not in mei_data[:2000]:
         raise RuntimeError("Verovio could not export an MEI intermediate for lyric font normalization.")
     mei_root = etree.fromstring(mei_data.encode("utf-8"))
+    mei_layout_marker_report = {
+        "system_break_markers": sum(1 for node in mei_root.iter() if _local(node) == "sb"),
+        "page_break_markers": sum(1 for node in mei_root.iter() if _local(node) == "pb"),
+        "measure_count": sum(1 for node in mei_root.iter() if _local(node) == "measure"),
+        "lyric_syllable_count": sum(1 for node in mei_root.iter() if _local(node) == "syl"),
+        "lyric_syllable_samples": [
+            "".join(node.itertext()).strip()
+            for node in mei_root.iter()
+            if _local(node) == "syl" and "".join(node.itertext()).strip()
+        ][:80],
+    }
     suppressed_lyric_extenders = _suppress_mei_lyric_extenders(mei_root)
     chord_suppression_report = _suppress_mei_semantic_harmonies(mei_root)
     suppressed_mei_harmonies = chord_suppression_report["removed_duplicate_harmonies"]
@@ -1202,6 +1213,8 @@ def render_musicxml_to_pdf(
         "font_options_applied_after_registration": True,
         "toolkit_log_font_errors": sorted(set(unregistered_font_errors)),
         "rendered_svg_lyric_token_count": len(rendered_svg_lyric_texts),
+        "rendered_svg_lyric_text_samples": rendered_svg_lyric_texts[:100],
+        "mei_layout_marker_report": mei_layout_marker_report,
         "rendered_svg_text_node_count": len(rendered_svg_texts),
         "svg_text_font_embedded": True,
         "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
