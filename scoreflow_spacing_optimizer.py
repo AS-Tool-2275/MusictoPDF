@@ -39,6 +39,10 @@ VEROVIO_MUSICXML_ROW_PITCH_CORRECTION = 1.30
 LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO = 0.36
 LYRIC_ROW_GAP_PT = 4.0
 DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
+# Harmony symbols occupy the area immediately above the next staff. Reserve
+# explicit room after the previous lyric block so chord labels cannot collide
+# with the last verse row when the renderer places them above that staff.
+CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 8.0
 
 
 def _verovio_lyric_size(font_size_pt: float) -> float:
@@ -724,6 +728,24 @@ def _pack_systems_by_vertical_budget(
         previous_gap = max(0.0, float(pitch) - terminal)
     if count:
         distribution.append(count)
+
+    # When content-aware terminal heights are supplied, the old branch did
+    # not balance a final one-system page. Move one system from the previous
+    # page only when the two-system final page fits the measured budget.
+    if len(distribution) >= 2 and distribution[-1] == 1 and distribution[-2] >= 3:
+        moved_index = sum(distribution[:-1]) - 1
+        rebalanced_load = max(1.0, float(terminal_heights_mm[moved_index]))
+        for index in range(moved_index + 1, len(system_pitch_mm)):
+            gap_after_previous = max(
+                0.0,
+                float(system_pitch_mm[index - 1]) - float(terminal_heights_mm[index - 1]),
+            )
+            rebalanced_load += gap_after_previous + max(1.0, float(terminal_heights_mm[index]))
+        if distribution[-1] + 1 <= max_systems and rebalanced_load <= budget:
+            distribution[-2] -= 1
+            distribution[-1] += 1
+            breaks[-1] = moved_index
+
     return breaks, distribution, round(budget, 2)
 
 
@@ -1198,14 +1220,40 @@ def _optimize_musicxml_layout_once(
             points_per_tenth=points_per_tenth,
             font_line_height_pt=font_line_height_pt,
         )
+        system_chord_labels = [
+            label
+            for index in range(start, end)
+            for label in records[index].get("chord_labels", [])
+        ]
         system_plans.append({
             "system": system_no + 1,
             "first_measure": start + 1,
             "last_measure": end,
             "lyric_verse_rows": verse_count,
             "lowest_note_y_tenths": round(lowest_note, 2),
+            "system_chord_labels": system_chord_labels,
+            "chord_clearance_before_next_system_mm": 0.0,
             **{key: round(value, 2) for key, value in metrics.items()},
         })
+
+    # Reserve a chord-label lane above the next staff. This space belongs to
+    # the gap after the current system's lyric block, not to the lyric rows,
+    # so lyric baselines and every musical event remain unchanged.
+    for plan, next_plan in zip(system_plans, system_plans[1:]):
+        if next_plan.get("system_chord_labels"):
+            plan["chord_clearance_before_next_system_mm"] = CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM
+            plan["gap_after_lyric_block_mm"] = round(
+                float(plan["gap_after_lyric_block_mm"]) + CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM,
+                2,
+            )
+            plan["system_distance_mm"] = round(
+                float(plan["system_distance_mm"]) + CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM,
+                2,
+            )
+            plan["system_pitch_mm"] = round(
+                float(plan["system_pitch_mm"]) + CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM,
+                2,
+            )
 
     page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
         [float(item["system_pitch_mm"]) for item in system_plans],
