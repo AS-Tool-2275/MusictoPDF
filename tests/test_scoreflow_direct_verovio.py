@@ -252,7 +252,7 @@ class DirectVerovioTests(unittest.TestCase):
     def test_render_only_mei_suppresses_extender_underline(self):
         from lxml import etree
         root = etree.fromstring(
-            b"<mei><syl con='u'><text>Hồng</text></syl><syl con='b'><text>ân</text></syl></mei>"
+            "<mei><syl con='u'><text>Hồng</text></syl><syl con='b'><text>ân</text></syl></mei>".encode("utf-8")
         )
         count = _suppress_mei_lyric_extenders(root)
         self.assertEqual(count, 1)

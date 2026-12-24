@@ -833,9 +833,10 @@ def _optimize_musicxml_layout_once(
             "music_content_changed": False,
         }
 
-    scaling_node = _child(_child(root, "defaults"), "scaling")
-    scaling_mm = float(_text(_child(scaling_node, "millimeters"), "7"))
-    scaling_tenths = float(_text(_child(scaling_node, "tenths"), "40"))
+    defaults_node = _child(root, "defaults")
+    scaling_node = _child(defaults_node, "scaling") if defaults_node is not None else None
+    scaling_mm = float(_text(_child(scaling_node, "millimeters"), "7")) if scaling_node is not None else 7.0
+    scaling_tenths = float(_text(_child(scaling_node, "tenths"), "40")) if scaling_node is not None else 40.0
     scaling_ratio = scaling_tenths / scaling_mm if scaling_mm else 40.0 / 7.0
     points_per_tenth = (
         scaling_mm / scaling_tenths * 72.0 / 25.4
