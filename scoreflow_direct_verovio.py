@@ -70,6 +70,12 @@ def build_verovio_options(
         "systemMaxPerPage": int(systems_per_page),
         "adjustPageHeight": False,
         "adjustPageWidth": False,
+        "justifyVertically": True,
+        # Balanced/arranger layouts may justify a moderately short final system;
+        # projection keeps a much shorter closing phrase compact.
+        "minLastJustification": 0.48 if systems_per_page >= 4 else 0.62,
+        "spacingDurDetection": True,
+        "measureMinWidth": 18,
         "header": "none",
         "footer": "none",
         "mmOutput": True,
