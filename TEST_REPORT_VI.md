@@ -14,7 +14,7 @@ GitHub Actions run 51483075437, commit 66ef2fea6dd4367672603dcecb59b768bf48aed2:
 - Streamlit UI module import regression for `shutil`: PASS.
 - Direct Verovio font-registration regression: no unregistered-font errors.
 
-## CI result already verified
+## Earlier CI baseline (superseded by Pipeline 2.4.1)
 GitHub Actions run 51279636088, commit f1b33895da4c6b6e6d0ff513d323d957ac1b7289:
 - Python dependency installation: PASS.
 - pip check: PASS – no broken requirements.
@@ -24,7 +24,7 @@ GitHub Actions run 51279636088, commit f1b33895da4c6b6e6d0ff513d323d957ac1b7289:
 - Python compile: PASS.
 - 15/15 unit tests: PASS, including source staff detection/masking, lyric/chord filtering, exact adjacent-source-system split merge, different-system non-merge, partial bars, accidental flagging, PDF 8-system distribution and orphan system detection.
 
-A newer set of tests for title/composer metadata and lyric melisma extender start/continue/stop was added after that run; check the latest Actions run before declaring the latest HEAD fully CI-verified.
+Đây là mốc CI lịch sử được giữ lại để đối chiếu; trạng thái hiện tại đã được xác minh riêng ở mục Pipeline 2.4.1 phía trên.
 
 ## Test coverage
 1. Source analyzer detects staff lines/systems and masks title/chord/lyric OCR boxes only on the OMR copy; original remains unchanged.
@@ -32,6 +32,7 @@ A newer set of tests for title/composer metadata and lyric melisma extender star
 3. MusicXML QA tests exact missing note-type repair, unrepresentable duration review, hidden rest preservation, explicit partial bars, adjacent-source-system exact fragment merge, different-system non-merge, section-boundary protection, and accidental mismatch/redundancy.
 4. PDF Visual QA scans actual PDF rasters, confirms 8-system 4+4 distribution and flags an orphan last system.
 5. Lyrics OCR tests embedded title/composer metadata and melisma extender XML.
+6. Full MusicXML XSD integration validates creator order, defaults lyric-font, schema-valid chord harmony, and Streamlit runtime import guards.
 
 ## Hồng Ân Chúa – Fa lê benchmark
 - Embedded PDF metadata: title Hồng ân Chúa, composer Fa lê.
