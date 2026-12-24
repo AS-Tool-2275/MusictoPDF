@@ -315,7 +315,7 @@ with st.sidebar:
             "arranger": "Người đàn – ưu tiên chi tiết nốt",
             "projection": "Sân khấu – chữ lớn, ít hệ/trang",
         }[value],
-        help="Balanced: cỡ chữ đầu ra xấp xỉ 33 pt theo mẫu 2027, 4 hệ/trang. Arranger: khoảng 29 pt, 4 hệ/trang. Projection: khoảng 36 pt, 3 hệ/trang. Các lựa chọn này áp dụng cho cả PDF/ảnh lẫn MusicXML.",
+        help="Balanced: khoảng 33 pt theo mẫu 2027, 4 hệ/trang. Arranger: khoảng 29,5 pt, 4 hệ/trang. Projection: khoảng 36,8 pt, 3 hệ/trang. Các lựa chọn này áp dụng cho cả PDF/ảnh lẫn MusicXML.",
     )
     layout_strategy = st.selectbox(
         "Dàn trang ngang",
@@ -839,14 +839,22 @@ if run and uploaded:
                     target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
                 else:
                     target_page_width_mm, target_page_height_mm, target_margin_mm = 406.4, 228.6, 6.35
-                if target_systems_per_page <= 3:
-                    target_system_distance_mm = 60.0 if target_lyric_size >= 40.0 else 56.0
-                elif target_lyric_size >= 38.0:
-                    target_system_distance_mm = 52.0
-                elif target_lyric_size >= 32.0:
-                    target_system_distance_mm = 48.0
+                if profile == "2027":
+                    # Calibrated from the 2027 reference: four systems/page,
+                    # 3 lyric rows, ~33 pt balanced text and ~58 mm system pitch.
+                    if target_systems_per_page <= 3:
+                        target_system_distance_mm = 62.0 if target_lyric_size >= 60.0 else 58.0
+                    elif target_lyric_size >= 54.0:
+                        target_system_distance_mm = 58.0
+                    elif target_lyric_size >= 48.0:
+                        target_system_distance_mm = 52.0
+                    else:
+                        target_system_distance_mm = 46.0
                 else:
-                    target_system_distance_mm = 42.0
+                    target_system_distance_mm = (
+                        56.0 if target_systems_per_page <= 3
+                        else (42.0 if target_lyric_size >= 13.5 else 38.0)
+                    )
 
                 if layout_strategy == "optimized":
                     optimized_xml = work / f"{output_stem}.spacing_optimized.musicxml"
