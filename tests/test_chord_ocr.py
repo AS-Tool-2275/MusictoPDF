@@ -2,7 +2,7 @@ import unittest
 
 from lxml import etree
 
-from chord_ocr import add_harmony_to_measure, parse_chord_symbol, _measure_for_x
+from chord_ocr import add_harmony_to_measure, parse_chord_symbol, _measure_for_x, normalize_harmony_for_unicode_display
 
 
 class ChordOcrTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class ChordOcrTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(parse_chord_symbol(value))
 
-    def test_harmony_is_inserted_before_notes_and_preserves_symbol_text(self):
+    def test_harmony_is_semantic_but_chord_label_uses_unicode_safe_direction_text(self):
         measure = etree.fromstring(
             b"""<measure number="1">
               <attributes><divisions>10080</divisions></attributes>
@@ -48,16 +48,46 @@ class ChordOcrTests(unittest.TestCase):
         chord = parse_chord_symbol("Bbmaj7")
         self.assertTrue(add_harmony_to_measure(measure, chord))
         children = [etree.QName(child).localname for child in measure]
-        self.assertEqual(children, ["attributes", "harmony", "note"])
+        self.assertEqual(children, ["attributes", "direction", "harmony", "note"])
         harmony = measure.xpath("./harmony")[0]
         self.assertEqual(harmony.get("placement"), "above")
+        self.assertEqual(harmony.get("print-object"), "no")
         self.assertIsNone(harmony.get("staff"))
         self.assertEqual(harmony.xpath("string(./root/root-step)"), "B")
         self.assertEqual(harmony.xpath("string(./root/root-alter)"), "-1")
         self.assertEqual(harmony.xpath("string(./kind)"), "major-seventh")
-        self.assertEqual(harmony.xpath("string(./kind/@text)"), "Bbmaj7")
+        self.assertIsNone(harmony.xpath("string(./kind/@text)") or None)
+        self.assertEqual(
+            measure.xpath("string(./direction/direction-type/words)"),
+            "Bbmaj7",
+        )
+        words = measure.xpath("./direction/direction-type/words")[0]
+        self.assertEqual(words.get("font-family"), "Noto Sans")
         self.assertFalse(add_harmony_to_measure(measure, chord))
         self.assertEqual(len(measure.xpath("./harmony")), 1)
+
+    def test_existing_harmony_is_normalized_without_losing_its_semantic_root(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1">
+              <measure number="1">
+                <harmony><root><root-step>B</root-step><root-alter>-1</root-alter></root>
+                  <kind text="Bbmaj7">major-seventh</kind></harmony>
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+              </measure>
+            </part></score-partwise>"""
+        )
+        added = normalize_harmony_for_unicode_display(root)
+        harmony = root.xpath("//*[local-name()='harmony']")[0]
+        measure = root.xpath("//*[local-name()='measure']")[0]
+        self.assertEqual(added, 1)
+        self.assertEqual(harmony.get("print-object"), "no")
+        self.assertEqual(harmony.xpath("string(./root/root-alter)"), "-1")
+        self.assertFalse(harmony.xpath("./kind/@text"))
+        self.assertEqual(
+            measure.xpath("string(./direction/direction-type/words)"),
+            "Bbmaj7",
+        )
+        self.assertEqual(normalize_harmony_for_unicode_display(root), 0)
 
     def test_chord_x_maps_to_containing_measure(self):
         regions = [
