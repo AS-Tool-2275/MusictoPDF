@@ -120,12 +120,13 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             )
             source.write_text(multi, encoding="utf-8")
             report = optimize_musicxml_layout(
-                source, out, systems_per_page=2, target_system_count=2
+                source, out, systems_per_page=1, target_system_count=2
             )
             tree = etree.parse(str(out))
             parts = tree.xpath("//*[local-name()='part']")
             self.assertEqual(len(parts), 2)
             self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["systems_per_page_actual"], [1, 1])
             for part in parts:
                 measures = part.xpath("./*[local-name()='measure']")
                 breaks = measures[2].xpath("./*[local-name()='print']")
