@@ -438,6 +438,16 @@ def render_musicxml_to_pdf(
             svg, target_lyric_svg_px
         )
         svg_root = etree.fromstring(svg.encode("utf-8"))
+        svg_view_box = svg_root.get("viewBox", "")
+        svg_width_attr = svg_root.get("width", "")
+        svg_height_attr = svg_root.get("height", "")
+        syl_font_samples = [
+            node.get("font-size", "")
+            for group in svg_root.iter()
+            if "syl" in set((group.get("class") or "").split())
+            for node in group.iter()
+            if _local(node) in {"text", "tspan"}
+        ][:8]
         svg_font_families = sorted({
             family.strip().strip('"')
             for node in svg_root.iter()
@@ -503,6 +513,10 @@ def render_musicxml_to_pdf(
             "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
             "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
             "lyric_svg_text_nodes_styled": styled_lyric_text_count,
+            "svg_view_box": svg_view_box,
+            "svg_width_attribute": svg_width_attr,
+            "svg_height_attribute": svg_height_attr,
+            "svg_lyric_font_size_samples": syl_font_samples,
             "matches_target_physical_size": True,
         })
 
