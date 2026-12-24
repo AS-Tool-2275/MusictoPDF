@@ -51,6 +51,7 @@ class ChordOcrTests(unittest.TestCase):
         self.assertEqual(children, ["attributes", "harmony", "note"])
         harmony = measure.xpath("./harmony")[0]
         self.assertEqual(harmony.get("placement"), "above")
+        self.assertIsNone(harmony.get("staff"))
         self.assertEqual(harmony.xpath("string(./root/root-step)"), "B")
         self.assertEqual(harmony.xpath("string(./root/root-alter)"), "-1")
         self.assertEqual(harmony.xpath("string(./kind)"), "major-seventh")
