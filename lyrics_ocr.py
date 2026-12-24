@@ -18,7 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
-import fitz
+import pymupdf as fitz
 from lxml import etree
 from PIL import Image
 
