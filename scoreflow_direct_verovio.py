@@ -607,22 +607,25 @@ def _musicxml_title_and_composer(source: str | Path) -> tuple[str | None, str | 
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
     root = etree.parse(str(source), parser).getroot()
     work = next((node for node in root if _local(node) == "work"), None)
-    title_node = _child(work, "work-title") if work is not None else None
-    if title_node is None:
-        title_node = next(
-            (node for node in root if _local(node) == "movement-title"),
-            None,
-        )
-    title = (title_node.text or "").strip() if title_node is not None else ""
-    if title.casefold() in {
+    work_title = _child(work, "work-title") if work is not None else None
+    movement_title = next(
+        (node for node in root if _local(node) == "movement-title"),
+        None,
+    )
+    placeholder_titles = {
         "interpreted score",
         "untitled",
         "unknown",
         "unknown title",
         "score",
         "musicxml score",
-    }:
-        title = ""
+    }
+    title = ""
+    for candidate in (work_title, movement_title):
+        candidate_text = (candidate.text or "").strip() if candidate is not None else ""
+        if candidate_text and candidate_text.casefold() not in placeholder_titles:
+            title = candidate_text
+            break
     identification = next(
         (node for node in root if _local(node) == "identification"),
         None,
@@ -660,10 +663,19 @@ def _pdf_content_verification(
     def normalize(value: str) -> str:
         return unicodedata.normalize("NFC", value or "").strip().casefold()
 
+    def normalize_token(value: str) -> str:
+        return "".join(
+            character
+            for character in normalize(value)
+            if not unicodedata.category(character).startswith("P")
+            and character != "\u00ad"
+        )
+
     def token_counter(values: list[str]) -> Counter[str]:
         result: Counter[str] = Counter()
         for value in values:
-            for token in re.findall(r"\S+", normalize(value)):
+            for raw_token in re.findall(r"\S+", normalize(value)):
+                token = normalize_token(raw_token)
                 if token:
                     result[token] += 1
         return result
@@ -676,7 +688,7 @@ def _pdf_content_verification(
         for page in document:
             all_text_parts.append(page.get_text())
             for word in page.get_text("words"):
-                token = normalize(str(word[4]))
+                token = normalize_token(str(word[4]))
                 if token:
                     actual_pdf[token] += 1
 
@@ -1077,7 +1089,7 @@ def render_musicxml_to_pdf(
 
     toolkit_log = str(toolkit.getLog() or "")
     unregistered_font_errors = re.findall(
-        r"Text font ['\\\"]([^'\\\"]+)['\\\"] is not registered",
+        r"""Text font ['"]([^'"]+)['"] is not registered""",
         toolkit_log,
     )
     if unregistered_font_errors:
