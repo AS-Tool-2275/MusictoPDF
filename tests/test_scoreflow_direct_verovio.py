@@ -346,6 +346,8 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertTrue(report["registered_font_family"])
             self.assertEqual(report["registered_font_family"], "ScoreFlow Lyrics Condensed")
             self.assertEqual(report["font_canonical_family"], "Noto Sans")
+            self.assertTrue(report["font_registered_after_final_mei_import"])
+            self.assertEqual(report["font_registration_after_import_method"], "registerTextFontFile")
             self.assertEqual(report["verovio_options"]["fontText"], report["registered_font_family"])
             self.assertEqual(report["toolkit_log_font_errors"], [])
             self.assertTrue(report["svg_text_font_embedded"])
