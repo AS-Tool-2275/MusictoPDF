@@ -2,7 +2,7 @@ import unittest
 
 from lxml import etree
 
-from chord_ocr import add_harmony_to_measure, parse_chord_symbol, _measure_for_x, normalize_harmony_for_unicode_display
+from chord_ocr import add_harmony_to_measure, parse_chord_symbol, _measure_for_x, normalize_harmony_for_unicode_display, normalize_musicxml_chord_display
 
 
 class ChordOcrTests(unittest.TestCase):
@@ -56,13 +56,14 @@ class ChordOcrTests(unittest.TestCase):
         self.assertEqual(harmony.xpath("string(./root/root-step)"), "B")
         self.assertEqual(harmony.xpath("string(./root/root-alter)"), "-1")
         self.assertEqual(harmony.xpath("string(./kind)"), "major-seventh")
-        self.assertIsNone(harmony.xpath("string(./kind/@text)") or None)
+        self.assertEqual(harmony.xpath("string(./kind/@text)"), "Bbmaj7")
         self.assertEqual(
             measure.xpath("string(./direction/direction-type/words)"),
             "Bbmaj7",
         )
         words = measure.xpath("./direction/direction-type/words")[0]
         self.assertEqual(words.get("font-family"), "Noto Sans")
+        self.assertEqual(words.get("font-size"), "18")
         self.assertFalse(add_harmony_to_measure(measure, chord))
         self.assertEqual(len(measure.xpath("./harmony")), 1)
 
@@ -82,12 +83,39 @@ class ChordOcrTests(unittest.TestCase):
         self.assertEqual(added, 1)
         self.assertEqual(harmony.get("print-object"), "no")
         self.assertEqual(harmony.xpath("string(./root/root-alter)"), "-1")
-        self.assertFalse(harmony.xpath("./kind/@text"))
+        self.assertEqual(harmony.xpath("string(./kind/@text)"), "Bbmaj7")
         self.assertEqual(
             measure.xpath("string(./direction/direction-type/words)"),
             "Bbmaj7",
         )
         self.assertEqual(normalize_harmony_for_unicode_display(root), 0)
+
+    def test_uploaded_musicxml_chords_are_normalized_without_duplicate_labels(self):
+        import tempfile
+        from pathlib import Path
+
+        xml = b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+          <harmony><root><root-step>B</root-step><root-alter>-1</root-alter></root>
+            <kind text="Bbmaj7">major-seventh</kind></harmony>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.musicxml"
+            target = Path(td) / "target.musicxml"
+            source.write_bytes(xml)
+            report = normalize_musicxml_chord_display(source, target)
+            tree = etree.parse(str(target))
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["semantic_harmonies"], 1)
+            self.assertEqual(report["visible_text_labels_added"], 1)
+            self.assertEqual(len(tree.xpath("//*[local-name()='harmony']")), 1)
+            self.assertEqual(len(tree.xpath("//*[local-name()='direction']")), 1)
+            self.assertEqual(tree.xpath("string(//*[local-name()='direction']//*[local-name()='words'])"), "Bbmaj7")
+            self.assertEqual(tree.xpath("string(//*[local-name()='harmony']/*[local-name()='kind']/@text)"), "Bbmaj7")
+            again = Path(td) / "again.musicxml"
+            report2 = normalize_musicxml_chord_display(target, again)
+            self.assertEqual(report2["visible_text_labels_added"], 0)
+            self.assertEqual(len(etree.parse(str(again)).xpath("//*[local-name()='direction']")), 1)
 
     def test_chord_x_maps_to_containing_measure(self):
         regions = [
