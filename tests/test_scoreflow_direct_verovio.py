@@ -441,6 +441,7 @@ class DirectVerovioTests(unittest.TestCase):
     def test_renderer_keeps_three_lyric_rows_below_staff_without_vertical_overlap(self):
         import pymupdf as fitz
         from lxml import etree
+        from pdf_visual_qa import _staff_system_count
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "three_rows.musicxml"
             output = Path(td) / "three_rows.pdf"
@@ -482,6 +483,8 @@ class DirectVerovioTests(unittest.TestCase):
                 # PyMuPDF may combine multiple tspan nodes from one lyric
                 # baseline into a single text span. Word-level extraction is
                 # the correct unit for checking Vietnamese lyric rows.
+                staff_count, staff_systems = _staff_system_count(page, dpi=144)
+                self.assertEqual(staff_count, 1, staff_systems)
                 words = [
                     word
                     for word in page.get_text("words")
@@ -501,6 +504,17 @@ class DirectVerovioTests(unittest.TestCase):
                         "lyric_vertical_positioning": layout_report.get("lyric_vertical_positioning"),
                         "mei_lyric_row_report": report.get("mei_lyric_row_report"),
                         "mei_system_spacing_report": report.get("mei_system_spacing_report"),
+                    },
+                )
+                staff_bottom_pt = staff_systems[0]["bottom_px"] / 2.0
+                first_lyric_top_pt = float(by_text["Con"][1])
+                self.assertGreaterEqual(
+                    first_lyric_top_pt,
+                    staff_bottom_pt + 2.0,
+                    {
+                        "first_lyric_top_pt": first_lyric_top_pt,
+                        "staff_bottom_pt": staff_bottom_pt,
+                        "mei_lyric_row_report": report.get("mei_lyric_row_report"),
                     },
                 )
                 baselines = [
@@ -585,6 +599,11 @@ class DirectVerovioTests(unittest.TestCase):
                     lyric_font_size_pt=16.0,
                 )
                 self.assertEqual(report["page_count"], 1)
+                self.assertGreater(
+                    report.get("mei_system_spacing_report", {}).get("system_spacing_overrides_inserted", 0),
+                    0,
+                    report.get("mei_system_spacing_report"),
+                )
                 with fitz.open(output) as document:
                     count, systems = _staff_system_count(document[0], dpi=144)
                 self.assertEqual(
