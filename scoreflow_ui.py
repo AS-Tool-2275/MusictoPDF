@@ -1035,10 +1035,9 @@ if run and uploaded:
                     and DIRECT_VEROVIO_RENDERER.is_file()
                 )
                 if direct_verovio:
-                    # The direct renderer consumes the already optimized MusicXML
-                    # and sets Verovio breaks=encoded. It must not run a second
-                    # system-break optimizer after ScoreFlow's content-aware DP.
-                    shutil.copy2(source_for_render, musicxml_out)
+                    # The direct renderer consumes optimized MusicXML, sets
+                    # breaks=encoded, and exports a copy normalized to the exact
+                    # canonical Unicode font family used by the PDF.
                     if spacing_report is not None:
                         layout_json.write_text(
                             json.dumps(spacing_report, ensure_ascii=False, indent=2),
@@ -1065,6 +1064,7 @@ if run and uploaded:
                         "--margin-mm", str(margin_mm),
                         "--systems-per-page", str(target_systems_per_page),
                         "--text-font-family", lyric_font_source_family,
+                        "--normalized-musicxml-out", str(musicxml_out),
                     ]
                     if lyric_font.strip():
                         cmd += ["--text-font-file", lyric_font.strip()]
