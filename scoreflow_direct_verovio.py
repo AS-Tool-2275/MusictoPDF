@@ -58,7 +58,6 @@ def build_verovio_options(
     if systems_per_page < 1:
         raise ValueError("systems_per_page must be at least 1.")
     return {
-        "inputFrom": "musicxml",
         "breaks": "encoded",
         # Verovio defaults to a Times-like text font even when lyric-font is
         # present in MusicXML. Use the exact alias registered from the Unicode
@@ -232,6 +231,9 @@ def render_musicxml_to_pdf(
         text_font_family=text_font_family,
     )
     toolkit = verovio.toolkit()
+    # Input format is a dedicated Toolkit method, not an Options key.
+    if toolkit.setInputFrom("musicxml") is False:
+        raise RuntimeError("Verovio rejected MusicXML as the input format.")
 
     # Register before setOptions/loadFile. Verovio resolves its text-font
     # family during option/import setup; setting fontText first can silently
