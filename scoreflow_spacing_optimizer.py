@@ -30,11 +30,51 @@ except Exception:  # pragma: no cover
 # the SVG-to-PDF physical-font-size calibration. The MusicXML baseline position
 # needs a 1.30 correction in this renderer path; keep the value named and
 # regression-tested across multiple font sizes and page geometries.
-VEROVIO_DEFAULT_ROW_PITCH_EM = 1.11236
+VEROVIO_REFERENCE_ROW_PITCH_PT = 36.65232849121094
+VEROVIO_REFERENCE_LYRIC_SIZE = 8.0
+VEROVIO_REFERENCE_LYRIC_HEIGHT_FACTOR = 2.0
+VEROVIO_REFERENCE_LYRIC_FONT_SIZE_PT = 32.95
+VEROVIO_REFERENCE_FONT_LINE_HEIGHT_EM = 1.36
 VEROVIO_MUSICXML_ROW_PITCH_CORRECTION = 1.30
 LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO = 0.36
 LYRIC_ROW_GAP_PT = 4.0
 DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
+
+
+def _verovio_lyric_size(font_size_pt: float) -> float:
+    """Return the same clamped lyricSize value passed to Verovio."""
+    return min(8.0, max(2.0, 4.5 * float(font_size_pt) / 11.480315))
+
+
+def _verovio_lyric_height_factor(
+    font_size_pt: float,
+    font_line_height_em: float,
+) -> float:
+    """Return the renderer line-height factor for this size and selected font."""
+    return max(
+        1.15,
+        min(
+            2.4,
+            2.0
+            * float(font_size_pt)
+            / VEROVIO_REFERENCE_LYRIC_FONT_SIZE_PT
+            * max(0.8, float(font_line_height_em))
+            / VEROVIO_REFERENCE_FONT_LINE_HEIGHT_EM,
+        ),
+    )
+
+
+def _verovio_default_row_pitch_pt(
+    font_size_pt: float,
+    font_line_height_em: float,
+) -> float:
+    """Estimate Verovio's unadjusted verse pitch from the options it receives."""
+    size_scale = _verovio_lyric_size(font_size_pt) / VEROVIO_REFERENCE_LYRIC_SIZE
+    height_scale = (
+        _verovio_lyric_height_factor(font_size_pt, font_line_height_em)
+        / VEROVIO_REFERENCE_LYRIC_HEIGHT_FACTOR
+    )
+    return VEROVIO_REFERENCE_ROW_PITCH_PT * size_scale * height_scale
 
 
 def _local(node: etree._Element) -> str:
