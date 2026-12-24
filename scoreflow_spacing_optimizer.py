@@ -909,6 +909,7 @@ def apply_lyric_typography(
     system_distance_mm: float = 52.0,
     lyric_font_size_pt: float = 40.0,
     lyric_font_family: str = "Noto Sans Condensed",
+    lyric_font_path: str | None = None,
 ) -> dict[str, Any]:
     """Apply the 2027 typography profile without changing source system breaks.
 
@@ -929,7 +930,7 @@ def apply_lyric_typography(
         for measure in part if _local(measure) == "measure"
     )
     lyric_count = sum(1 for node in root.iter() if _local(node) == "lyric")
-    font = _font(None, lyric_font_size_pt)
+    font = _font(lyric_font_path, lyric_font_size_pt)
     font_line_height_pt = _font_line_height_pt(font, lyric_font_size_pt)
 
     _set_page_defaults(
@@ -1087,7 +1088,7 @@ def _optimize_musicxml_layout_once(
     before_hash = _signature(root)
     font = _font(lyric_font_path, lyric_font_size_pt)
     font_line_height_pt = _font_line_height_pt(font, lyric_font_size_pt)
-    chord_font_size_pt= float(chord_font_size_pt) if chord_font_size_pt is not None else lyric_font_size_pt * 0.92
+    chord_font_size_pt = float(chord_font_size_pt) if chord_font_size_pt is not None else lyric_font_size_pt * 0.92
     records: list[dict[str, Any]] = []
     for measure_index in range(len(measures)):
         per_part = [
