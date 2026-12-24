@@ -1,0 +1,91 @@
+import ast
+import json
+import re
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+UI_SOURCE = ROOT / "scoreflow_ui.py"
+
+
+def _load_ui_symbols(*names):
+    tree = ast.parse(UI_SOURCE.read_text(encoding="utf-8"))
+    wanted = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names
+    ]
+    found = {node.name for node in wanted}
+    if found != set(names):
+        raise AssertionError(f"Missing UI symbols: {sorted(set(names) - found)}")
+    namespace = {"json": json, "nullcontext": nullcontext, "re": re}
+    module = ast.Module(body=wanted, type_ignores=[])
+    exec(compile(module, str(UI_SOURCE), "exec"), namespace)
+    return namespace
+
+
+class FakeStreamlit:
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        def record(*args, **kwargs):
+            self.calls.append((name, args, kwargs))
+        return record
+
+
+class ScoreFlowProcessLogTests(unittest.TestCase):
+    def test_measure_pair_parser_accepts_adjacent_pairs_and_whitespace(self):
+        parser = _load_ui_symbols("_parse_measure_pairs")["_parse_measure_pairs"]
+        self.assertEqual(
+            parser("4+5, 12 + 13"),
+            [("4", "5"), ("12", "13")],
+        )
+
+    def test_measure_pair_parser_rejects_non_adjacent_pairs(self):
+        parser = _load_ui_symbols("_parse_measure_pairs")["_parse_measure_pairs"]
+        with self.assertRaisesRegex(ValueError, "liền kề"):
+            parser("4+6")
+
+    def test_measure_pair_parser_rejects_overlapping_pairs(self):
+        parser = _load_ui_symbols("_parse_measure_pairs")["_parse_measure_pairs"]
+        with self.assertRaisesRegex(ValueError, "nhiều cặp"):
+            parser("4+5, 5+6")
+
+    def test_measure_pair_parser_rejects_malformed_pair(self):
+        parser = _load_ui_symbols("_parse_measure_pairs")["_parse_measure_pairs"]
+        with self.assertRaisesRegex(ValueError, "không hợp lệ"):
+            parser("four+five")
+
+    def test_transient_streamlit_output_is_captured_not_rendered(self):
+        symbols = _load_ui_symbols("_ProcessLogProgress", "_ProcessLogStreamlit")
+        lines = []
+        fake_ui = FakeStreamlit()
+        proxy = symbols["_ProcessLogStreamlit"](fake_ui, lines)
+
+        with proxy.spinner("Đang nhận diện OMR"):
+            proxy.info("Source Analyzer PASS")
+            with proxy.expander("Chi tiết QA", expanded=True):
+                proxy.json({"status": "PASS", "notes": 108})
+                proxy.text("Renderer completed")
+
+        progress = proxy.progress(0.0, text="Trang 1/2")
+        progress.progress(1.0, text="OMR hoàn tất")
+
+        self.assertEqual(fake_ui.calls, [])
+        self.assertTrue(any("[RUN] Đang nhận diện OMR" in line for line in lines))
+        self.assertTrue(any("[INFO] Source Analyzer PASS" in line for line in lines))
+        self.assertTrue(any('"notes": 108' in line for line in lines))
+        self.assertTrue(any("[PROGRESS] OMR hoàn tất" in line for line in lines))
+
+    def test_command_toggle_is_removed_and_process_log_is_the_run_output(self):
+        source = UI_SOURCE.read_text(encoding="utf-8")
+        self.assertNotIn("show_command", source)
+        self.assertNotIn("Hiện lệnh xử lý", source)
+        self.assertIn("with _capture_process_ui(process_log):", source)
+        self.assertIn('with st.expander("Process log", expanded=True):', source)
+
+
+if __name__ == "__main__":
+    unittest.main()
