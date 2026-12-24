@@ -523,22 +523,44 @@ def _calibrate_svg_lyric_size_to_pdf(
     )
 
 
-def _suppress_mei_semantic_harmonies(root: etree._Element) -> int:
-    """Remove MEI harmony engravings when an explicit chord-text direction exists.
+def _suppress_mei_semantic_harmonies(root: etree._Element) -> dict[str, int]:
+    """Suppress only MEI harmonies that already have an explicit chord-text direction.
 
     MusicXML remains unchanged and retains semantic harmony. Verovio was
     rendering both the imported <harm> and our Unicode-safe <dir>, producing
-    doubled labels such as DDm/CC and fallback accidental boxes. Only the
-    intermediate MEI <harm> is suppressed; <dir> chord text is retained.
+    doubled labels such as DDm/CC and fallback accidental boxes. Remove only
+    the intermediate MEI <harm> when the same measure has a chord-like <dir>;
+    unlabelled semantic harmonies remain renderable.
     """
-    harmonies = [node for node in root.iter() if _local(node) == "harm"]
+    chord_pattern = re.compile(
+        r"^[A-G](?:b|#)?(?:maj7|M7|m7b5|dim7|sus2|sus4|min7|m7|min|m|dim|aug|7|6|maj|M)?"
+        r"(?:/[A-G](?:b|#)?)?$"
+    )
     removed = 0
+    preserved = 0
+    harmonies = [node for node in root.iter() if _local(node) == "harm"]
     for harmony in harmonies:
-        parent = harmony.getparent()
-        if parent is not None:
-            parent.remove(harmony)
-            removed += 1
-    return removed
+        measure = harmony.getparent()
+        while measure is not None and _local(measure) != "measure":
+            measure = measure.getparent()
+        has_visible_chord_direction = False
+        if measure is not None:
+            for direction in (node for node in measure.iter() if _local(node) == "dir"):
+                label = "".join(direction.itertext()).strip()
+                if chord_pattern.fullmatch(label):
+                    has_visible_chord_direction = True
+                    break
+        if has_visible_chord_direction:
+            parent = harmony.getparent()
+            if parent is not None:
+                parent.remove(harmony)
+                removed += 1
+        else:
+            preserved += 1
+    return {
+        "removed_duplicate_harmonies": removed,
+        "preserved_unlabelled_harmonies": preserved,
+    }
 
 
 def _musicxml_title_and_composer(source: str | Path) -> tuple[str | None, str | None]:
@@ -782,7 +804,8 @@ def render_musicxml_to_pdf(
     if not isinstance(mei_data, str) or "<mei" not in mei_data[:2000]:
         raise RuntimeError("Verovio could not export an MEI intermediate for lyric font normalization.")
     mei_root = etree.fromstring(mei_data.encode("utf-8"))
-    suppressed_mei_harmonies = _suppress_mei_semantic_harmonies(mei_root)
+    chord_suppression_report = _suppress_mei_semantic_harmonies(mei_root)
+    suppressed_mei_harmonies = chord_suppression_report["removed_duplicate_harmonies"]
     score_defs = [node for node in mei_root.iter() if _local(node) == "scoreDef"]
     if not score_defs:
         raise RuntimeError("Verovio MEI intermediate has no scoreDef to carry Unicode lyric family.")
@@ -971,6 +994,7 @@ def render_musicxml_to_pdf(
         "all_lyric_tokens_present": True,
         "title_present": pdf_content_report["title_present"],
         "semantic_harmonies_suppressed_in_mei": suppressed_mei_harmonies,
+        "unlabelled_semantic_harmonies_preserved_in_mei": chord_suppression_report["preserved_unlabelled_harmonies"],
         "verovio_version": getattr(verovio, "__version__", "unknown"),
         "page_count": page_count,
         "page_size_mm": [page_width_mm, page_height_mm],
