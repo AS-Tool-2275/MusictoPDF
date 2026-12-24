@@ -410,6 +410,10 @@ def apply_lyric_typography(
     for lyric in (node for node in root.iter() if _local(node) == "lyric"):
         for attribute in ("font-size", "font-family", "font-weight"):
             lyric.attrib.pop(attribute, None)
+        for text_node in _children(lyric, "text"):
+            text_node.set("font-family", lyric_font_family)
+            text_node.set("font-weight", "bold")
+            text_node.set("font-size", f"{lyric_font_size_pt:g}")
 
     after_hash = _signature(root)
     after_breaks = _layout_break_signature(root)
@@ -544,6 +548,10 @@ def optimize_musicxml_layout(
     for lyric in (x for x in root.iter() if _local(x) == "lyric"):
         for attribute in ("font-size", "font-family", "font-weight"):
             lyric.attrib.pop(attribute, None)
+        for text_node in _children(lyric, "text"):
+            text_node.set("font-family", lyric_font_family)
+            text_node.set("font-weight", "bold")
+            text_node.set("font-size", f"{lyric_font_size_pt:g}")
     _clear_layout_flags(root)
 
     page_breaks: list[int] = []
