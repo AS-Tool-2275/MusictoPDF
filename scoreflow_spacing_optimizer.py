@@ -363,6 +363,56 @@ def _set_page_defaults(
 
 
 
+def _system_distance_for_verses(
+    verse_count: int,
+    lyric_font_size_pt: float,
+) -> float:
+    """Choose vertical system pitch from the number of lyric rows in that system."""
+    rows = max(0, int(verse_count))
+    if rows == 0:
+        return 28.0
+    # 33 pt lyrics need more room than the legacy 14 pt profile. A single
+    # verse should not inherit the same 58 mm pitch as a three-verse staff.
+    line_height_mm = float(lyric_font_size_pt) * 25.4 / 72.0 * 1.12
+    return round(18.0 + rows * line_height_mm + 4.0, 2)
+
+
+def _set_print_system_distance(
+    print_node: etree._Element,
+    distance_mm: float,
+    ratio: float,
+) -> None:
+    """Write a per-system MusicXML print/system-layout override."""
+    namespace = etree.QName(print_node).namespace
+    def q(name: str) -> str:
+        return f"{{{namespace}}}{name}" if namespace else name
+
+    layouts = [node for node in print_node if _local(node) == "system-layout"]
+    if layouts:
+        system_layout = layouts[0]
+        for duplicate in layouts[1:]:
+            print_node.remove(duplicate)
+    else:
+        system_layout = etree.Element(q("system-layout"))
+        # print/system-layout precedes staff-layout and measure-numbering.
+        insert_at = next(
+            (
+                index for index, node in enumerate(print_node)
+                if _local(node) in {"staff-layout", "measure-numbering"}
+            ),
+            len(print_node),
+        )
+        print_node.insert(insert_at, system_layout)
+
+    distance = next(
+        (node for node in system_layout if _local(node) == "system-distance"),
+        None,
+    )
+    if distance is None:
+        distance = etree.SubElement(system_layout, q("system-distance"))
+    distance.text = str(round(float(distance_mm) * ratio))
+
+
 def _layout_break_signature(root: etree._Element) -> list[tuple[str, str, str]]:
     """Capture explicit system/page starts so typography-only changes cannot reflow."""
     signature = []
@@ -447,6 +497,8 @@ def apply_lyric_typography(
         "lyric_font_family": lyric_font_family,
         "lyric_font_size_pt": lyric_font_size_pt,
         "system_distance_mm": system_distance_mm,
+        "system_distance_mm_by_system": system_distance_report,
+        "vertical_spacing_mode": "per_system_lyric_verse_count",
         "music_content_changed": False,
         "source_system_breaks_preserved": True,
         "music_content_hash_before": before_hash,
@@ -569,13 +621,39 @@ def optimize_musicxml_layout(
 
     page_breaks: list[int] = []
     system_breaks: list[int] = []
+    system_distance_report: list[dict[str, Any]] = []
     page_start_systems = set(range(systems_per_page, desired_systems, systems_per_page))
+    scaling = _child(_child(root, "defaults"), "scaling")
+    scaling_mm = float(_text(_child(scaling, "millimeters"), "7"))
+    scaling_tenths = float(_text(_child(scaling, "tenths"), "40"))
+    scaling_ratio = scaling_tenths / scaling_mm if scaling_mm else 40.0 / 7.0
+
     for system_no, start in enumerate(starts):
-        if start == 0:
-            continue
-        system_breaks.append(start + 1)
-        # Every part/staff must receive the same encoded break. Adding it only
-        # to the first part can create misaligned systems in piano or choir scores.
+        end = starts[system_no + 1] if system_no + 1 < len(starts) else len(records)
+        verse_count = max(
+            (
+                len(records[index].get("lyric_words_by_verse", {}))
+                for index in range(start, end)
+            ),
+            default=0,
+        )
+        system_distance_mm = _system_distance_for_verses(
+            verse_count, lyric_font_size_pt
+        )
+        system_distance_report.append({
+            "system": system_no + 1,
+            "first_measure": start + 1,
+            "last_measure": end,
+            "lyric_verse_rows": verse_count,
+            "system_distance_mm": system_distance_mm,
+            "page": system_no // systems_per_page + 1,
+        })
+        if start > 0:
+            system_breaks.append(start + 1)
+
+        # Every part/staff receives the same break and vertical spacing. The
+        # per-system override lets a one-verse section use a compact pitch,
+        # while three-verse sections retain enough room for all lyric rows.
         for part_measures in measures_by_part:
             start_measure = part_measures[start]
             print_node = _measure_start_print(start_measure)
@@ -583,9 +661,13 @@ def optimize_musicxml_layout(
                 ns = etree.QName(start_measure).namespace
                 print_node = etree.Element(f"{{{ns}}}print" if ns else "print")
                 start_measure.insert(0, print_node)
-            print_node.set("new-system", "yes")
+            if start > 0:
+                print_node.set("new-system", "yes")
             if system_no in page_start_systems:
                 print_node.set("new-page", "yes")
+            _set_print_system_distance(
+                print_node, system_distance_mm, scaling_ratio
+            )
         if system_no in page_start_systems:
             page_breaks.append(start + 1)
 
