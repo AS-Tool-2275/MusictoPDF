@@ -433,12 +433,13 @@ def render_musicxml_to_pdf(
     # smaller than the 2027 reference. MEI Syl inherits AttTypography, so set
     # the requested physical size on each syllable. The SVG uses CSS px and
     # CairoSVG maps 96 px to 72 PDF points (4/3 conversion).
-    lyric_font_size_mei_pt = lyric_font_size_pt
     lyric_font_size_svg_px = lyric_font_size_pt * 4.0 / 3.0
+    # Verovio's MEI typography stage uses the 96-DPI point-equivalent value
+    # for its internal lyric geometry. The final SVG-to-PDF pass below then
+    # calibrates the actual physical point size against the page viewBox.
+    lyric_font_size_mei_pt = lyric_font_size_svg_px
     lyric_syllables = [node for node in mei_root.iter() if _local(node) == "syl"]
     for syllable in lyric_syllables:
-        # MEI font.size is a physical point value; do not pass the 96-DPI
-        # SVG-pixel equivalent here or Verovio will over-allocate lyric width.
         syllable.set("font.size", f"{lyric_font_size_mei_pt:.2f}pt")
 
     mei_xml = etree.tostring(
