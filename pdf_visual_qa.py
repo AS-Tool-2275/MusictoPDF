@@ -6,6 +6,7 @@ from __future__ import annotations
 from itertools import combinations
 from pathlib import Path
 from typing import Any
+import unicodedata
 
 import cv2
 import pymupdf as fitz
@@ -69,10 +70,34 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
     return len(systems), systems
 
 
+
+def _normalize_token(value: str) -> str:
+    value = unicodedata.normalize("NFC", str(value or "")).casefold().strip()
+    return "".join(
+        character for character in value
+        if not unicodedata.category(character).startswith("P")
+        and character != "\u00ad"
+    )
+
+
+def _lyric_token_inventory(values: list[str] | None) -> set[str] | None:
+    if values is None:
+        return None
+    tokens: set[str] = set()
+    for value in values:
+        for raw_token in str(value or "").split():
+            token = _normalize_token(raw_token)
+            if token:
+                tokens.add(token)
+    return tokens
+
+
 def _text_geometry(
     page: fitz.Page, *, staff_systems: list[dict[str, Any]] | None = None,
     dpi: int = 144, minimum_staff_clearance_pt: float = 5.0,
+    lyric_tokens: list[str] | None = None,
 ) -> dict[str, Any]:
+    lyric_inventory = _lyric_token_inventory(lyric_tokens)
     words = page.get_text("words")
     page_rect = page.rect
     normalized: list[dict[str, Any]] = []
@@ -82,8 +107,11 @@ def _text_geometry(
         text = str(text).strip()
         if not text:
             continue
+        token = _normalize_token(text)
         record = {
             "text": text,
+            "token": token,
+            "is_lyric": lyric_inventory is None or token in lyric_inventory,
             "bbox": [float(x0), float(y0), float(x1), float(y1)],
             "cy": (y0 + y1) / 2,
             "height": max(0.1, y1 - y0),
@@ -119,8 +147,14 @@ def _text_geometry(
                 "first_bbox": a, "second_bbox": b,
             })
 
+    # Word-gap checks should describe lyric readability, not chord labels or
+    # unrelated metadata when the MusicXML lyric inventory is available.
+    gap_candidates = [
+        word for word in normalized
+        if lyric_inventory is None or word["is_lyric"]
+    ]
     rows: list[list[dict[str, Any]]] = []
-    for word in sorted(normalized, key=lambda item: (item["cy"], item["bbox"][0])):
+    for word in sorted(gap_candidates, key=lambda item: (item["cy"], item["bbox"][0])):
         row = next((
             row for row in rows
             if abs(row[0]["cy"] - word["cy"]) <= max(row[0]["height"], word["height"]) * 0.28
@@ -151,7 +185,9 @@ def _text_geometry(
         staff_left_pt = float(staff.get("left_ratio", 0.0)) * page_rect.width
         staff_right_pt = float(staff.get("right_ratio", 1.0)) * page_rect.width
         for word in normalized:
-            token = word["text"].strip().casefold().strip(".,;:!?")
+            token = word["token"]
+            if lyric_inventory is not None and not word["is_lyric"]:
+                continue
             if token in non_lyric_dynamics:
                 continue
             x0, y0, x1, y1 = word["bbox"]
@@ -180,6 +216,8 @@ def _text_geometry(
         "out_of_page_text": out_of_page[:20],
         "staff_lyric_clearance_issue_count": len(staff_clearance_issues),
         "staff_lyric_clearance_issues": staff_clearance_issues[:40],
+        "lyric_inventory_supplied": lyric_inventory is not None,
+        "lyric_tokens_checked": sum(1 for word in normalized if word["is_lyric"]),
     }
 
 
@@ -188,6 +226,7 @@ def inspect_pdf_layout(
     *,
     expected_system_count: int | None = None,
     expected_systems_per_page: list[int] | None = None,
+    lyric_tokens: list[str] | None = None,
     dpi: int = 144,
 ) -> dict[str, Any]:
     path = Path(pdf_path)
@@ -200,7 +239,9 @@ def inspect_pdf_layout(
     with fitz.open(path) as document:
         for page_index, page in enumerate(document, 1):
             count, systems = _staff_system_count(page, dpi=dpi)
-            geometry = _text_geometry(page, staff_systems=systems, dpi=dpi)
+            geometry = _text_geometry(
+                page, staff_systems=systems, dpi=dpi, lyric_tokens=lyric_tokens
+            )
             total_text_words += geometry["text_word_count"]
             collision_total += geometry["text_collision_count"]
             tight_gap_total += geometry["tight_word_gap_count"]
@@ -220,7 +261,14 @@ def inspect_pdf_layout(
 
     actual_counts = [page["systems_detected"] for page in pages]
     actual_total = sum(actual_counts)
+    staffless_pages = [index for index, count in enumerate(actual_counts, 1) if count == 0]
     warnings = []
+    if staffless_pages:
+        warnings.append({
+            "code": "pdf_page_without_staff",
+            "pages": staffless_pages,
+            "message": "Có trang PDF không phát hiện được hệ khuông; kiểm tra trang trắng hoặc nội dung nhạc bị mất.",
+        })
     if expected_system_count is not None and actual_total != expected_system_count:
         warnings.append({
             "code": "pdf_source_system_count_mismatch",
@@ -271,7 +319,7 @@ def inspect_pdf_layout(
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "pdf_file": path.name,
         "pages": len(pages),
         "actual_systems_per_page": actual_counts,
@@ -286,7 +334,8 @@ def inspect_pdf_layout(
         "staff_lyric_clearance_issue_count": staff_clearance_total,
         "status": "PASS" if not warnings else "REVIEW",
         "warnings": warnings,
-        "staffless_pages": [index for index, count in enumerate(actual_counts, 1) if count == 0],
+        "staffless_pages": staffless_pages,
         "page_details": pages,
-        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; PyMuPDF text boxes checked for lyric-to-staff clearance, overlap, tight word gaps and page overflow.",
+        "lyric_inventory_supplied": lyric_tokens is not None,
+        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, and page overflow at {dpi} DPI.",
     }

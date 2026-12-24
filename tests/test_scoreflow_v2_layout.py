@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -383,6 +383,79 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(lyric_font.get("font-size"), "14")
             self.assertEqual(report["status"], "PASS")
 
+
+
+    def test_chorus_is_renumbered_to_first_lyric_row_without_changing_notes_or_melisma(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                '<note><rest/><duration>8</duration><voice>1</voice><type>half</type></note>',
+                '<note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><lyric number="4"><syllabic>single</syllabic><text>Hồng</text><extend type="start"/></lyric></note>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            report = normalize_section_lyric_numbers(
+                source,
+                output,
+                [{
+                    "section_id": "chorus",
+                    "lyric_number": 4,
+                    "start_measure": 4,
+                    "end_measure": 4,
+                }],
+            )
+            tree = etree.parse(str(output))
+            chorus_lyric = tree.xpath(
+                "//*[local-name()='measure' and @number='4']"
+                "//*[local-name()='lyric'][*[local-name()='text' and text()='Hồng']]"
+            )[0]
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["lyric_elements_renumbered"], 1)
+            self.assertTrue(report["note_events_preserved"])
+            self.assertEqual(chorus_lyric.get("number"), "1")
+            self.assertEqual(
+                chorus_lyric.xpath("string(./*[local-name()='extend']/@type)"),
+                "start",
+            )
+            self.assertEqual(len(tree.xpath("//*[local-name()='measure']")), 4)
+            self.assertEqual(len(tree.xpath("//*[local-name()='note']")), 4)
+
+    def test_chorus_renumbering_rejects_overlapping_verse_section(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                '<note><rest/><duration>8</duration><voice>1</voice><type>half</type></note>',
+                '<note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><lyric number="4"><syllabic>single</syllabic><text>Hồng</text></lyric></note>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "chorus_measure_range_overlaps_existing_display_row"):
+                normalize_section_lyric_numbers(
+                    source, output, [
+                        {"section_id": "verse_1", "lyric_number": 1, "start_measure": 3, "end_measure": 4},
+                        {"section_id": "chorus", "lyric_number": 4, "start_measure": 4, "end_measure": 4},
+                    ],
+                )
+
+    def test_chorus_renumbering_rejects_same_note_row_collision(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                '<note><rest/><duration>8</duration><voice>1</voice><type>half</type></note>',
+                '<note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><lyric number="1"><syllabic>single</syllabic><text>đi</text></lyric><lyric number="4"><syllabic>single</syllabic><text>Hồng</text></lyric></note>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "target_lyric_number_already_exists"):
+                normalize_section_lyric_numbers(
+                    source, output, [{
+                        "section_id": "chorus", "lyric_number": 4,
+                        "start_measure": 4, "end_measure": 4,
+                    }],
+                )
 
 if __name__ == "__main__":
     unittest.main()
