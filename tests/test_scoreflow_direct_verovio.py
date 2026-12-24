@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file
+from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_canonical_lyric_font
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -55,23 +55,32 @@ class DirectVerovioTests(unittest.TestCase):
         )
         self.assertEqual(projection["minLastJustification"], 0.62)
 
-    def test_renderer_registers_custom_text_font_alias(self):
+
+    def test_renderer_options_use_canonical_registered_font_family(self):
+        options = build_verovio_options(
+            page_width_mm=406.4,
+            page_height_mm=228.6,
+            margin_mm=6.35,
+            systems_per_page=4,
+            text_font_family="Liberation Sans",
+        )
+        self.assertEqual(options["fontText"], "Liberation Sans")
+        self.assertNotIn("fontAddTextAs", options)
+
+    def test_normalizer_rewrites_musicxml_font_hints_to_canonical_family(self):
         with tempfile.TemporaryDirectory() as td:
-            font_file = Path(td) / "NotoSansCondensed-Bold.ttf"
-            font_file.write_bytes(b"placeholder-for-options-test")
-            options = build_verovio_options(
-                page_width_mm=406.4,
-                page_height_mm=228.6,
-                margin_mm=6.35,
-                systems_per_page=4,
-                text_font_alias="ScoreFlowLyrics",
-                text_font_file=str(font_file),
-            )
-            self.assertEqual(
-                options["fontAddTextAs"],
-                [f"ScoreFlowLyrics={font_file.resolve()}"],
-            )
-            self.assertEqual(options["fontText"], "ScoreFlowLyrics")
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "normalized.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            _apply_canonical_lyric_font(source, output, "Liberation Sans")
+            from lxml import etree
+            tree = etree.parse(str(output))
+            lyric = tree.xpath("//*[local-name()='lyric'][1]")[0]
+            default = tree.xpath("//*[local-name()='lyric-font'][1]")[0]
+            self.assertEqual(lyric.get("font-family"), "Liberation Sans")
+            self.assertEqual(default.get("font-family"), "Liberation Sans")
+            self.assertEqual(len(tree.xpath("//*[local-name()='pitch']")), 3)
+            self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 1)
 
     def test_explicit_font_file_is_required_to_exist(self):
         with tempfile.TemporaryDirectory() as td:
@@ -94,9 +103,11 @@ class DirectVerovioTests(unittest.TestCase):
             output = Path(td) / "output.pdf"
             report_path = Path(td) / "render.json"
             source.write_text(XML, encoding="utf-8")
+            normalized = Path(td) / "normalized.musicxml"
             report = render_musicxml_to_pdf(
                 source,
                 output,
+                normalized_musicxml_out=normalized,
                 page_width_mm=406.4,
                 page_height_mm=228.6,
                 margin_mm=6.35,
@@ -114,6 +125,13 @@ class DirectVerovioTests(unittest.TestCase):
                 {"registerTextFontFile", "registerTextFont", "fontAddTextAs_option_array"},
             )
             self.assertTrue(report["registered_font_family"])
+            self.assertTrue(normalized.is_file())
+            from lxml import etree
+            normalized_tree = etree.parse(str(normalized))
+            self.assertEqual(
+                normalized_tree.xpath("string((//*[local-name()='lyric'])[1]/@font-family)"),
+                report["registered_font_family"],
+            )
             self.assertTrue(report_path.is_file())
 
 
