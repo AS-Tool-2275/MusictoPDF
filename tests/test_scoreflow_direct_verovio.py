@@ -160,7 +160,13 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertTrue(spans, "Expected lyric text was not extractable from the vector PDF.")
             self.assertTrue(
                 all("NotoSans" in span.get("font", "").replace(" ", "") for span in spans),
-                [(span.get("text"), span.get("font")) for span in spans],
+                {
+                    "pdf_fonts": [(span.get("text"), span.get("font")) for span in spans],
+                    "svg_font_families": report.get("svg_text_font_families"),
+                    "font_file": report.get("text_font_file"),
+                    "registered_family": report.get("registered_font_family"),
+                    "verovio_options": report.get("verovio_options"),
+                },
             )
             self.assertTrue(report_path.is_file())
 
