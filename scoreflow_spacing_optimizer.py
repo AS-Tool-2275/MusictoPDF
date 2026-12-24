@@ -622,6 +622,155 @@ def _layout_break_signature(root: etree._Element) -> list[tuple[str, str, str]]:
     return signature
 
 
+
+def _note_event_signature(root: etree._Element) -> str:
+    """Hash note/rest events without lyric labels or engraving-only metadata."""
+    events: list[tuple[Any, ...]] = []
+    for part_index, part in enumerate(x for x in root if _local(x) == "part"):
+        part_id = part.get("id", str(part_index))
+        for measure_index, measure in enumerate(x for x in part if _local(x) == "measure"):
+            for note in _children(measure, "note"):
+                pitch = _child(note, "pitch")
+                pitch_value = None if pitch is None else (
+                    _text(_child(pitch, "step")),
+                    _text(_child(pitch, "alter"), "0"),
+                    _text(_child(pitch, "octave")),
+                )
+                events.append((
+                    part_id, measure.get("number", str(measure_index + 1)),
+                    pitch_value, _child(note, "rest") is not None,
+                    _text(_child(note, "duration")),
+                    _text(_child(note, "voice"), "1"),
+                    _text(_child(note, "type")),
+                    _child(note, "chord") is not None,
+                    _child(note, "grace") is not None,
+                    tuple(x.get("type", "") for x in note if _local(x) == "tie"),
+                ))
+    payload = json.dumps(events, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def normalize_section_lyric_numbers(
+    input_musicxml: str | Path,
+    output_musicxml: str | Path,
+    sections: list[dict[str, Any]],
+    *,
+    section_id: str = "chorus",
+    display_lyric_number: str = "1",
+) -> dict[str, Any]:
+    """Renumber a non-overlapping section's lyric row for compact engraving.
+
+    The OCR/section identity is retained in the report. Only MusicXML lyric
+    @number values in the declared measure range change; note pitches,
+    durations, rests, ties, and lyric text remain untouched.
+    """
+    source, target = Path(input_musicxml), Path(output_musicxml)
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    tree = etree.parse(str(source), parser)
+    root = tree.getroot()
+    if _local(root) != "score-partwise":
+        raise ValueError("Chỉ hỗ trợ MusicXML score-partwise.")
+    before_note_signature = _note_event_signature(root)
+    parts = [node for node in root if _local(node) == "part"]
+    normalized_sections: list[dict[str, Any]] = []
+    total_changed = 0
+    found_section = False
+
+    for section in sections or []:
+        if str(section.get("section_id", "")).casefold() != section_id.casefold():
+            continue
+        found_section = True
+        source_number = str(section.get("source_lyric_number", section.get("lyric_number", "4")))
+        target_number = str(section.get("display_lyric_number", display_lyric_number))
+        try:
+            start_measure = int(section["start_measure"])
+            end_measure = int(section["end_measure"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Section {section_id!r} thiếu phạm vi measure hợp lệ.") from exc
+        if start_measure < 1 or end_measure < start_measure:
+            raise ValueError(f"Section {section_id!r} có phạm vi measure không hợp lệ.")
+        changed = 0
+        conflicts: list[dict[str, Any]] = []
+
+        for part in parts:
+            measures = [node for node in part if _local(node) == "measure"]
+            for index, measure in enumerate(measures, 1):
+                try:
+                    measure_number = int(measure.get("number", str(index)))
+                except ValueError:
+                    measure_number = index
+                if not start_measure <= measure_number <= end_measure:
+                    continue
+                for note in _children(measure, "note"):
+                    lyrics = _children(note, "lyric")
+                    source_lyrics = [lyric for lyric in lyrics if lyric.get("number", "1") == source_number]
+                    if not source_lyrics:
+                        continue
+                    target_lyrics = [
+                        lyric for lyric in lyrics
+                        if lyric.get("number", "1") == target_number
+                        and lyric not in source_lyrics
+                        and _text(_child(lyric, "text"))
+                    ]
+                    if target_lyrics:
+                        conflicts.append({
+                            "measure": measure.get("number", str(index)),
+                            "reason": "target_lyric_number_already_exists_on_note",
+                        })
+                        continue
+                    for lyric in source_lyrics:
+                        lyric.set("number", target_number)
+                        changed += 1
+        if conflicts:
+            raise ValueError(
+                f"Không thể chuẩn hóa section {section_id!r}: trùng lyric number "
+                f"{target_number!r}; {conflicts[:5]!r}"
+            )
+        if changed == 0:
+            raise ValueError(
+                f"Không tìm thấy lyric number {source_number!r} trong measures "
+                f"{start_measure}-{end_measure} của section {section_id!r}."
+            )
+        total_changed += changed
+        normalized_sections.append({
+            "section_id": section_id,
+            "source_lyric_number": source_number,
+            "display_lyric_number": target_number,
+            "start_measure": start_measure,
+            "end_measure": end_measure,
+            "lyric_elements_renumbered": changed,
+        })
+
+    if not found_section:
+        return {
+            "engine": "ScoreFlow Section-aware Lyrics Layout",
+            "version": "1.0.0",
+            "status": "SKIPPED",
+            "reason": f"No {section_id!r} section supplied.",
+            "lyric_elements_renumbered": 0,
+            "note_events_preserved": True,
+        }
+
+    after_note_signature = _note_event_signature(root)
+    if before_note_signature != after_note_signature:
+        raise RuntimeError("Section lyric normalization changed note/rest events.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    return {
+        "engine": "ScoreFlow Section-aware Lyrics Layout",
+        "version": "1.0.0",
+        "status": "PASS",
+        "input_file": source.name,
+        "output_file": target.name,
+        "sections": normalized_sections,
+        "lyric_elements_renumbered": total_changed,
+        "note_events_preserved": True,
+        "note_event_signature_before": before_note_signature,
+        "note_event_signature_after": after_note_signature,
+        "layout_effect": "Chorus is engraved as the first lyric row in its own non-overlapping section.",
+    }
+
+
 def apply_lyric_typography(
     input_musicxml: str | Path,
     output_musicxml: str | Path,
