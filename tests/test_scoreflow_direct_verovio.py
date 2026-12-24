@@ -53,14 +53,14 @@ class DirectVerovioTests(unittest.TestCase):
                 page_height_mm=228.6,
                 margin_mm=6.35,
                 systems_per_page=4,
-                text_font_family="Noto Sans Condensed",
+                text_font_alias="ScoreFlowLyrics",
                 text_font_file=str(font_file),
             )
             self.assertEqual(
                 options["fontAddTextAs"],
-                f"Noto Sans Condensed={font_file.resolve()}",
+                f"ScoreFlowLyrics={font_file.resolve()}",
             )
-            self.assertEqual(options["fontText"], "Noto Sans Condensed")
+            self.assertEqual(options["fontText"], "ScoreFlowLyrics")
 
     def test_explicit_font_file_is_required_to_exist(self):
         with tempfile.TemporaryDirectory() as td:
