@@ -82,7 +82,8 @@ class DirectVerovioTests(unittest.TestCase):
                 "Noto Sans Condensed",
             )
             self.assertTrue(all(
-                lyric.get("font-family") == "Noto Sans Condensed"
+                "font-family" not in lyric.attrib
+                and "font-weight" not in lyric.attrib
                 for lyric in tree.xpath("//*[local-name()='lyric']")
             ))
             self.assertEqual(len(tree.xpath("//*[local-name()='pitch']")), 3)
@@ -125,6 +126,10 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertFalse(report["breaks_auto_recalculation"])
             self.assertEqual(report["page_count"], 2)
             self.assertTrue(report["musicxml_counts_preserved"])
+            self.assertTrue(report["all_pages_match_target_size"])
+            for page in report["pages"]:
+                self.assertAlmostEqual(page["pdf_page_width_mm"], 406.4, delta=0.5)
+                self.assertAlmostEqual(page["pdf_page_height_mm"], 228.6, delta=0.5)
             self.assertIn(
                 report["font_registration_method"],
                 {"registerTextFontFile", "registerTextFont"},
