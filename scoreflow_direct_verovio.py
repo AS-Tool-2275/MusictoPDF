@@ -225,8 +225,8 @@ def _discover_text_font_file(
     # score (ư, ắ, ể, ố, ồ...), so a family-name match alone is insufficient.
     for raw_path in (
         "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Condensed.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansCondensed-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSansNarrow-Bold.ttf",
@@ -240,7 +240,6 @@ def _discover_text_font_file(
         for candidate_family in (
             family,
             "Noto Sans Condensed",
-            "Noto Sans",
             "DejaVu Sans Condensed",
             "Liberation Sans Narrow",
         ):
@@ -266,6 +265,12 @@ def _discover_text_font_file(
             _resolved_family, raw_path = proc.stdout.strip().split("|", 1)
             path = Path(raw_path)
             if path.is_file():
+                # Never accept a regular-width Noto Sans fallback when the
+                # requested profile is condensed. The full glyph coverage
+                # check below is necessary but does not validate text width.
+                family_and_file = f"{_resolved_family} {path.name}".casefold()
+                if not any(marker in family_and_file for marker in ("condensed", "narrow")):
+                    continue
                 candidates.append(path)
 
     rejected: list[dict[str, Any]] = []
@@ -584,9 +589,12 @@ def _musicxml_title_and_composer(source: str | Path) -> tuple[str | None, str | 
         (node for node in root if _local(node) == "identification"),
         None,
     )
+    identification_children = (
+        list(identification) if identification is not None else []
+    )
     composer_node = next(
         (
-            node for node in (identification or [])
+            node for node in identification_children
             if _local(node) == "creator" and node.get("type") == "composer"
         ),
         None,
