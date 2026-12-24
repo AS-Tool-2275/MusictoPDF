@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm, _system_distance_for_verses
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -162,6 +162,54 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(len(second_print), 1)
             self.assertEqual(second_print[0].get("new-system"), "yes")
             self.assertEqual(second_print[0].get("new-page"), "yes")
+
+    def test_vertical_distance_scales_with_lyric_verse_rows(self):
+        one_verse = _system_distance_for_verses(1, 32.95)
+        three_verses = _system_distance_for_verses(3, 32.95)
+        self.assertGreater(three_verses, one_verse)
+        self.assertLess(one_verse, 45.0)
+        self.assertLessEqual(three_verses, 60.0)
+
+    def test_optimizer_writes_compact_distance_for_single_verse_system(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            score = XML.replace(
+                "<text>Con</text>",
+                "<text>Con</text></lyric><lyric number=\"2\"><syllabic>single</syllabic><text>Gọi</text></lyric><lyric number=\"3\"><syllabic>single</syllabic><text>Đường</text>",
+                1,
+            )
+            score = score.replace(
+                "<text>đi</text>",
+                "<text>đi</text></lyric><lyric number=\"2\"><syllabic>single</syllabic><text>theo</text></lyric><lyric number=\"3\"><syllabic>single</syllabic><text>khó</text>",
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            report = optimize_musicxml_layout(
+                source,
+                output,
+                page_width_mm=406.4,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=1,
+                target_system_count=2,
+                lyric_font_size_pt=32.95,
+            )
+            self.assertEqual(report["status"], "PASS")
+            distances = report["system_distance_mm_by_system"]
+            self.assertEqual(len(distances), 2)
+            self.assertGreater(
+                distances[0]["system_distance_mm"],
+                distances[1]["system_distance_mm"],
+            )
+            tree = etree.parse(str(output))
+            measures = tree.xpath("//*[local-name()='part']/*[local-name()='measure']")
+            first_system_layout = measures[0].xpath("./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance']")
+            second_start = int(report["system_starts_1based"][1]) - 1
+            second_system_layout = measures[second_start].xpath("./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance']")
+            self.assertEqual(len(first_system_layout), 1)
+            self.assertEqual(len(second_system_layout), 1)
+            self.assertGreater(float(first_system_layout[0].text), float(second_system_layout[0].text))
 
     def test_source_typography_profile_increases_lyrics_without_moving_system_breaks(self):
         with tempfile.TemporaryDirectory() as td:
