@@ -1023,6 +1023,11 @@ if run and uploaded:
                             json.dumps(layout_preserve_report, ensure_ascii=False, indent=2),
                             encoding="utf-8",
                         )
+                    elif typography_report is not None:
+                        layout_json.write_text(
+                            json.dumps(typography_report, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
                     page_width_mm = 210.0 if profile == "2026" else 406.4
                     page_height_mm = 297.0 if profile == "2026" else 228.6
                     margin_mm = 10.0 if profile == "2026" else 6.35
@@ -1160,6 +1165,10 @@ if run and uploaded:
                             release_blockers.append("MusicXML QA chưa PASS.")
                         if global_rest_report is not None and global_rest_report.get("status") != "PASS":
                             release_blockers.append("Global OMR Rest Provenance Reconciliation chưa PASS.")
+                        if layout_strategy == "source" and (
+                            typography_report is None or typography_report.get("status") != "PASS"
+                        ):
+                            release_blockers.append("Unicode Typography Profile chưa PASS; cỡ chữ mẫu 2027 chưa được xác nhận.")
                         if spacing_report is not None and spacing_report.get("status") != "PASS":
                             release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
                         if spacing_report is not None and layout_strategy == "optimized" and not direct_verovio:
@@ -1251,6 +1260,18 @@ if run and uploaded:
                             manual_merge_json = work / f"{output_stem}.manual_merge.json"
                             manual_merge_json.write_text(json.dumps(manual_merge_report, ensure_ascii=False, indent=2), encoding="utf-8")
                             _store_download(download_files, "Tải Manual Measure Merge report", manual_merge_json, "application/json")
+                        if typography_report is not None:
+                            typography_json = work / f"{output_stem}.typography_profile.json"
+                            typography_json.write_text(
+                                json.dumps(typography_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải Unicode Typography Profile report",
+                                typography_json,
+                                "application/json",
+                            )
                         if spacing_report is not None:
                             spacing_json = work / f"{output_stem}.spacing_optimizer.json"
                             spacing_json.write_text(json.dumps(spacing_report, ensure_ascii=False, indent=2), encoding="utf-8")
