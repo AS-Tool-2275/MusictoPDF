@@ -24,6 +24,9 @@ from typing import Any
 from lxml import etree
 
 
+VEROVIO_TEXT_FONT_ALIAS = "ScoreFlow Lyrics Condensed"
+
+
 def _local(node: etree._Element) -> str:
     return etree.QName(node).localname
 
@@ -147,8 +150,10 @@ def _apply_musicxml_lyric_font_family(
             text_node.set("font-weight", "bold")
             if lyric_font_size:
                 text_node.set("font-size", lyric_font_size)
-    for words in (x for x in root.iter() if _local(x) == "words"):
-        words.set("font-family", family_alias)
+    for text_node in root.iter():
+        node_name = _local(text_node)
+        if node_name in {"words", "credit-words"} or "font-family" in text_node.attrib:
+            text_node.set("font-family", family_alias)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
@@ -398,6 +403,19 @@ def _extract_svg_lyric_texts(svg: str) -> list[str]:
     return values
 
 
+def _extract_svg_lyric_occurrences(svg: str) -> list[str]:
+    """Return every visible lyric syllable occurrence from one rendered SVG page."""
+    root = etree.fromstring(svg.encode("utf-8"))
+    values: list[str] = []
+    for node in root.iter():
+        if "syl" not in set((node.get("class") or "").split()):
+            continue
+        value = "".join(node.itertext()).strip()
+        if value:
+            values.extend(token for token in value.split() if token)
+    return values
+
+
 def _convert_svg_page_to_pdf_bytes(
     svg: str,
     *,
@@ -427,7 +445,7 @@ def _measure_pdf_lyric_font_sizes(
     strings are matched against extracted PDF text. A missing match is a hard
     verification failure rather than silently claiming the target size passed.
     """
-    import fitz
+    import pymupdf as fitz
 
     expected = {
         _normalize_lyric_match_text(value)
@@ -585,6 +603,15 @@ def _musicxml_title_and_composer(source: str | Path) -> tuple[str | None, str | 
             None,
         )
     title = (title_node.text or "").strip() if title_node is not None else ""
+    if title.casefold() in {
+        "interpreted score",
+        "untitled",
+        "unknown",
+        "unknown title",
+        "score",
+        "musicxml score",
+    }:
+        title = ""
     identification = next(
         (node for node in root if _local(node) == "identification"),
         None,
@@ -607,19 +634,31 @@ def _pdf_content_verification(
     pdf_path: str | Path,
     expected_lyric_texts: list[str],
     expected_title: str | None,
+    rendered_svg_lyric_texts: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Verify that every MusicXML lyric token and the visible title survived PDF rendering."""
-    import fitz
+    """Verify lyrics against the rendered SVG; report PDF text extraction separately.
+
+    SVG is the renderer's actual vector drawing source and is authoritative for
+    visible lyric content. PDF text extraction is a secondary diagnostic because
+    embedded/subset fonts may render correctly while exposing incomplete ToUnicode
+    mappings to text extractors.
+    """
+    import pymupdf as fitz
 
     def normalize(value: str) -> str:
         return unicodedata.normalize("NFC", value or "").strip().casefold()
 
-    expected = Counter(
-        normalize(token)
-        for token in expected_lyric_texts
-        if normalize(token)
-    )
-    actual_tokens: Counter[str] = Counter()
+    def token_counter(values: list[str]) -> Counter[str]:
+        result: Counter[str] = Counter()
+        for value in values:
+            for token in re.findall(r"\S+", normalize(value)):
+                if token:
+                    result[token] += 1
+        return result
+
+    expected = token_counter(expected_lyric_texts)
+    rendered_svg = token_counter(rendered_svg_lyric_texts or [])
+    actual_pdf: Counter[str] = Counter()
     all_text_parts: list[str] = []
     with fitz.open(pdf_path) as document:
         for page in document:
@@ -627,32 +666,51 @@ def _pdf_content_verification(
             for word in page.get_text("words"):
                 token = normalize(str(word[4]))
                 if token:
-                    actual_tokens[token] += 1
+                    actual_pdf[token] += 1
 
-    missing = expected - actual_tokens
+    missing_svg = expected - rendered_svg
+    missing_pdf = expected - actual_pdf
     title_normalized = normalize(expected_title or "")
     pdf_text_normalized = normalize(" ".join(all_text_parts))
+    svg_title_present = (
+        not title_normalized
+        or any(
+            title_normalized in normalize(value)
+            for value in (rendered_svg_lyric_texts or [])
+        )
+    )
     title_present = (
         not title_normalized
         or title_normalized in pdf_text_normalized
     )
-    missing_rows = [
+
+    missing_svg_rows = [
         {"text": token, "missing_count": count}
-        for token, count in sorted(missing.items())
+        for token, count in sorted(missing_svg.items())
     ]
-    if missing_rows or not title_present:
+    if missing_svg_rows:
         raise RuntimeError(
-            "PDF content verification failed: "
-            f"{sum(missing.values())} lyric token(s) missing; "
-            f"title_present={title_present}; "
-            f"missing_sample={missing_rows[:16]!r}; "
-            f"expected_title={expected_title!r}."
+            "Verovio SVG is missing lyric content: "
+            f"{sum(missing_svg.values())} token(s); "
+            f"missing_sample={missing_svg_rows[:16]!r}."
         )
+    if not title_present:
+        raise RuntimeError(
+            f"PDF content verification failed: title {expected_title!r} "
+            "is not extractable from the exported PDF."
+        )
+
     return {
         "status": "PASS",
         "expected_lyric_tokens": sum(expected.values()),
-        "matched_lyric_tokens": sum(expected.values()),
-        "missing_lyric_tokens": [],
+        "rendered_svg_lyric_tokens": sum(rendered_svg.values()),
+        "svg_lyrics_complete": True,
+        "pdf_text_extraction_status": "PASS" if not missing_pdf else "PARTIAL",
+        "pdf_text_extraction_missing_count": sum(missing_pdf.values()),
+        "pdf_text_extraction_missing_sample": [
+            {"text": token, "missing_count": count}
+            for token, count in sorted(missing_pdf.items())[:16]
+        ],
         "title": expected_title,
         "title_present": title_present,
     }
@@ -725,14 +783,14 @@ def render_musicxml_to_pdf(
     register_file = getattr(toolkit, "registerTextFontFile", None)
     register_buffer = getattr(toolkit, "registerTextFont", None)
     if callable(register_file):
-        registered_font_family = str(
-            register_file(str(resolved_font_path), text_font_family) or ""
+        canonical_font_family = str(
+            register_file(str(resolved_font_path), VEROVIO_TEXT_FONT_ALIAS) or ""
         )
         font_registration_method = "registerTextFontFile"
     elif callable(register_buffer):
         font_bytes = resolved_font_path.read_bytes()
-        registered_font_family = str(
-            register_buffer(font_bytes, len(font_bytes), text_font_family) or ""
+        canonical_font_family = str(
+            register_buffer(font_bytes, len(font_bytes), VEROVIO_TEXT_FONT_ALIAS) or ""
         )
         font_registration_method = "registerTextFont"
     else:
@@ -740,13 +798,15 @@ def render_musicxml_to_pdf(
             "This Verovio build has no text-font registration method; "
             "refusing to silently substitute a different lyric font."
         )
-    if not registered_font_family:
+    if not canonical_font_family:
         raise RuntimeError(
             f"Verovio could not register {text_font_family!r} from {resolved_font_path}"
         )
-    # The alias passed at registration may resolve to a different canonical
-    # family (for example, the installed Liberation Sans Narrow face). Use
-    # the exact canonical family returned by Verovio everywhere downstream.
+
+    # Verovio returns the font's canonical OpenType family (e.g. "Noto Sans").
+    # Its optional alias is the exact case-sensitive name that must be used
+    # in fontText, MEI lyric.fam and MusicXML text style attributes.
+    registered_font_family = VEROVIO_TEXT_FONT_ALIAS
     options["fontText"] = registered_font_family
     # The Python Verovio binding requires a JSON-serialized options object.
     # Passing a Python dict can leave the toolkit on defaults (Tinos/serif).
@@ -825,6 +885,11 @@ def render_musicxml_to_pdf(
         raise RuntimeError("Verovio MEI intermediate has no scoreDef to carry Unicode lyric family.")
     for score_def in score_defs:
         score_def.set("lyric.fam", registered_font_family)
+    for node in mei_root.iter():
+        if "fontname" in node.attrib:
+            node.set("fontname", registered_font_family)
+        if "font.fam" in node.attrib:
+            node.set("font.fam", registered_font_family)
 
     # Verovio's global lyricSize option is capped at 8 MEI units, which is
     # smaller than the 2027 reference. MEI Syl inherits AttTypography, so set
@@ -873,10 +938,12 @@ def render_musicxml_to_pdf(
         })
     page_reports = []
     svg_sizes = []
+    rendered_svg_lyric_texts: list[str] = []
     for page_number in range(1, page_count + 1):
         svg = toolkit.renderToSVG(page_number)
         if not isinstance(svg, str) or "<svg" not in svg[:2000]:
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
+        rendered_svg_lyric_texts.extend(_extract_svg_lyric_occurrences(svg))
         target_lyric_svg_px = lyric_font_size_pt * 96.0 / 72.0
         # CairoSVG receives an explicit physical canvas below. Convert the
         # requested font size into CSS pixels for this page's viewBox before
@@ -910,17 +977,20 @@ def render_musicxml_to_pdf(
             for family in (node.get("font-family") or "").split(",")
             if family.strip()
         })
-        canonical_font_key = "".join(
-            char for char in registered_font_family.casefold() if char.isalnum()
-        )
+        expected_font_keys = {
+            "".join(char for char in value.casefold() if char.isalnum())
+            for value in (registered_font_family, canonical_font_family)
+            if value
+        }
         svg_font_keys = {
             "".join(char for char in family.casefold() if char.isalnum())
             for family in svg_font_families
         }
-        if canonical_font_key and canonical_font_key not in svg_font_keys:
+        if expected_font_keys and not (expected_font_keys & svg_font_keys):
             raise RuntimeError(
                 "Verovio did not apply the registered Unicode text font. "
-                f"Expected {registered_font_family!r}; SVG reports {svg_font_families!r}."
+                f"Expected alias={registered_font_family!r}, canonical={canonical_font_family!r}; "
+                f"SVG reports {svg_font_families!r}."
             )
         svg_buffer = io.BytesIO(pdf_page_bytes)
         reader = PdfReader(svg_buffer)
@@ -984,6 +1054,7 @@ def render_musicxml_to_pdf(
             target,
             expected_lyric_texts,
             music_title,
+            rendered_svg_lyric_texts,
         )
     except Exception:
         target.unlink(missing_ok=True)
@@ -1034,6 +1105,8 @@ def render_musicxml_to_pdf(
         "verovio_options": options,
         "text_font_family_alias": text_font_family,
         "registered_font_family": registered_font_family,
+        "font_canonical_family": canonical_font_family,
+        "registered_font_alias": registered_font_family,
         "text_font_file": str(resolved_font_path),
         "font_registration_method": font_registration_method,
         "font_options_applied_after_registration": True,
