@@ -81,6 +81,7 @@ def build_verovio_options(
     systems_per_page: int,
     text_font_family: str = "Noto Sans Condensed",
     lyric_font_size_pt: float = 32.95,
+    font_line_height_em: float = 1.36,
 ) -> dict[str, Any]:
     """Build layout options using a registered Unicode-capable text-font alias."""
     if page_width_mm <= 0 or page_height_mm <= 0:
@@ -125,7 +126,13 @@ def build_verovio_options(
         "svgTextEmbedFont": True,
         "scale": 100,
         "lyricWordSpace": 1.6,
-        "lyricHeightFactor": max(1.15, min(2.4, 2.0 * lyric_font_size_pt / 32.95)),
+        # Scale Verovio's internal lyric extents with the selected font size
+        # and measured font line box. The 2027 default is a style reference,
+        # not a score-specific calibration.
+        "lyricHeightFactor": max(
+            1.15,
+            min(2.4, 2.0 * lyric_font_size_pt / 32.95 * max(0.8, font_line_height_em) / 1.36),
+        ),
         "lyricVerseCollapse": True,
         "lyricTopMinMargin": 3.5,
         "lyricNoStartHyphen": False,
@@ -996,6 +1003,10 @@ def render_musicxml_to_pdf(
         text_font_file,
         required_text=required_lyric_text,
     )
+    from scoreflow_spacing_optimizer import _font_vertical_metrics
+    selected_font_metrics = _font_vertical_metrics(
+        str(resolved_font_path), lyric_font_size_pt
+    )
 
     try:
         import verovio
@@ -1019,6 +1030,7 @@ def render_musicxml_to_pdf(
         systems_per_page=systems_per_page,
         text_font_family=text_font_family,
         lyric_font_size_pt=lyric_font_size_pt,
+        font_line_height_em=float(selected_font_metrics["line_height_em"]),
     )
     toolkit = verovio.toolkit()
     # Input format is a dedicated Toolkit method, not an Options key.
@@ -1366,6 +1378,7 @@ def render_musicxml_to_pdf(
             "pdf_page_height_mm": round(actual_height_mm, 2),
             "svg_text_font_families": svg_font_families,
             "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
+        "lyric_font_vertical_metrics": selected_font_metrics,
             "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
             "lyric_font_size_svg_css_px": round(
                 float(lyric_calibration_attempts[-1]["svg_font_size_css_px"]), 4
