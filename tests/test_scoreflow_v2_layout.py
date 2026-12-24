@@ -174,5 +174,30 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(len(before), len(after))
 
 
+    def test_optimizer_uses_defaults_for_lyric_font_without_invalid_lyric_attributes(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "out.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            report = optimize_musicxml_layout(
+                source,
+                output,
+                systems_per_page=4,
+                target_system_count=2,
+                lyric_font_size_pt=14.0,
+                lyric_font_family="Noto Sans Condensed",
+            )
+            tree = etree.parse(str(output))
+            lyrics = tree.xpath("//*[local-name()='lyric']")
+            self.assertTrue(lyrics)
+            for lyric in lyrics:
+                for attr in ("font-size", "font-family", "font-weight"):
+                    self.assertNotIn(attr, lyric.attrib)
+            lyric_font = tree.xpath("//*[local-name()='lyric-font']")[0]
+            self.assertEqual(lyric_font.get("font-family"), "Noto Sans Condensed")
+            self.assertEqual(lyric_font.get("font-size"), "14")
+            self.assertEqual(report["status"], "PASS")
+
+
 if __name__ == "__main__":
     unittest.main()
