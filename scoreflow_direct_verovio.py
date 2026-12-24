@@ -48,7 +48,6 @@ def build_verovio_options(
     page_height_mm: float,
     margin_mm: float,
     systems_per_page: int,
-    text_font_family: str = "Liberation Sans",
 ) -> dict[str, Any]:
     """Build deterministic options; the MusicXML carries the encoded system/page breaks."""
     if page_width_mm <= 0 or page_height_mm <= 0:
@@ -81,7 +80,6 @@ def build_verovio_options(
         "svgViewBox": True,
         "svgFormatRaw": True,
         "scale": 100,
-        "fontText": text_font_family,
         "lyricWordSpace": 1.6,
         "lyricHeightFactor": 1.15,
         "lyricVerseCollapse": False,
@@ -212,6 +210,16 @@ def render_musicxml_to_pdf(
         raise RuntimeError("pypdf is required to assemble the vector PDF pages.") from exc
 
     toolkit = verovio.toolkit()
+    options = build_verovio_options(
+        page_width_mm=page_width_mm,
+        page_height_mm=page_height_mm,
+        margin_mm=margin_mm,
+        systems_per_page=systems_per_page,
+    )
+    # Apply all layout settings first. The MusicXML itself will carry the exact
+    # registered family in its lyric-font defaults and lyric elements.
+    toolkit.setOptions(options)
+
     register_file = getattr(toolkit, "registerTextFontFile", None)
     register_buffer = getattr(toolkit, "registerTextFont", None)
     if callable(register_file):
@@ -230,15 +238,6 @@ def render_musicxml_to_pdf(
         raise RuntimeError(
             f"Verovio could not register the lyric font file: {resolved_font_path}"
         )
-
-    options = build_verovio_options(
-        page_width_mm=page_width_mm,
-        page_height_mm=page_height_mm,
-        margin_mm=margin_mm,
-        systems_per_page=systems_per_page,
-        text_font_family=registered_font_family,
-    )
-    toolkit.setOptions(options)
 
     temporary_normalized_path: Path | None = None
     if normalized_musicxml_out:
