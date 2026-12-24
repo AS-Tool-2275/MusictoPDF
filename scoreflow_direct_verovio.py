@@ -1286,6 +1286,20 @@ def render_musicxml_to_pdf(
             for family in (node.get("font-family") or "").split(",")
             if family.strip()
         })
+        svg_system_group_samples = [
+            {
+                "id": node.get("id"),
+                "class": node.get("class"),
+                "transform": node.get("transform"),
+                "child_count": len(node),
+            }
+            for node in svg_root.iter()
+            if _local(node) == "g"
+            and (
+                "system" in (node.get("class") or "").casefold()
+                or "system" in (node.get("id") or "").casefold()
+            )
+        ][:32]
         expected_font_keys = {
             "".join(char for char in value.casefold() if char.isalnum())
             for value in (registered_font_family, canonical_font_family)
@@ -1345,6 +1359,7 @@ def render_musicxml_to_pdf(
             "svg_width_attribute": svg_width_attr,
             "svg_height_attribute": svg_height_attr,
             "svg_lyric_font_size_samples": syl_font_samples,
+            "svg_system_group_samples": svg_system_group_samples,
             "matches_target_physical_size": abs(measured_lyric_font_size_pt - lyric_font_size_pt) <= max(0.25, lyric_font_size_pt * 0.01),
         })
 
