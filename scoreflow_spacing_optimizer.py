@@ -149,14 +149,19 @@ def _harmony_text(harmony: etree._Element) -> str:
             return ""
         step = _text(_child(node, "root-step")) or _text(_child(node, "bass-step"))
         alter = _text(_child(node, "root-alter")) or _text(_child(node, "bass-alter"))
-        suffix = {"-1": "♭", "-2": "♭♭", "1": "♯", "2": "𝄪"}.get(alter, "")
+        suffix = {"-1": "b", "-2": "bb", "1": "#", "2": "##"}.get(alter, "")
         return step + suffix
 
-    value = pitch_text(root)
-    if kind is not None:
-        value += kind.get("text") or _text(kind)
-    if bass is not None:
-        value += "/" + pitch_text(bass)
+    # MusicXML kind@text may contain the complete chord symbol (e.g. Bbmaj7),
+    # not only a quality suffix. Prefer that whole label instead of prepending
+    # the root a second time and inflating the measure-width estimate.
+    custom_symbol = (kind.get("text") or "").strip() if kind is not None else ""
+    if custom_symbol:
+        value = custom_symbol
+    else:
+        value = pitch_text(root) + (_text(kind) if kind is not None else "")
+        if bass is not None:
+            value += "/" + pitch_text(bass)
     return value
 
 
