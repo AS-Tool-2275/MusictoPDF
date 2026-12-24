@@ -99,7 +99,7 @@ class DirectVerovioTests(unittest.TestCase):
             ["setInputFrom", "registerTextFontFile", "loadData"],
         )
 
-    def test_verovio_python_options_are_serialized_as_json(self):
+    def test_verovio_python_options_are_passed_as_native_dictionary(self):
         class FakeToolkit:
             def __init__(self):
                 self.payload = None
@@ -111,7 +111,8 @@ class DirectVerovioTests(unittest.TestCase):
         toolkit = FakeToolkit()
         options = {"breaks": "encoded", "fontText": "Noto Sans"}
         self.assertTrue(_set_verovio_options(toolkit, options))
-        self.assertEqual(json.loads(toolkit.payload), options)
+        self.assertIsInstance(toolkit.payload, dict)
+        self.assertEqual(toolkit.payload, options)
 
     def test_unknown_or_missing_visible_musicxml_note_type_is_preflighted(self):
         bad = XML.replace(
