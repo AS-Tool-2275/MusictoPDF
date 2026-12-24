@@ -30,7 +30,7 @@ from score_reader_omr import (  # noqa: E402
 from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
 from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
 from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
-from chord_ocr import recover_chords_from_source  # noqa: E402
+from chord_ocr import recover_chords_from_source, normalize_musicxml_chord_display  # noqa: E402
 from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_partial_boundary_rests, reconcile_unbacked_omr_rests  # noqa: E402
@@ -447,6 +447,7 @@ if run and uploaded:
             manual_merge_report = None
             lyrics_report = None
             chords_report = None
+            chord_display_report = None
             source_for_render: Path
             source_system_count: int | None = None
             source_systems_per_page: list[int] | None = None
@@ -785,6 +786,31 @@ if run and uploaded:
                 except Exception as exc:
                     st.error(f"Source preprocessing / OMR thất bại: {type(exc).__name__}: {exc}")
                     source_for_render = None
+
+            # Normalize chord display for every input type. PDF/image runs
+            # have already passed through Chord OCR; uploaded MusicXML must
+            # receive the same Unicode-safe display treatment before layout.
+            if source_for_render is not None:
+                chord_display_xml = work / f"{output_stem}.unicode_chords.musicxml"
+                try:
+                    chord_display_report = normalize_musicxml_chord_display(
+                        source_for_render,
+                        chord_display_xml,
+                    )
+                    if chord_display_xml.is_file():
+                        source_for_render = chord_display_xml
+                    st.write("**Unicode Chord Display – Harmony / Text Reconciliation**")
+                    st.json(chord_display_report)
+                except Exception as chord_display_exc:
+                    chord_display_report = {
+                        "engine": "ScoreFlow Unicode Chord Display",
+                        "status": "REVIEW",
+                        "error": f"{type(chord_display_exc).__name__}: {chord_display_exc}",
+                    }
+                    st.warning(
+                        "Chuẩn hóa cách hiển thị hợp âm chưa hoàn tất: "
+                        f"{type(chord_display_exc).__name__}: {chord_display_exc}"
+                    )
 
             # Layout and typography are a shared post-OMR stage. Uploaded
             # MusicXML must not bypass the user's layout/font settings.
@@ -1154,6 +1180,8 @@ if run and uploaded:
                                 release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
                         if chords_report is not None and chords_report.get("status") != "PASS":
                             release_blockers.append("Chord OCR còn hợp âm chưa xác minh hoặc chưa gắn được.")
+                        if chord_display_report is not None and chord_display_report.get("status") != "PASS":
+                            release_blockers.append("Unicode Chord Display chưa PASS.")
                         if direct_verovio:
                             if report_data.get("all_pages_match_target_size") is not True:
                                 release_blockers.append("PDF vector chưa xác nhận đúng kích thước trang vật lý theo profile.")
@@ -1254,6 +1282,18 @@ if run and uploaded:
                                 download_files,
                                 "Tải Chord OCR report",
                                 chords_json,
+                                "application/json",
+                            )
+                        if chord_display_report is not None:
+                            chord_display_json = work / f"{output_stem}.unicode_chords.json"
+                            chord_display_json.write_text(
+                                json.dumps(chord_display_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải Unicode Chord Display report",
+                                chord_display_json,
                                 "application/json",
                             )
                         if manual_merge_report is not None:
