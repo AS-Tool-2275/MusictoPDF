@@ -159,7 +159,7 @@ def render_musicxml_to_pdf(
     target.parent.mkdir(parents=True, exist_ok=True)
 
     before_counts = _count_musicxml(source)
-    resolved_font_path = _discover_text_font_file(text_font_source_family, text_font_file)
+    resolved_font_path = _discover_text_font_file(text_font_family, text_font_file)
 
     try:
         import verovio
