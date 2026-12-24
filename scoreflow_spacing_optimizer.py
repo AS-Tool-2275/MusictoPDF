@@ -514,15 +514,15 @@ def _lyric_vertical_metrics(
         # vertical budget needed to keep the final system on the same page.
         gap_after_mm = 6.0 if rows == 1 else 8.0
     terminal_height_mm = staff_height_mm + terminal_below_staff_mm
-    # Verovio's encoded MusicXML system-distance behaves as a top-to-top
-    # pitch in the final PDF. Include staff height in the local distance so
-    # the next staff begins only after the previous lyric block plus gap.
-    system_distance_mm = terminal_height_mm + gap_after_mm
+    # MusicXML system-distance is measured from the previous staff's
+    # bottom line to the next staff's top line. The top-to-top pitch therefore
+    # includes the previous staff height as a separate component.
+    system_distance_mm = terminal_below_staff_mm + gap_after_mm
     return {
         "staff_height_mm": staff_height_mm,
         "terminal_height_mm": terminal_height_mm,
         "system_distance_mm": system_distance_mm,
-        "system_pitch_mm": system_distance_mm,
+        "system_pitch_mm": staff_height_mm + system_distance_mm,
         "gap_after_lyric_block_mm": gap_after_mm,
     }
 
