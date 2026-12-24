@@ -89,21 +89,27 @@ def _text_geometry(page: fitz.Page) -> dict[str, Any]:
         if x0 < 1.0 or y0 < 1.0 or x1 > page_rect.width - 1.0 or y1 > page_rect.height - 1.0:
             out_of_page.append({"text": text, "bbox": record["bbox"]})
 
-    # Different lyric verses are intentionally stacked. Compare only words
-    # on the same baseline, not the neighbouring verse rows.
+    # Measure true 2D overlap. Stacked verses are allowed to be close, but
+    # they must not occupy the same vertical glyph area. The previous
+    # same-baseline pre-filter hid large collisions when 33 pt lyric rows
+    # overlapped by 40% while their baselines remained distinct.
     collisions = []
     for first, second in combinations(normalized, 2):
-        if abs(second["cy"] - first["cy"]) > max(first["height"], second["height"]) * 0.42:
-            continue
         a, b = first["bbox"], second["bbox"]
         overlap_x = min(a[2], b[2]) - max(a[0], b[0])
         overlap_y = min(a[3], b[3]) - max(a[1], b[1])
         area = max(0.0, overlap_x) * max(0.0, overlap_y)
+        min_height = max(0.1, min(a[3] - a[1], b[3] - b[1]))
         min_area = min(
             (a[2] - a[0]) * (a[3] - a[1]),
             (b[2] - b[0]) * (b[3] - b[1]),
         )
-        if area > max(0.8, min_area * 0.06):
+        overlap_y_ratio = max(0.0, overlap_y) / min_height
+        if (
+            overlap_x > 0.8
+            and overlap_y_ratio > 0.18
+            and area > max(0.8, min_area * 0.10)
+        ):
             collisions.append({
                 "first": first["text"], "second": second["text"],
                 "overlap_area_pt2": round(area, 3),
