@@ -191,6 +191,7 @@ def render_musicxml_to_pdf(
     target = Path(output_pdf)
     if not source.is_file():
         raise FileNotFoundError(source)
+    target.parent.mkdir(parents=True, exist_ok=True)
 
     before_counts = _count_musicxml(source)
     resolved_font_path = _discover_text_font_file(text_font_source_family, text_font_file)
@@ -256,6 +257,12 @@ def render_musicxml_to_pdf(
         render_musicxml = _apply_canonical_lyric_font(
             source, temporary_normalized_path, registered_font_family
         )
+
+    normalized_counts = _count_musicxml(render_musicxml)
+    if normalized_counts != before_counts:
+        if temporary_normalized_path is not None:
+            temporary_normalized_path.unlink(missing_ok=True)
+        raise RuntimeError("Canonical font normalization changed MusicXML note/rest/measure counts.")
 
     try:
         loaded = toolkit.loadFile(str(render_musicxml))
@@ -323,6 +330,8 @@ def render_musicxml_to_pdf(
         "musicxml_counts_before": before_counts,
         "musicxml_counts_after": after_counts,
         "musicxml_counts_preserved": before_counts == after_counts,
+        "normalized_musicxml_counts": normalized_counts,
+        "normalized_musicxml_counts_preserved": normalized_counts == before_counts,
         "verovio_options": options,
         "text_font_family": registered_font_family,
         "text_font_source_family": text_font_source_family,
