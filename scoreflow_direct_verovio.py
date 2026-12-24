@@ -198,11 +198,14 @@ def render_musicxml_to_pdf(
     text_font_file: str | None = None,
     report_path: str | Path | None = None,
     normalized_musicxml_output: str | Path | None = None,
+    lyric_font_size_pt: float = 32.95,
 ) -> dict[str, Any]:
     source = Path(input_musicxml)
     target = Path(output_pdf)
     if not source.is_file():
         raise FileNotFoundError(source)
+    if lyric_font_size_pt <= 0 or lyric_font_size_pt > 72:
+        raise ValueError("Lyric font size must be in the range (0, 72] PDF points.")
     target.parent.mkdir(parents=True, exist_ok=True)
 
     before_counts = _count_musicxml(source)
@@ -339,6 +342,15 @@ def render_musicxml_to_pdf(
         raise RuntimeError("Verovio MEI intermediate has no scoreDef to carry Unicode lyric family.")
     for score_def in score_defs:
         score_def.set("lyric.fam", registered_font_family)
+
+    # Verovio's global lyricSize option is capped at 8 MEI units, which is
+    # smaller than the 2027 reference. MEI Syl inherits AttTypography, so set
+    # the requested physical size on each syllable. The SVG uses CSS px and
+    # CairoSVG maps 96 px to 72 PDF points (4/3 conversion).
+    lyric_font_size_svg_px = lyric_font_size_pt * 4.0 / 3.0
+    lyric_syllables = [node for node in mei_root.iter() if _local(node) == "syl"]
+    for syllable in lyric_syllables:
+        syllable.set("font.size", f"{lyric_font_size_svg_px:.2f}pt")
 
     mei_xml = etree.tostring(
         mei_root, encoding="unicode", xml_declaration=False, pretty_print=False
@@ -489,6 +501,9 @@ def render_musicxml_to_pdf(
         "svg_text_font_embedded": True,
         "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
         "lyric_font_scoredef_count": len(score_defs),
+        "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
+        "lyric_font_size_svg_px": round(lyric_font_size_svg_px, 2),
+        "lyric_syllables_styled": len(lyric_syllables),
         "svg_text_font_families": sorted({
             family
             for page in page_reports
@@ -521,6 +536,7 @@ def main() -> int:
     parser.add_argument("--text-font-family", default="Noto Sans Condensed")
     parser.add_argument("--text-font-file", default=None)
     parser.add_argument("--normalized-musicxml-out", default=None)
+    parser.add_argument("--lyric-font-size-pt", type=float, default=32.95)
     args = parser.parse_args()
     try:
         report = render_musicxml_to_pdf(
@@ -534,6 +550,7 @@ def main() -> int:
             text_font_file=args.text_font_file,
             report_path=args.report,
             normalized_musicxml_output=args.normalized_musicxml_out,
+            lyric_font_size_pt=args.lyric_font_size_pt,
         )
         print(json.dumps({
             "status": report["status"],
