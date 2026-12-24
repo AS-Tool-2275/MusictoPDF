@@ -485,7 +485,7 @@ class MusicXmlQaTests(unittest.TestCase):
                   <duration>10080</duration><voice>1</voice><type>quarter</type>{lyric}
                 </note>"""
             )
-        source_score = _score("\\n".join(notes)).replace(
+        source_score = _score("\n".join(notes)).replace(
             "<part-list>",
             "<identification><encoding><software>Existing OMR</software></encoding></identification><part-list>",
             1,
