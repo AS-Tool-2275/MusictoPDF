@@ -37,6 +37,7 @@ from omr_rest_reconcile import reconcile_partial_boundary_rests, reconcile_unbac
 from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
 from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
+from scoreflow_direct_verovio import _discover_text_font_file  # noqa: E402
 
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
@@ -834,6 +835,21 @@ if run and uploaded:
                         "projection": 16.0,
                     }[presentation_mode]
                 )
+                try:
+                    resolved_lyric_font_path = _discover_text_font_file(
+                        lyric_font_source_family,
+                        lyric_font.strip() or None,
+                    )
+                    font_resolution_status = "PASS"
+                    st.caption(f"Unicode lyric font: {resolved_lyric_font_path.name}")
+                except Exception as font_exc:
+                    resolved_lyric_font_path = None
+                    font_resolution_status = "REVIEW"
+                    st.warning(
+                        "Không phân giải được font Unicode cho lời ca: "
+                        f"{type(font_exc).__name__}: {font_exc}"
+                    )
+
                 if profile == "2026":
                     target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
                 else:
@@ -870,7 +886,7 @@ if run and uploaded:
                                 target_system_count=source_system_count if not is_musicxml else None,
                                 lyric_font_size_pt=target_lyric_size,
                                 lyric_font_family=lyric_font_source_family,
-                                lyric_font_path=lyric_font.strip() or None,
+                                lyric_font_path=str(resolved_lyric_font_path) if resolved_lyric_font_path else None,
                             )
                         if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
                             source_for_render = optimized_xml
@@ -1083,8 +1099,8 @@ if run and uploaded:
                         "--normalized-musicxml-out", str(musicxml_out),
                         "--lyric-font-size-pt", str(target_lyric_size),
                     ]
-                    if lyric_font.strip():
-                        cmd += ["--text-font-file", lyric_font.strip()]
+                    if resolved_lyric_font_path is not None:
+                        cmd += ["--text-font-file", str(resolved_lyric_font_path)]
                 else:
                     cmd = [
                         sys.executable, str(ENGINE), str(source_for_render),
@@ -1092,8 +1108,8 @@ if run and uploaded:
                         "--musicxml-out", str(musicxml_out), "--layout-json", str(layout_json),
                         "--render-report", str(render_json),
                     ]
-                if not direct_verovio and lyric_font.strip() and renderer in {"auto", "verovio", "python"}:
-                    cmd += ["--lyric-font-file", lyric_font.strip()]
+                if not direct_verovio and resolved_lyric_font_path is not None and renderer in {"auto", "verovio", "python"}:
+                    cmd += ["--lyric-font-file", str(resolved_lyric_font_path)]
                 if not direct_verovio and music_font.strip() and renderer == "python":
                     cmd += ["--music-font-file", music_font.strip()]
                 if not direct_verovio and profile == "standard":
@@ -1199,6 +1215,8 @@ if run and uploaded:
                             release_blockers.append("Chord OCR còn hợp âm chưa xác minh hoặc chưa gắn được.")
                         if chord_display_report is not None and chord_display_report.get("status") != "PASS":
                             release_blockers.append("Unicode Chord Display chưa PASS.")
+                        if font_resolution_status != "PASS":
+                            release_blockers.append("Không xác nhận được cùng một file font Unicode cho optimizer và renderer.")
                         if direct_verovio:
                             if report_data.get("all_pages_match_target_size") is not True:
                                 release_blockers.append("PDF vector chưa xác nhận đúng kích thước trang vật lý theo profile.")
