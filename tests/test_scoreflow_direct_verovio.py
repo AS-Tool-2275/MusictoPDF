@@ -15,7 +15,7 @@ XML = """<?xml version="1.0" encoding="UTF-8"?>
       <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric></note>
     </measure>
     <measure number="2">
-      <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><syllabic>single</syllabic><text>đi</text><extend type="stop"/></lyric></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><extend type="stop"/></lyric></note>
     </measure>
     <measure number="3">
       <print new-system="yes" new-page="yes"/>
