@@ -198,6 +198,7 @@ def render_musicxml_to_pdf(
     text_font_family: str = "Noto Sans Condensed",
     text_font_file: str | None = None,
     report_path: str | Path | None = None,
+    normalized_musicxml_output: str | Path | None = None,
 ) -> dict[str, Any]:
     source = Path(input_musicxml)
     target = Path(output_pdf)
@@ -265,23 +266,33 @@ def render_musicxml_to_pdf(
     if set_options_result is False:
         raise RuntimeError("Verovio rejected the page/font engraving options.")
 
-    handle = tempfile.NamedTemporaryFile(
-        prefix="scoreflow_font_alias_",
-        suffix=".musicxml",
-        dir=str(target.parent),
-        delete=False,
+    persistent_normalized_path = (
+        Path(normalized_musicxml_output) if normalized_musicxml_output is not None else None
     )
-    normalized_musicxml_path = Path(handle.name)
-    handle.close()
+    if persistent_normalized_path is not None:
+        persistent_normalized_path.parent.mkdir(parents=True, exist_ok=True)
+        normalized_musicxml_path = persistent_normalized_path
+    else:
+        handle = tempfile.NamedTemporaryFile(
+            prefix="scoreflow_font_alias_",
+            suffix=".musicxml",
+            dir=str(target.parent),
+            delete=False,
+        )
+        normalized_musicxml_path = Path(handle.name)
+        handle.close()
+
     _apply_musicxml_lyric_font_family(source, normalized_musicxml_path, registered_font_family)
     normalized_counts = _count_musicxml(normalized_musicxml_path)
     if normalized_counts != before_counts:
-        normalized_musicxml_path.unlink(missing_ok=True)
+        if persistent_normalized_path is None:
+            normalized_musicxml_path.unlink(missing_ok=True)
         raise RuntimeError("Lyric font alias normalization changed MusicXML event counts.")
     try:
         loaded = toolkit.loadFile(str(normalized_musicxml_path))
     finally:
-        normalized_musicxml_path.unlink(missing_ok=True)
+        if persistent_normalized_path is None:
+            normalized_musicxml_path.unlink(missing_ok=True)
     if loaded is False:
         raise RuntimeError("Verovio rejected the optimized MusicXML input.")
     page_count = int(toolkit.getPageCount())
@@ -400,6 +411,8 @@ def render_musicxml_to_pdf(
         "musicxml_counts_preserved": before_counts == after_counts,
         "normalized_musicxml_counts": normalized_counts,
         "normalized_musicxml_counts_preserved": normalized_counts == before_counts,
+        "normalized_musicxml_file": persistent_normalized_path.name if persistent_normalized_path is not None else None,
+        "normalized_musicxml_font_family": registered_font_family,
         "verovio_options": options,
         "text_font_family_alias": text_font_family,
         "registered_font_family": registered_font_family,
@@ -438,6 +451,7 @@ def main() -> int:
     parser.add_argument("--systems-per-page", type=int, default=4)
     parser.add_argument("--text-font-family", default="Noto Sans Condensed")
     parser.add_argument("--text-font-file", default=None)
+    parser.add_argument("--normalized-musicxml-out", default=None)
     args = parser.parse_args()
     try:
         report = render_musicxml_to_pdf(
@@ -450,6 +464,7 @@ def main() -> int:
             text_font_family=args.text_font_family,
             text_font_file=args.text_font_file,
             report_path=args.report,
+            normalized_musicxml_output=args.normalized_musicxml_out,
         )
         print(json.dumps({
             "status": report["status"],
