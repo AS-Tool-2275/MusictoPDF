@@ -1378,7 +1378,7 @@ def render_musicxml_to_pdf(
             "pdf_page_height_mm": round(actual_height_mm, 2),
             "svg_text_font_families": svg_font_families,
             "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
-        "lyric_font_vertical_metrics": selected_font_metrics,
+            "lyric_font_vertical_metrics": selected_font_metrics,
             "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
             "lyric_font_size_svg_css_px": round(
                 float(lyric_calibration_attempts[-1]["svg_font_size_css_px"]), 4
@@ -1493,6 +1493,7 @@ def render_musicxml_to_pdf(
         "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
         "lyric_font_scoredef_count": len(score_defs),
         "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
+        "lyric_font_vertical_metrics": selected_font_metrics,
         "lyric_font_size_mei_pt": round(lyric_font_size_mei_pt, 2),
         "lyric_font_size_svg_px": round(lyric_font_size_svg_px, 2),
         "lyric_font_size_measured_pdf_pt_by_page": [
