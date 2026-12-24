@@ -43,6 +43,17 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(options["systemMaxPerPage"], 4)
         self.assertFalse(options["adjustPageWidth"])
         self.assertFalse(options["adjustPageHeight"])
+        self.assertTrue(options["justifyVertically"])
+        self.assertEqual(options["minLastJustification"], 0.48)
+        self.assertTrue(options["spacingDurDetection"])
+        self.assertEqual(options["measureMinWidth"], 18)
+        projection = build_verovio_options(
+            page_width_mm=406.4,
+            page_height_mm=228.6,
+            margin_mm=6.35,
+            systems_per_page=3,
+        )
+        self.assertEqual(projection["minLastJustification"], 0.62)
 
     def test_renderer_registers_custom_text_font_alias(self):
         with tempfile.TemporaryDirectory() as td:
