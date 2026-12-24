@@ -15,6 +15,8 @@ from scoreflow_direct_verovio import (
     _font_missing_characters,
     _suppress_mei_semantic_harmonies,
     _musicxml_title_and_composer,
+    _apply_mei_lyric_row_offsets,
+    _apply_mei_system_spacing,
     _pdf_content_verification,
     _extract_svg_lyric_occurrences,
     VEROVIO_TEXT_FONT_ALIAS,
@@ -497,6 +499,8 @@ class DirectVerovioTests(unittest.TestCase):
                         "rendered_svg_lyric_text_samples": report.get("rendered_svg_lyric_text_samples"),
                         "mei_layout_marker_report": report.get("mei_layout_marker_report"),
                         "lyric_vertical_positioning": layout_report.get("lyric_vertical_positioning"),
+                        "mei_lyric_row_report": report.get("mei_lyric_row_report"),
+                        "mei_system_spacing_report": report.get("mei_system_spacing_report"),
                     },
                 )
                 baselines = [
@@ -589,6 +593,7 @@ class DirectVerovioTests(unittest.TestCase):
                     {
                         "detected_systems": systems,
                         "mei_layout_marker_report": report.get("mei_layout_marker_report"),
+                        "mei_system_spacing_report": report.get("mei_system_spacing_report"),
                         "page_report": report.get("pages", [{}])[0],
                     },
                 )
