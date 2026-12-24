@@ -155,6 +155,8 @@ class DirectVerovioTests(unittest.TestCase):
                 {"registerTextFontFile", "registerTextFont"},
             )
             self.assertEqual(report["text_font_family_alias"], "Noto Sans Condensed")
+            self.assertEqual(report["lyric_font_applied_via"], "MEI scoreDef@lyric.fam")
+            self.assertGreaterEqual(report["lyric_font_scoredef_count"], 1)
             self.assertTrue(report["registered_font_family"])
             self.assertEqual(report["verovio_options"]["fontText"], report["registered_font_family"])
             self.assertTrue(report["svg_text_font_embedded"])
