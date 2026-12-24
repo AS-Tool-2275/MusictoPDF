@@ -122,7 +122,7 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertTrue(report["musicxml_counts_preserved"])
             self.assertIn(
                 report["font_registration_method"],
-                {"registerTextFontFile", "registerTextFont", "fontAddTextAs_option_array"},
+                {"registerTextFontFile", "registerTextFont"},
             )
             self.assertTrue(report["registered_font_family"])
             self.assertTrue(normalized.is_file())
