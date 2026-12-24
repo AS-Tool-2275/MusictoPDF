@@ -8,6 +8,7 @@ from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_p
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
+  <defaults><lyric-font font-family="Noto Sans Condensed" font-size="40" font-weight="bold"/></defaults>
   <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
   <part id="P1">
     <measure number="1">
@@ -97,7 +98,7 @@ class DirectVerovioTests(unittest.TestCase):
             ))
             self.assertTrue(all(
                 text.get("font-family") == "Noto Sans Condensed"
-                and text.get("font-size") == "14"
+                and text.get("font-size") == "40"
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
@@ -174,6 +175,11 @@ class DirectVerovioTests(unittest.TestCase):
                     "registered_family": report.get("registered_font_family"),
                     "verovio_options": report.get("verovio_options"),
                 },
+            )
+            lyric_sizes = [span["size"] for span in spans]
+            self.assertTrue(
+                all(28.0 <= size <= 38.0 for size in lyric_sizes),
+                f"Expected ~33 pt 2027 lyrics, got {lyric_sizes}",
             )
             self.assertTrue(report_path.is_file())
 
