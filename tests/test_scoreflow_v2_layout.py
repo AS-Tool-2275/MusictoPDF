@@ -206,6 +206,12 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             for lyric in lyrics:
                 for attr in ("font-size", "font-family", "font-weight"):
                     self.assertNotIn(attr, lyric.attrib)
+            self.assertTrue(all(
+                text.get("font-family") == "Noto Sans Condensed"
+                and text.get("font-size") == "14"
+                and text.get("font-weight") == "bold"
+                for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
+            ))
 
     def test_optimizer_preserves_existing_rest_count(self):
         with tempfile.TemporaryDirectory() as td:
