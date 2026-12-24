@@ -176,9 +176,13 @@ def _strip_vietnamese_marks(value: str) -> str:
 def _is_plausible_vietnamese_syllable(value: str) -> bool:
     """Reject OCR garbage using Vietnamese syllable structure, not confidence alone."""
     token = unicodedata.normalize("NFC", (value or "").strip())
-    if not token or not token.isalpha():
+    # Tesseract often attaches source punctuation to the last syllable in a
+    # lyric row. Validate the alphabetic core, but keep the original token so
+    # commas/full stops remain in the MusicXML lyric text.
+    core = token.strip(".,;:!?…'’\"“”()[]{}")
+    if not core or not core.isalpha():
         return False
-    base = _strip_vietnamese_marks(token)
+    base = _strip_vietnamese_marks(core)
     if len(base) == 1:
         return base in _VIETNAMESE_VOWELS
     onsets = ("",) + tuple(sorted(_VIETNAMESE_ONSETS, key=len, reverse=True))
