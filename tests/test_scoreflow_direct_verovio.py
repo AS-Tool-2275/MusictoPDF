@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from copy import deepcopy
 import tempfile
 import unicodedata
@@ -16,6 +17,10 @@ from scoreflow_direct_verovio import (
     _font_missing_characters,
     _suppress_mei_semantic_harmonies,
     _musicxml_title_and_composer,
+    _register_verovio_text_font,
+    _load_mei_with_registered_text_font,
+    _set_verovio_options,
+    _musicxml_unresolved_note_types,
     _apply_mei_lyric_row_offsets,
     _apply_mei_system_spacing,
     _pdf_content_verification,
@@ -53,6 +58,81 @@ XML = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class DirectVerovioTests(unittest.TestCase):
+    def test_mei_font_is_registered_after_input_format_switch_and_before_load(self):
+        calls = []
+
+        class FakeToolkit:
+            def setInputFrom(self, value):
+                calls.append(("setInputFrom", value))
+                return True
+
+            def registerTextFontFile(self, path, alias):
+                calls.append(("registerTextFontFile", Path(path).name, alias))
+                return "Noto Sans"
+
+            def loadData(self, payload):
+                calls.append(("loadData", payload))
+                self.assert_font_registered = any(
+                    item[0] == "registerTextFontFile" for item in calls
+                )
+                return self.assert_font_registered
+
+            def getLog(self):
+                return ""
+
+        with tempfile.TemporaryDirectory() as td:
+            font_file = Path(td) / "NotoSans-CondensedBold.ttf"
+            font_file.write_bytes(b"fake-font-bytes")
+            toolkit = FakeToolkit()
+            canonical, method = _load_mei_with_registered_text_font(
+                toolkit,
+                "<mei><music/></mei>",
+                font_file,
+                expected_canonical_family="Noto Sans",
+            )
+
+        self.assertEqual(canonical, "Noto Sans")
+        self.assertEqual(method, "registerTextFontFile")
+        self.assertEqual(
+            [item[0] for item in calls],
+            ["setInputFrom", "registerTextFontFile", "loadData"],
+        )
+
+    def test_verovio_python_options_are_serialized_as_json(self):
+        class FakeToolkit:
+            def __init__(self):
+                self.payload = None
+
+            def setOptions(self, payload):
+                self.payload = payload
+                return True
+
+        toolkit = FakeToolkit()
+        options = {"breaks": "encoded", "fontText": "Noto Sans"}
+        self.assertTrue(_set_verovio_options(toolkit, options))
+        self.assertEqual(json.loads(toolkit.payload), options)
+
+    def test_unknown_or_missing_visible_musicxml_note_type_is_preflighted(self):
+        bad = XML.replace(
+            "<duration>4</duration><voice>1</voice><type>quarter</type>",
+            "<duration>4</duration><voice>1</voice><type>2048</type>",
+            1,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "bad.musicxml"
+            source.write_text(bad, encoding="utf-8")
+            issues = _musicxml_unresolved_note_types(source)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["type"], "2048")
+        self.assertEqual(issues[0]["measure"], "1")
+
+    def test_page_without_lyrics_can_be_rendered_without_lyric_font_calibration(self):
+        svg = "<svg xmlns='http://www.w3.org/2000/svg' width='100px' height='100px' viewBox='0 0 100 100'><text>Title</text></svg>"
+        pdf_bytes = _convert_svg_page_to_pdf_bytes(
+            svg, output_width_px=100, output_height_px=100
+        )
+        self.assertGreater(len(pdf_bytes), 100)
+
     def test_renderer_options_keep_encoded_breaks(self):
         options = build_verovio_options(
             page_width_mm=406.4,
