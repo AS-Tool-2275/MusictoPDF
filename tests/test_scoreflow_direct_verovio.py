@@ -139,6 +139,7 @@ class DirectVerovioTests(unittest.TestCase):
                 text_font_family="Noto Sans Condensed",
                 report_path=report_path,
                 normalized_musicxml_output=normalized_musicxml,
+                lyric_font_size_pt=32.95,
             )
             self.assertTrue(output.is_file())
             self.assertGreater(output.stat().st_size, 1000)
@@ -156,6 +157,9 @@ class DirectVerovioTests(unittest.TestCase):
             )
             self.assertEqual(report["text_font_family_alias"], "Noto Sans Condensed")
             self.assertEqual(report["lyric_font_applied_via"], "MEI scoreDef@lyric.fam")
+            self.assertAlmostEqual(report["lyric_font_size_target_pdf_pt"], 32.95, delta=0.01)
+            self.assertAlmostEqual(report["lyric_font_size_svg_px"], 43.93, delta=0.02)
+            self.assertGreaterEqual(report["lyric_syllables_styled"], 1)
             self.assertGreaterEqual(report["lyric_font_scoredef_count"], 1)
             self.assertTrue(report["registered_font_family"])
             self.assertEqual(report["verovio_options"]["fontText"], report["registered_font_family"])
