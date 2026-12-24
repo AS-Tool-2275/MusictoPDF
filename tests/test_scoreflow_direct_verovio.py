@@ -377,7 +377,7 @@ class DirectVerovioTests(unittest.TestCase):
             report = render_musicxml_to_pdf(
                 source,
                 output,
-                page_width_mm=406.4,
+                page_width_mm=160.0,
                 page_height_mm=228.6,
                 margin_mm=6.35,
                 systems_per_page=1,
@@ -517,7 +517,7 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertEqual(layout_report["status"], "PASS")
             report = render_musicxml_to_pdf(
                 optimized, output,
-                page_width_mm=406.4, page_height_mm=228.6,
+                page_width_mm=160.0, page_height_mm=228.6,
                 margin_mm=6.35, systems_per_page=4,
                 text_font_family="Noto Sans Condensed",
                 lyric_font_size_pt=32.95,
@@ -598,6 +598,8 @@ class DirectVerovioTests(unittest.TestCase):
         from scoreflow_spacing_optimizer import optimize_musicxml_layout
 
         observed_deltas = []
+        spacing_reports = []
+        svg_system_samples = []
         for distance_tenths in (220, 460):
             with tempfile.TemporaryDirectory() as td:
                 source = Path(td) / "input.musicxml"
@@ -663,6 +665,8 @@ class DirectVerovioTests(unittest.TestCase):
                     lyric_font_size_pt=16.0,
                 )
                 self.assertEqual(report["page_count"], 1)
+                spacing_reports.append(report.get("mei_system_spacing_report"))
+                svg_system_samples.append(report.get("pages", [{}])[0].get("svg_system_group_samples"))
                 self.assertGreater(
                     report.get("mei_system_spacing_report", {}).get("system_spacing_overrides_inserted", 0),
                     0,
@@ -685,7 +689,8 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertGreater(
             observed_deltas[1],
             observed_deltas[0] + 100,
-            f"Per-system print distance was not reflected in PDF: {observed_deltas}",
+            f"Per-system print distance was not reflected in PDF: {observed_deltas}; "
+            f"MEI reports={spacing_reports}; SVG groups={svg_system_samples}",
         )
 
 
