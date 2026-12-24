@@ -325,7 +325,8 @@ with st.sidebar:
 
     st.header("5. Tuỳ chọn engraving")
     lyric_font = os.environ.get("SCOREFLOW_LYRIC_FONT", "")
-    lyric_font_family = os.environ.get("SCOREFLOW_LYRIC_FONT_FAMILY", "Noto Sans Condensed")
+    lyric_font_alias = os.environ.get("SCOREFLOW_LYRIC_FONT_ALIAS", "ScoreFlowLyrics")
+    lyric_font_source_family = os.environ.get("SCOREFLOW_LYRIC_FONT_FAMILY", "Noto Sans Condensed")
     music_font = os.environ.get("NOTOMUSIC_FONT", "")
     st.caption("Cloud tự dò font hệ thống. Có thể cấu hình SCOREFLOW_LYRIC_FONT qua Secrets nếu server có font riêng được cấp phép.")
 
@@ -797,7 +798,7 @@ if run and uploaded:
                                         systems_per_page=target_systems_per_page,
                                         target_system_count=source_system_count if not is_musicxml else None,
                                         lyric_font_size_pt=target_lyric_size,
-                                        lyric_font_family=lyric_font_family,
+                                        lyric_font_family=lyric_font_alias,
                                         lyric_font_path=lyric_font.strip() or None,
                                     )
                                 if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
@@ -966,7 +967,8 @@ if run and uploaded:
                         "--page-height-mm", str(page_height_mm),
                         "--margin-mm", str(margin_mm),
                         "--systems-per-page", str(target_systems_per_page),
-                        "--text-font-family", lyric_font_family,
+                        "--text-font-alias", lyric_font_alias,
+                        "--text-font-source-family", lyric_font_source_family,
                     ]
                     if lyric_font.strip():
                         cmd += ["--text-font-file", lyric_font.strip()]
