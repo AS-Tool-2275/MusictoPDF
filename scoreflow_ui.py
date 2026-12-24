@@ -1061,6 +1061,13 @@ if run and uploaded:
                                 encoding="utf-8",
                             )
 
+                        report_data = {}
+                        if render_json.is_file():
+                            try:
+                                report_data = json.loads(render_json.read_text(encoding="utf-8"))
+                            except Exception:
+                                report_data = {}
+
                         release_blockers = []
                         if not is_musicxml:
                             if source_meter is None:
@@ -1075,6 +1082,15 @@ if run and uploaded:
                                 release_blockers.append("Chưa khôi phục được lời ca từ source.")
                             elif lyrics_report.get("status") != "PASS":
                                 release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
+                        if chords_report is not None and chords_report.get("status") != "PASS":
+                            release_blockers.append("Chord OCR còn hợp âm chưa xác minh hoặc chưa gắn được.")
+                        if direct_verovio:
+                            if report_data.get("all_pages_match_target_size") is not True:
+                                release_blockers.append("PDF vector chưa xác nhận đúng kích thước trang vật lý theo profile.")
+                            if report_data.get("text_font_family_alias") != lyric_font_source_family:
+                                release_blockers.append("Renderer chưa xác nhận đúng font Unicode đã cấu hình.")
+                            if not report_data.get("registered_font_family"):
+                                release_blockers.append("Font Unicode chưa được đăng ký trong Verovio.")
                         if qa_report is None or qa_report.get("status") != "PASS":
                             release_blockers.append("MusicXML QA chưa PASS.")
                         if global_rest_report is not None and global_rest_report.get("status") != "PASS":
@@ -1099,12 +1115,6 @@ if run and uploaded:
                         else:
                             st.success("PDF preview đã vượt qua các kiểm tra tự động; vẫn cần người dùng soát bản nhạc với source.")
 
-                        report_data = {}
-                        if render_json.is_file():
-                            try:
-                                report_data = json.loads(render_json.read_text(encoding="utf-8"))
-                            except Exception:
-                                report_data = {}
                         if report_data:
                             st.json({k: report_data.get(k) for k in [
                                 "renderer", "verovio_version", "pages", "systems", "systems_per_page",
