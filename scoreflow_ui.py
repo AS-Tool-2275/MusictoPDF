@@ -32,7 +32,7 @@ from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
 from chord_ocr import recover_chords_from_source  # noqa: E402
 from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
-from omr_rest_reconcile import reconcile_partial_boundary_rests  # noqa: E402
+from omr_rest_reconcile import reconcile_partial_boundary_rests, reconcile_unbacked_omr_rests  # noqa: E402
 from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
 from scoreflow_spacing_optimizer import optimize_musicxml_layout  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
@@ -438,6 +438,7 @@ if run and uploaded:
             source_metadata_report = None
             source_metadata_apply_report = None
             boundary_rest_report = None
+            global_rest_report = None
             layout_preserve_report = None
             spacing_report = None
             manual_merge_report = None
@@ -581,10 +582,46 @@ if run and uploaded:
                         else:
                             source_for_render = musicxml_out
 
-                        # The upstream MusicXML writer may turn horizontal
-                        # whitespace into visible rests. On explicitly selected
-                        # partial boundary bars, remove only leading/trailing
-                        # rests unsupported by the OMR rest detector.
+                        # Default OMR policy: never pad measures with generated rests.
+                        # Reconcile every boundary rest against source OMR evidence first.
+                        # This step is skipped for uploaded MusicXML because there is no
+                        # independent OMR provenance to justify deleting an event.
+                        if not is_musicxml and omr_json.is_file() and source_for_render.is_file():
+                            global_reconciled_xml = work / f"{output_stem}.omr_rest_reconciled.musicxml"
+                            try:
+                                global_rest_report = reconcile_unbacked_omr_rests(
+                                    source_for_render,
+                                    omr_json,
+                                    global_reconciled_xml,
+                                )
+                                if global_reconciled_xml.is_file() and global_rest_report.get("pitched_event_signature_preserved"):
+                                    source_for_render = global_reconciled_xml
+                                st.write("**Global OMR Rest Provenance Reconciliation – không tự chèn rest**")
+                                st.json(global_rest_report)
+                                removed = global_rest_report.get("summary", {}).get("unsupported_boundary_rests_removed", 0)
+                                if removed:
+                                    st.info(
+                                        f"Đã loại {removed} rest đệm không có bằng chứng trong OMR. "
+                                        "Không tạo nốt hoặc rest thay thế; các ô thiếu nhịp được giữ nguyên."
+                                    )
+                                if global_rest_report.get("status") != "PASS":
+                                    st.warning(
+                                        "Có rest không đủ bằng chứng để tự xử lý. Rest đó được giữ nguyên và PDF chỉ là preview."
+                                    )
+                            except Exception as global_rest_exc:
+                                global_rest_report = {
+                                    "engine": "ScoreFlow Global OMR Rest Provenance Reconciliation",
+                                    "status": "REVIEW",
+                                    "error": f"{type(global_rest_exc).__name__}: {global_rest_exc}",
+                                }
+                                st.warning(
+                                    f"Đối chiếu rest toàn bài chưa hoàn tất: "
+                                    f"{type(global_rest_exc).__name__}: {global_rest_exc}"
+                                )
+
+                        # Optional, explicitly selected partial-bar reconciliation
+                        # remains as a second conservative pass for user-declared
+                        # section boundaries; it never fills a missing duration.
                         if allowed_partial_measures and source_for_render.is_file():
                             reconciled_xml = work / f"{output_stem}.boundary_reconciled.musicxml"
                             try:
@@ -1038,6 +1075,8 @@ if run and uploaded:
                                 release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
                         if qa_report is None or qa_report.get("status") != "PASS":
                             release_blockers.append("MusicXML QA chưa PASS.")
+                        if global_rest_report is not None and global_rest_report.get("status") != "PASS":
+                            release_blockers.append("Global OMR Rest Provenance Reconciliation chưa PASS.")
                         if spacing_report is not None and spacing_report.get("status") != "PASS":
                             release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
                         if spacing_report is not None and layout_strategy == "optimized" and not direct_verovio:
@@ -1149,6 +1188,18 @@ if run and uploaded:
                                 download_files,
                                 "Tải Source System Layout report",
                                 layout_preserve_json,
+                                "application/json",
+                            )
+                        if global_rest_report is not None:
+                            global_rest_json = work / f"{output_stem}.global_rest_reconcile.json"
+                            global_rest_json.write_text(
+                                json.dumps(global_rest_report, ensure_ascii=False, indent=2),
+                                encoding="utf-8",
+                            )
+                            _store_download(
+                                download_files,
+                                "Tải Global OMR Rest Reconciliation report",
+                                global_rest_json,
                                 "application/json",
                             )
                         if boundary_rest_report is not None:
