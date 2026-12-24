@@ -126,5 +126,24 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertEqual(report["text_geometry_status"], "PASS")
 
 
+
+    def test_staff_clearance_only_flags_words_present_in_musicxml_lyrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lyric_inventory.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            # Both labels are deliberately placed in the staff-clearance zone.
+            page.insert_text((80, 126), "Dm", fontsize=12)
+            page.insert_text((160, 126), "Hồng", fontsize=12)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(path, lyric_tokens=["Hồng"])
+            self.assertEqual(report["staff_lyric_clearance_issue_count"], 1)
+            issue = report["page_details"][0]["text_geometry"]["staff_lyric_clearance_issues"][0]
+            self.assertEqual(issue["text"], "Hồng")
+            self.assertTrue(report["page_details"][0]["text_geometry"]["lyric_inventory_supplied"])
+
 if __name__ == "__main__":
     unittest.main()
