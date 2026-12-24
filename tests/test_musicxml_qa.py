@@ -6,6 +6,9 @@ from pathlib import Path
 from lxml import etree
 
 from musicxml_qa import validate_and_repair_musicxml
+from chord_ocr import add_harmony_to_measure, parse_chord_symbol
+from source_metadata import apply_source_metadata_to_musicxml
+from scoreflow_spacing_optimizer import optimize_musicxml_layout
 
 
 def _score(notes: str) -> str:
@@ -467,6 +470,77 @@ class MusicXmlQaTests(unittest.TestCase):
                 any(item.get("code") == "underfull-measure" for item in report["warnings"])
             )
             self.assertEqual(report["status"], "PASS")
+
+
+    def test_full_scoreflow_metadata_harmony_and_lyric_style_is_musicxml_xsd_valid(self):
+        notes = []
+        for index, step in enumerate(("C", "D", "E", "F")):
+            lyric = (
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>'
+                if index == 0 else ""
+            )
+            notes.append(
+                f"""<note>
+                  <pitch><step>{step}</step><octave>4</octave></pitch>
+                  <duration>10080</duration><voice>1</voice><type>quarter</type>{lyric}
+                </note>"""
+            )
+        source_score = _score("\\n".join(notes)).replace(
+            "<part-list>",
+            "<identification><encoding><software>Existing OMR</software></encoding></identification><part-list>",
+            1,
+        )
+        metadata = {
+            "title": "Schema validation test",
+            "composer": "Test Composer",
+            "source_url": "https://example.com/score",
+            "email": "test@example.com",
+            "channels": [],
+            "links": [],
+            "other_text": [],
+            "copyright_disclaimer": "Test metadata only",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.musicxml"
+            metadata_xml = root / "metadata.musicxml"
+            harmony_xml = root / "harmony.musicxml"
+            optimized_xml = root / "optimized.musicxml"
+            qa_xml = root / "qa.musicxml"
+            source.write_text(source_score, encoding="utf-8")
+
+            apply_source_metadata_to_musicxml(source, metadata_xml, metadata)
+            harmony_tree = etree.parse(str(metadata_xml))
+            measure = harmony_tree.xpath("//*[local-name()='measure']")[0]
+            self.assertTrue(add_harmony_to_measure(measure, parse_chord_symbol("Dm")))
+            harmony_tree.write(
+                str(harmony_xml), encoding="UTF-8", xml_declaration=True, pretty_print=True
+            )
+
+            layout = optimize_musicxml_layout(
+                harmony_xml,
+                optimized_xml,
+                systems_per_page=4,
+                target_system_count=1,
+                lyric_font_size_pt=14,
+                lyric_font_family="Noto Sans Condensed",
+            )
+            self.assertEqual(layout["status"], "PASS")
+            qa = validate_and_repair_musicxml(optimized_xml, qa_xml)
+            self.assertTrue(qa["schema_validation"]["checked"], qa["schema_validation"])
+            self.assertTrue(qa["schema_validation"]["valid"], qa["schema_validation"])
+            self.assertEqual(qa["summary"]["errors"], 0, qa["warnings"])
+            final = etree.parse(str(qa_xml))
+            ident = final.xpath("//*[local-name()='identification']")[0]
+            ident_names = [etree.QName(node).localname for node in ident]
+            self.assertLess(ident_names.index("creator"), ident_names.index("encoding"))
+            harmony = final.xpath("//*[local-name()='harmony']")[0]
+            self.assertIsNone(harmony.get("staff"))
+            lyric = final.xpath("//*[local-name()='lyric']")[0]
+            self.assertNotIn("font-size", lyric.attrib)
+            self.assertEqual(
+                final.xpath("string(//*[local-name()='lyric-font']/@font-size)"), "14"
+            )
 
 
 if __name__ == "__main__":
