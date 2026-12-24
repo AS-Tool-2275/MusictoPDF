@@ -51,41 +51,14 @@ def _build_omr_page_index(omr: dict[str, Any]) -> tuple[dict[int, list[dict[str,
 
 
 
-def _pitched_event_signature(measures: list[etree._Element]) -> list[tuple[Any, ...]]:
-    """Signature of pitched events only; rest reconciliation may remove padding rests."""
-    records: list[tuple[Any, ...]] = []
+def _pitched_event_signature(measures: list[etree._Element]) -> list[bytes]:
+    """Byte-exact signature of every pitched MusicXML note, including notation and lyric XML."""
+    records: list[bytes] = []
     for measure in measures:
         for note in (x for x in measure if _local(x) == "note"):
             if _child(note, "pitch") is None and _child(note, "unpitched") is None:
                 continue
-            pitch = _child(note, "pitch")
-            pitch_data = None
-            if pitch is not None:
-                pitch_data = (
-                    _text(_child(pitch, "step")),
-                    _text(_child(pitch, "alter"), "0"),
-                    _text(_child(pitch, "octave")),
-                )
-            lyrics = tuple(
-                (
-                    lyric.get("number", "1"),
-                    _text(_child(lyric, "text")),
-                    _text(_child(lyric, "syllabic")),
-                    tuple(
-                        (x.get("type", ""), x.get("number", "1"))
-                        for x in lyric if _local(x) == "extend"
-                    ),
-                )
-                for lyric in note if _local(lyric) == "lyric"
-            )
-            records.append((
-                pitch_data,
-                _text(_child(note, "duration")),
-                _text(_child(note, "voice"), "1"),
-                _child(note, "chord") is not None,
-                tuple(x.get("type", "") for x in note if _local(x) == "tie"),
-                lyrics,
-            ))
+            records.append(etree.tostring(note, encoding="utf-8", with_tail=False))
     return records
 
 
@@ -137,6 +110,7 @@ def reconcile_unbacked_omr_rests(
             "source_backed_boundary_rests_preserved": 0,
             "internal_rests_preserved": 0,
             "unverified_internal_rests": 0,
+            "hidden_rest_events_preserved": 0,
             "skipped_measures": 0,
         },
     }
@@ -196,7 +170,9 @@ def reconcile_unbacked_omr_rests(
             x for x in notes
             if _child(x, "pitch") is not None or _child(x, "unpitched") is not None
         ]
-        rests = [x for x in notes if _child(x, "rest") is not None]
+        hidden_rests = [x for x in notes if _child(x, "rest") is not None and x.get("print-object") == "no"]
+        rests = [x for x in notes if _child(x, "rest") is not None and x.get("print-object") != "no"]
+        report["summary"]["hidden_rest_events_preserved"] += len(hidden_rests)
         if not rests:
             continue
 
