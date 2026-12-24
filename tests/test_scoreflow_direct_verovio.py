@@ -485,7 +485,16 @@ class DirectVerovioTests(unittest.TestCase):
                     if str(word[4]).strip() in {"Con", "Gọi", "Đường"}
                 ]
                 by_text = {str(word[4]).strip(): word for word in words}
-                self.assertEqual(set(by_text), {"Con", "Gọi", "Đường"})
+                self.assertEqual(
+                    set(by_text),
+                    {"Con", "Gọi", "Đường"},
+                    {
+                        "pdf_word_texts": [str(word[4]) for word in page.get_text("words")],
+                        "rendered_svg_lyric_text_samples": report.get("rendered_svg_lyric_text_samples"),
+                        "mei_layout_marker_report": report.get("mei_layout_marker_report"),
+                        "lyric_vertical_positioning": layout_report.get("lyric_vertical_positioning"),
+                    },
+                )
                 baselines = [
                     (float(by_text[word][1]) + float(by_text[word][3])) / 2.0
                     for word in ("Con", "Gọi", "Đường")
@@ -566,7 +575,15 @@ class DirectVerovioTests(unittest.TestCase):
                 self.assertEqual(report["page_count"], 1)
                 with fitz.open(output) as document:
                     count, systems = _staff_system_count(document[0], dpi=144)
-                self.assertEqual(count, 2, systems)
+                self.assertEqual(
+                    count,
+                    2,
+                    {
+                        "detected_systems": systems,
+                        "mei_layout_marker_report": report.get("mei_layout_marker_report"),
+                        "page_report": report.get("pages", [{}])[0],
+                    },
+                )
                 observed_deltas.append(systems[1]["top_px"] - systems[0]["top_px"])
 
         self.assertGreater(
