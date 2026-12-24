@@ -56,7 +56,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(projection["minLastJustification"], 0.62)
 
 
-    def test_renderer_options_leave_font_selection_to_musicxml(self):
+    def test_renderer_options_use_the_registered_unicode_text_font(self):
         options = build_verovio_options(
             page_width_mm=406.4,
             page_height_mm=228.6,
@@ -64,8 +64,16 @@ class DirectVerovioTests(unittest.TestCase):
             systems_per_page=4,
         )
         self.assertEqual(options["breaks"], "encoded")
-        self.assertNotIn("fontText", options)
+        self.assertEqual(options["fontText"], "Noto Sans Condensed")
         self.assertNotIn("fontAddTextAs", options)
+        custom = build_verovio_options(
+            page_width_mm=406.4,
+            page_height_mm=228.6,
+            margin_mm=6.35,
+            systems_per_page=4,
+            text_font_family="Noto Sans",
+        )
+        self.assertEqual(custom["fontText"], "Noto Sans")
 
     def test_musicxml_lyric_family_is_normalized_to_registered_alias(self):
         with tempfile.TemporaryDirectory() as td:
@@ -136,6 +144,24 @@ class DirectVerovioTests(unittest.TestCase):
             )
             self.assertEqual(report["text_font_family_alias"], "Noto Sans Condensed")
             self.assertTrue(report["registered_font_family"])
+            self.assertEqual(report["verovio_options"]["fontText"], "Noto Sans Condensed")
+            # Verify the rendered PDF actually uses the registered font for
+            # lyric text, rather than silently falling back to Liberation Serif.
+            import fitz
+            with fitz.open(output) as document:
+                spans = [
+                    span
+                    for page in document
+                    for block in page.get_text("dict").get("blocks", [])
+                    for line in block.get("lines", [])
+                    for span in line.get("spans", [])
+                    if span.get("text", "").strip() in {"Con", "về"}
+                ]
+            self.assertTrue(spans, "Expected lyric text was not extractable from the vector PDF.")
+            self.assertTrue(
+                all("NotoSans" in span.get("font", "").replace(" ", "") for span in spans),
+                [(span.get("text"), span.get("font")) for span in spans],
+            )
             self.assertTrue(report_path.is_file())
 
 if __name__ == "__main__":
