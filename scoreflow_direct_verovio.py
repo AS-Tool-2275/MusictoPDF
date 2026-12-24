@@ -23,26 +23,14 @@ from typing import Any
 
 from lxml import etree
 
+from musicxml_utils import (
+    element_text as _text,
+    first_child as _child,
+    local_name as _local,
+)
+
 
 VEROVIO_TEXT_FONT_ALIAS = "Noto Sans"
-
-
-def _local(node: etree._Element) -> str:
-    return etree.QName(node).localname
-
-
-def _child(node: etree._Element | None, name: str) -> etree._Element | None:
-    if node is None:
-        return None
-    return next((child for child in node if _local(child) == name), None)
-
-
-def _text(node: etree._Element | None, default: str = "") -> str:
-    """Return stripped XML element text with a safe fallback."""
-    if node is None:
-        return default
-    value = (node.text or "").strip()
-    return value if value else default
 
 
 def _musicxml_measure_start_print(measure: etree._Element) -> etree._Element | None:
