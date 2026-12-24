@@ -47,7 +47,7 @@ def build_verovio_options(
     page_height_mm: float,
     margin_mm: float,
     systems_per_page: int,
-    text_font_family: str = "Noto Sans Condensed",
+    text_font_alias: str = "ScoreFlowLyrics",
     text_font_file: str | None = None,
 ) -> dict[str, Any]:
     """Build deterministic options; encoded MusicXML controls system/page breaks."""
@@ -76,18 +76,17 @@ def build_verovio_options(
         "svgViewBox": True,
         "svgFormatRaw": True,
         "scale": 100,
-        "fontText": text_font_family,
+        "fontText": text_font_alias,
         "lyricWordSpace": 1.6,
         "lyricHeightFactor": 1.15,
         "lyricVerseCollapse": False,
         "lyricNoStartHyphen": False,
-        "logLevel": "warning",
     }
     if text_font_file:
         font_path = Path(text_font_file).expanduser()
         if not font_path.is_file():
             raise FileNotFoundError(f"Configured lyric font file does not exist: {font_path}")
-        options["fontAddTextAs"] = f"{text_font_family}={font_path.resolve()}"
+        options["fontAddTextAs"] = f"{text_font_alias}={font_path.resolve()}"
     return options
 
 
@@ -143,7 +142,8 @@ def render_musicxml_to_pdf(
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
     systems_per_page: int = 4,
-    text_font_family: str = "Noto Sans Condensed",
+    text_font_alias: str = "ScoreFlowLyrics",
+    text_font_source_family: str = "Noto Sans Condensed",
     text_font_file: str | None = None,
     report_path: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -153,13 +153,13 @@ def render_musicxml_to_pdf(
         raise FileNotFoundError(source)
 
     before_counts = _count_musicxml(source)
-    resolved_font_path = _discover_text_font_file(text_font_family, text_font_file)
+    resolved_font_path = _discover_text_font_file(text_font_source_family, text_font_file)
     options = build_verovio_options(
         page_width_mm=page_width_mm,
         page_height_mm=page_height_mm,
         margin_mm=margin_mm,
         systems_per_page=systems_per_page,
-        text_font_family=text_font_family,
+        text_font_alias=text_font_alias,
         text_font_file=str(resolved_font_path),
     )
 
@@ -243,7 +243,8 @@ def render_musicxml_to_pdf(
         "musicxml_counts_after": after_counts,
         "musicxml_counts_preserved": before_counts == after_counts,
         "verovio_options": options,
-        "text_font_family": text_font_family,
+        "text_font_alias": text_font_alias,
+        "text_font_source_family": text_font_source_family,
         "text_font_file": str(resolved_font_path),
         "pages": page_reports,
         "principles": [
@@ -269,7 +270,8 @@ def main() -> int:
     parser.add_argument("--page-height-mm", type=float, default=228.6)
     parser.add_argument("--margin-mm", type=float, default=6.35)
     parser.add_argument("--systems-per-page", type=int, default=4)
-    parser.add_argument("--text-font-family", default="Noto Sans Condensed")
+    parser.add_argument("--text-font-alias", default="ScoreFlowLyrics")
+    parser.add_argument("--text-font-source-family", default="Noto Sans Condensed")
     parser.add_argument("--text-font-file", default=None)
     args = parser.parse_args()
     try:
@@ -280,7 +282,8 @@ def main() -> int:
             page_height_mm=args.page_height_mm,
             margin_mm=args.margin_mm,
             systems_per_page=args.systems_per_page,
-            text_font_family=args.text_font_family,
+            text_font_alias=args.text_font_alias,
+            text_font_source_family=args.text_font_source_family,
             text_font_file=args.text_font_file,
             report_path=args.report,
         )
