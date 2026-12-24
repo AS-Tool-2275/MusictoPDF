@@ -971,11 +971,14 @@ def recover_lyrics_from_source(
                             verse,
                         )
                 page_unresolved += len(unaligned)
-                total_detected += len(line["words"])
+                # Count expanded syllables, not pre-split OCR tokens. A fused
+                # token such as "Hồngân" represents two source syllables.
+                detected_syllables = len(words) + len(invalid_words)
+                total_detected += detected_syllables
                 unresolved.extend({"page": page_number, "system": system_index + 1, "verse": verse, "word": value} for value in unaligned)
                 system_result["lines"].append({
                     "verse": verse, "text": raw, "row_offset_staff_spaces": round(row_offset, 2),
-                    "words_detected": len(raw_words), "words_aligned": len(matches), "words_unaligned": unaligned,
+                    "words_detected": detected_syllables, "words_aligned": len(matches), "words_unaligned": unaligned,
                     "confidence": round(line["confidence"], 1),
                 })
             page_systems.append(system_result)
