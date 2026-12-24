@@ -428,5 +428,116 @@ class DirectVerovioTests(unittest.TestCase):
                 for node in normalized_tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
 
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
+    def test_renderer_honors_per_system_distance_over_compact_global_fallback(self):
+        import pymupdf as fitz
+        from pdf_visual_qa import _staff_system_count
+
+        observed_deltas = []
+        for distance_tenths in (220, 460):
+            with tempfile.TemporaryDirectory() as td:
+                source = Path(td) / f"distance_{distance_tenths}.musicxml"
+                output = Path(td) / f"distance_{distance_tenths}.pdf"
+                score = XML.replace(
+                    "<defaults><lyric-font",
+                    '<defaults><system-layout><system-distance>40</system-distance></system-layout><lyric-font',
+                    1,
+                ).replace(
+                    '<print new-system="yes" new-page="yes"/>',
+                    f'<print new-system="yes"><system-layout><system-distance>{distance_tenths}</system-distance></system-layout></print>',
+                    1,
+                )
+                source.write_text(score, encoding="utf-8")
+                report = render_musicxml_to_pdf(
+                    source, output,
+                    page_width_mm=406.4, page_height_mm=228.6,
+                    margin_mm=6.35, systems_per_page=4,
+                    text_font_family="Noto Sans Condensed",
+                    lyric_font_size_pt=32.95,
+                )
+                self.assertEqual(report["page_count"], 1)
+                with fitz.open(output) as document:
+                    count, systems = _staff_system_count(document[0], dpi=144)
+                self.assertEqual(count, 2, systems)
+                observed_deltas.append(systems[1]["top_px"] - systems[0]["top_px"])
+
+        self.assertGreater(
+            observed_deltas[1],
+            observed_deltas[0] + 100,
+            f"Per-system print distance was not reflected in PDF: {observed_deltas}",
+        )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
+    def test_renderer_keeps_three_lyric_rows_below_staff_without_vertical_overlap(self):
+        import pymupdf as fitz
+        from pdf_visual_qa import _staff_system_count
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "three_rows.musicxml"
+            output = Path(td) / "three_rows.pdf"
+            score = XML.replace(
+                '<print new-system="yes" new-page="yes"/>',
+                "",
+                1,
+            ).replace(
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>',
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>'
+                '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
+                '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+            report = render_musicxml_to_pdf(
+                source, output,
+                page_width_mm=406.4, page_height_mm=228.6,
+                margin_mm=6.35, systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=32.95,
+            )
+            self.assertEqual(report["page_count"], 1)
+            with fitz.open(output) as document:
+                page = document[0]
+                count, systems = _staff_system_count(page, dpi=144)
+                self.assertEqual(count, 1, systems)
+                words = [
+                    span
+                    for block in page.get_text("dict")["blocks"]
+                    for line in block.get("lines", [])
+                    for span in line.get("spans", [])
+                    if span.get("text", "").strip() in {"Con", "Gọi", "Đường"}
+                ]
+                by_text = {span["text"].strip(): span for span in words}
+                self.assertEqual(set(by_text), {"Con", "Gọi", "Đường"})
+                baselines = [
+                    float(by_text[word]["origin"][1])
+                    for word in ("Con", "Gọi", "Đường")
+                ]
+                gaps = [baselines[1] - baselines[0], baselines[2] - baselines[1]]
+                self.assertTrue(
+                    all(gap >= 44.0 for gap in gaps),
+                    f"Lyric rows are still too close: {gaps}",
+                )
+                staff_bottom_pt = systems[0]["bottom_px"] / 2.0
+                first_lyric_top_pt = float(by_text["Con"]["bbox"][1])
+                self.assertGreaterEqual(
+                    first_lyric_top_pt,
+                    staff_bottom_pt + 2.0,
+                    {
+                        "lyric_top_pt": first_lyric_top_pt,
+                        "staff_bottom_pt": staff_bottom_pt,
+                    },
+                )
+
 if __name__ == "__main__":
     unittest.main()
