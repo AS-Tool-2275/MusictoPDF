@@ -158,6 +158,7 @@ def _discover_text_font_file(family: str, configured: str | None = None) -> Path
             return font_path.resolve()
 
     known_paths = (
+        "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansCondensed-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSansNarrow-Bold.ttf",
