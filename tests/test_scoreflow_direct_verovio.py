@@ -437,6 +437,7 @@ class DirectVerovioTests(unittest.TestCase):
     )
     def test_renderer_keeps_three_lyric_rows_below_staff_without_vertical_overlap(self):
         import pymupdf as fitz
+        from lxml import etree
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "three_rows.musicxml"
             output = Path(td) / "three_rows.pdf"
@@ -493,8 +494,6 @@ class DirectVerovioTests(unittest.TestCase):
                     all(gap >= 44.0 for gap in gaps),
                     f"Lyric rows are still too close: {gaps}",
                 )
-                staff_bottom_pt = systems[0]["bottom_px"] / 2.0
-                first_lyric_top_pt = float(by_text["Con"]["bbox"][1])
                 optimized_tree = etree.parse(str(optimized))
                 first_lyric_y = float(optimized_tree.xpath(
                     "string((//*[local-name()='measure' and @number='1']"
