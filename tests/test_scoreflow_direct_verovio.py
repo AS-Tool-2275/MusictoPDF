@@ -447,7 +447,7 @@ class DirectVerovioTests(unittest.TestCase):
                 "",
                 1,
             ).replace(
-                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>',
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>',
                 '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>'
                 '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
                 '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
@@ -557,7 +557,7 @@ class DirectVerovioTests(unittest.TestCase):
                 tree = etree.parse(str(optimized))
                 defaults = tree.xpath("//*[local-name()='defaults']/*[local-name()='system-layout']/*[local-name()='system-distance']")
                 self.assertEqual(len(defaults), 1)
-                defaults[0].text = "40"
+                defaults[0].text = str(distance_tenths)
                 second_start = layout["system_starts_1based"][1]
                 second_measure = tree.xpath(
                     f"//*[local-name()='measure' and @number='{second_start}']"
