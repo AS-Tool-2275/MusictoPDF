@@ -1,6 +1,6 @@
-# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.4.0
+# ScoreFlow Community Cloud 1.6.0 · Recognition Pipeline 2.4.1
 
-Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source Analyzer, Lyrics OCR, MusicXML QA và PDF Visual QA; OMR/engraving runtime tiếp tục dùng Score Reader + Verovio trong runtime bundle đã ghim.
+Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source Analyzer, Lyrics OCR, MusicXML QA và PDF Visual QA; OMR/engraving runtime tiếp tục dùng Score Reader + Verovio trong runtime bundle đã ghim. Bản 2.4.1 sửa lỗi khởi động Streamlit và chuẩn hóa metadata, lyric typography, chord harmony theo MusicXML 3.1 XSD.
 
 ## Pipeline hiện tại
 
