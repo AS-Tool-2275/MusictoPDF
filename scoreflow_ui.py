@@ -40,6 +40,17 @@ from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_ty
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
 
+def _target_systems_per_page(
+    profile: str,
+    presentation_mode: str,
+    standard_systems: int,
+) -> int:
+    """Honor the profile's published page cap; content-aware packing may use fewer."""
+    if profile == "standard":
+        return max(2, min(10, int(standard_systems)))
+    return 3 if presentation_mode == "projection" else 4
+
+
 def _parse_measure_numbers(raw: str) -> list[str]:
     """Parse comma-separated measure numbers and inclusive ranges (e.g. 1,4,8-10)."""
     values: set[str] = set()
@@ -926,10 +937,8 @@ if run and uploaded:
                     # Layout and typography are a shared post-OMR stage. Uploaded
                     # MusicXML must not bypass the user's layout/font settings.
                     if source_for_render is not None:
-                        target_systems_per_page = (
-                            systems if profile == "standard" else
-                            (8 if profile == "2027" and layout_strategy == "optimized" else
-                             (3 if presentation_mode == "projection" else 4))
+                        target_systems_per_page = _target_systems_per_page(
+                            profile, presentation_mode, systems
                         )
                         # One physical unit across UI, optimizer and PDF: this value
                         # is the actual lyric size in the resulting PDF, measured in pt.
