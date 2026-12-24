@@ -133,6 +133,8 @@ def _apply_musicxml_lyric_font_family(
             text_node.set("font-weight", "bold")
             if lyric_font_size:
                 text_node.set("font-size", lyric_font_size)
+    for words in (x for x in root.iter() if _local(x) == "words"):
+        words.set("font-family", family_alias)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
