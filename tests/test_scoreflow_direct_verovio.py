@@ -110,8 +110,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(styled, 2)
         self.assertGreaterEqual(len(attempts), 2)
         self.assertAlmostEqual(measured_pt, 32.95, delta=0.33)
-        self.assertIn('font-size:', calibrated_svg)
-        self.assertIn('4393', calibrated_svg)
+        self.assertIn('font-size="4393', calibrated_svg)
 
     def test_svg_font_size_rejects_missing_or_invalid_viewbox(self):
         with self.assertRaises(ValueError):
