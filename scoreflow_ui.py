@@ -1254,12 +1254,15 @@ if run and uploaded:
 
                         release_blockers = []
                         if report_data.get("status") != "PASS":
-                            release_blockers.append("Direct Renderer chưa PASS.")
-                        if report_data.get("musicxml_counts_preserved") is not True:
-                            release_blockers.append("Renderer chưa chứng minh bảo toàn số lượng sự kiện MusicXML.")
-                        content_verification = report_data.get("pdf_content_verification") or {}
-                        if content_verification.get("status") != "PASS" or content_verification.get("svg_lyrics_complete") is not True:
-                            release_blockers.append("Đối chiếu nội dung lời ca giữa MusicXML và SVG chưa PASS.")
+                            release_blockers.append("Renderer chưa PASS.")
+                        if direct_verovio:
+                            if report_data.get("musicxml_counts_preserved") is not True:
+                                release_blockers.append("Renderer chưa chứng minh bảo toàn số lượng sự kiện MusicXML.")
+                            content_verification = report_data.get("pdf_content_verification") or {}
+                            if content_verification.get("status") != "PASS" or content_verification.get("svg_lyrics_complete") is not True:
+                                release_blockers.append("Đối chiếu nội dung lời ca giữa MusicXML và SVG chưa PASS.")
+                        elif report_data.get("music_content_hash_preserved") is False:
+                            release_blockers.append("Renderer fallback báo nội dung âm nhạc đã thay đổi.")
                         if section_number_report is not None and section_number_report.get("status") != "PASS":
                             release_blockers.append("Section-aware Lyrics Layout chưa PASS.")
                         if not is_musicxml:
