@@ -431,8 +431,27 @@ def _assign_lyric_positions_for_system(
     reports: list[dict[str, Any]] = []
     glyph_height_pt = float(lyric_font_size_pt) * 1.36
     row_gap_pt = 3.0
-    glyph_height_tenths = glyph_height_pt / max(points_per_tenth, 1e-6)
-    row_pitch_tenths = (glyph_height_pt + row_gap_pt) / max(points_per_tenth, 1e-6)
+    points_per_tenth = max(points_per_tenth, 1e-6)
+
+    # Verovio compresses the MusicXML lyric baseline pitch after the SVG
+    # syllable font is post-calibrated to its final physical PDF size.
+    # The 1.30 correction is calibrated against the 32.95 pt 2027 profile:
+    # a 47.8 pt desired baseline pitch was rendered at about 36.7 pt.
+    renderer_row_pitch_correction = 1.30
+    glyph_height_tenths = glyph_height_pt / points_per_tenth
+    row_pitch_tenths = (
+        (glyph_height_pt + row_gap_pt) / points_per_tenth
+        * renderer_row_pitch_correction
+    )
+
+    # Independent calibration for the first lyric row. In HAN2 the first
+    # lyric glyph crossed the staff bottom by 7.5-10.7 pt. Moving the MusicXML
+    # baseline 42 tenths downward gives about 16 pt of physical clearance.
+    baseline_render_correction_pt = 16.0 * float(lyric_font_size_pt) / 32.95
+    baseline_offset_tenths = (
+        baseline_render_correction_pt / points_per_tenth
+        * renderer_row_pitch_correction
+    )
     for staff, verses in sorted(
         lyrics_by_staff.items(),
         key=lambda item: int(item[0]) if item[0].isdigit() else 999,
@@ -441,8 +460,9 @@ def _assign_lyric_positions_for_system(
         clearance_pt = 6.0 + max(0.0, -40.0 - lowest) * points_per_tenth
         first_baseline = (
             min(-40.0, lowest)
-            - clearance_pt / max(points_per_tenth, 1e-6)
+            - clearance_pt / points_per_tenth
             - glyph_height_tenths
+            - baseline_offset_tenths
         )
         ordered = sorted(
             verses,
@@ -462,7 +482,11 @@ def _assign_lyric_positions_for_system(
             "lowest_note_y_tenths": round(lowest, 2),
             "lyric_baselines_tenths": baselines,
             "glyph_height_pt_estimate": round(glyph_height_pt, 2),
-            "row_pitch_pt": round(glyph_height_pt + row_gap_pt, 2),
+            "row_pitch_pt_target": round(glyph_height_pt + row_gap_pt, 2),
+            "row_pitch_renderer_correction": renderer_row_pitch_correction,
+            "row_pitch_musicxml_tenths": round(row_pitch_tenths, 2),
+            "baseline_render_correction_pt": round(baseline_render_correction_pt, 2),
+            "baseline_render_correction_tenths": round(baseline_offset_tenths, 2),
             "clearance_below_lowest_note_pt": round(clearance_pt, 2),
         })
     return reports
@@ -490,12 +514,15 @@ def _lyric_vertical_metrics(
         # vertical budget needed to keep the final system on the same page.
         gap_after_mm = 6.0 if rows == 1 else 8.0
     terminal_height_mm = staff_height_mm + terminal_below_staff_mm
-    system_distance_mm = terminal_below_staff_mm + gap_after_mm
+    # Verovio's encoded MusicXML system-distance behaves as a top-to-top
+    # pitch in the final PDF. Include staff height in the local distance so
+    # the next staff begins only after the previous lyric block plus gap.
+    system_distance_mm = terminal_height_mm + gap_after_mm
     return {
         "staff_height_mm": staff_height_mm,
         "terminal_height_mm": terminal_height_mm,
         "system_distance_mm": system_distance_mm,
-        "system_pitch_mm": staff_height_mm + system_distance_mm,
+        "system_pitch_mm": system_distance_mm,
         "gap_after_lyric_block_mm": gap_after_mm,
     }
 
@@ -1046,13 +1073,17 @@ def _optimize_musicxml_layout_once(
     for page_number, count in enumerate(page_distribution, 1):
         page_number_by_system.extend([page_number] * count)
 
-    max_system_distance = max(
+    # defaults/system-layout is only a fallback. Every encoded system has
+    # its own <print><system-layout> override below; using the largest system
+    # distance globally was stretching one-row chorus systems like 3-verse
+    # systems and wasting most of the lower half of page 2.
+    default_system_distance = min(
         (float(item["system_distance_mm"]) for item in system_plans),
         default=16.0,
     )
     _set_page_defaults(
         root, page_width_mm, page_height_mm, margin_mm,
-        max_system_distance, lyric_font_size_pt, lyric_font_family,
+        default_system_distance, lyric_font_size_pt, lyric_font_family,
     )
     for lyric in (node for node in root.iter() if _local(node) == "lyric"):
         for attribute in ("font-size", "font-family", "font-weight"):
@@ -1141,7 +1172,8 @@ def _optimize_musicxml_layout_once(
         "lyric_font_size_pt": lyric_font_size_pt,
         "lyric_font_size_unit": "numeric MusicXML font size, no CSS suffix",
         "chord_font_size_pt": chord_font_size_pt,
-        "system_distance_mm": max_system_distance,
+        "default_system_distance_mm": default_system_distance,
+        "system_distance_is_per_system": True,
         "system_distance_mm_by_system": system_distance_report,
         "lyric_vertical_positioning": lyric_position_report,
         "vertical_spacing_mode": "lowest_note_anchored_lyric_rows_with_content_aware_page_packing",
