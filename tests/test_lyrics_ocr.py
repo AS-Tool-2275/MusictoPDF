@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import unicodedata
 from pathlib import Path
 
 import pymupdf as fitz
@@ -15,6 +16,7 @@ from lyrics_ocr import (
     _align_words_to_anchors,
     _is_plausible_vietnamese_syllable,
     _expand_vietnamese_ocr_word,
+    _append_lyric,
     _has_unmatched_lyric_between,
 )
 
@@ -66,6 +68,25 @@ class LyricsOcrTests(unittest.TestCase):
         for word in ("11U11Ð", "dii", "shud", "lidilg", "Udlig", "VII1I", "_nøơuv"):
             with self.subTest(word=word):
                 self.assertFalse(_is_plausible_vietnamese_syllable(word))
+
+    def test_vietnamese_syllable_filter_accepts_additional_nuclei(self):
+        for word in ("khuya", "khuỷu", "ngoài", "xoay", "khuây", "bươu", "người", "thuyền"):
+            with self.subTest(word=word):
+                self.assertTrue(_is_plausible_vietnamese_syllable(word))
+
+    def test_lyric_insertion_preserves_full_vietnamese_diacritic_inventory(self):
+        forms = (
+            "aàáảãạăằắẳẵặâầấẩẫậ"
+            "eèéẻẽẹêềếểễệ"
+            "iìíỉĩị"
+            "oòóỏõọôồốổỗộơờớởỡợ"
+            "uùúủũụưừứửữự"
+            "yỳýỷỹỵđĐ"
+        )
+        note = etree.fromstring(b"<note/>")
+        self.assertTrue(_append_lyric(note, unicodedata.normalize("NFD", forms), 1))
+        stored = note.xpath("string(./*[local-name()='lyric']/*[local-name()='text'])")
+        self.assertEqual(stored, unicodedata.normalize("NFC", forms))
 
     def test_vietnamese_syllable_filter_allows_source_punctuation(self):
         for word in ("tiền.", "con,", "Chúa;", "vinh!", "đời…"):

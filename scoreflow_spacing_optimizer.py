@@ -377,6 +377,33 @@ def _system_distance_for_verses(
     return round(25.0 + rows * line_pitch_mm, 2)
 
 
+def _pack_systems_by_vertical_budget(
+    system_distances_mm: list[float], *, page_height_mm: float, margin_mm: float,
+    max_systems_per_page: int, reserved_vertical_mm: float = 16.0,
+) -> tuple[list[int], list[int], float]:
+    """Pack complete systems by vertical load while respecting the page cap."""
+    max_systems = max(1, int(max_systems_per_page))
+    budget = float(page_height_mm) - 2.0 * float(margin_mm) - max(0.0, float(reserved_vertical_mm))
+    if budget <= 0:
+        raise ValueError("Page height and margins leave no vertical layout budget.")
+    breaks: list[int] = []
+    distribution: list[int] = []
+    current_count = 0
+    current_load = 0.0
+    for system_index, raw_distance in enumerate(system_distances_mm):
+        distance = max(1.0, float(raw_distance))
+        if current_count and (current_count >= max_systems or current_load + distance > budget):
+            distribution.append(current_count)
+            breaks.append(system_index)
+            current_count = 0
+            current_load = 0.0
+        current_count += 1
+        current_load += distance
+    if current_count:
+        distribution.append(current_count)
+    return breaks, distribution, round(budget, 2)
+
+
 def _set_print_system_distance(
     print_node: etree._Element,
     distance_mm: float,
@@ -638,12 +665,7 @@ def optimize_musicxml_layout(
             "music_content_changed": False,
         }
 
-    page_count = math.ceil(desired_systems / systems_per_page)
-    page_distribution = [
-        min(systems_per_page, desired_systems - i * systems_per_page)
-        for i in range(page_count)
-    ]
-    # A 2027-style condensed lyric face is intentionally large. Keep
+    # A 2027-style condensed lyric face    # A 2027-style condensed lyric face is intentionally large. Keep
     # enough vertical room for stacked verse rows and accent marks instead
     # of using the old 14 pt spacing that compressed the systems together.
     if lyric_font_size_pt >= 36.0:
@@ -675,32 +697,40 @@ def optimize_musicxml_layout(
     page_breaks: list[int] = []
     system_breaks: list[int] = []
     system_distance_report: list[dict[str, Any]] = []
-    page_start_systems = set(range(systems_per_page, desired_systems, systems_per_page))
     scaling = _child(_child(root, "defaults"), "scaling")
     scaling_mm = float(_text(_child(scaling, "millimeters"), "7"))
     scaling_tenths = float(_text(_child(scaling, "tenths"), "40"))
     scaling_ratio = scaling_tenths / scaling_mm if scaling_mm else 40.0 / 7.0
 
+    # Calculate each system's lyric load before assigning page breaks.
+    system_plans: list[dict[str, Any]] = []
     for system_no, start in enumerate(starts):
         end = starts[system_no + 1] if system_no + 1 < len(starts) else len(records)
         verse_count = max(
-            (
-                len(records[index].get("lyric_words_by_verse", {}))
-                for index in range(start, end)
-            ),
+            (len(records[index].get("lyric_words_by_verse", {})) for index in range(start, end)),
             default=0,
         )
-        system_distance_mm = _system_distance_for_verses(
-            verse_count, lyric_font_size_pt
-        )
-        system_distance_report.append({
-            "system": system_no + 1,
-            "first_measure": start + 1,
-            "last_measure": end,
+        system_plans.append({
+            "system": system_no + 1, "first_measure": start + 1, "last_measure": end,
             "lyric_verse_rows": verse_count,
-            "system_distance_mm": system_distance_mm,
-            "page": system_no // systems_per_page + 1,
+            "system_distance_mm": _system_distance_for_verses(verse_count, lyric_font_size_pt),
         })
+    page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
+        [float(item["system_distance_mm"]) for item in system_plans],
+        page_height_mm=page_height_mm, margin_mm=margin_mm,
+        max_systems_per_page=systems_per_page,
+    )
+    page_start_systems = set(page_break_indices)
+    page_number_by_system: list[int] = []
+    for page_number, count in enumerate(page_distribution, 1):
+        page_number_by_system.extend([page_number] * count)
+
+    for system_no, start in enumerate(starts):
+        plan = system_plans[system_no]
+        end = int(plan["last_measure"])
+        verse_count = int(plan["lyric_verse_rows"])
+        system_distance_mm = float(plan["system_distance_mm"])
+        system_distance_report.append({**plan, "page": page_number_by_system[system_no]})
         if start > 0:
             system_breaks.append(start + 1)
 
@@ -742,7 +772,7 @@ def optimize_musicxml_layout(
             "estimated_width_mm": round(sum(widths[start:end]), 2),
             "available_width_mm": round(available, 2),
             "utilization": round(sum(widths[start:end]) / available, 3),
-            "page": idx // systems_per_page + 1,
+            "page": page_number_by_system[idx],
         })
     return {
         "engine": "ScoreFlow Content-Aware Spacing Optimizer",
@@ -754,6 +784,7 @@ def optimize_musicxml_layout(
         "system_count": desired_systems,
         "systems_per_page_target": systems_per_page,
         "systems_per_page_actual": page_distribution,
+        "vertical_page_budget_mm": vertical_page_budget_mm,
         "system_starts_1based": [x + 1 for x in starts],
         "system_break_measures_1based": system_breaks,
         "page_break_before_systems_1based": page_breaks,

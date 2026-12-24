@@ -69,7 +69,10 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
     return len(systems), systems
 
 
-def _text_geometry(page: fitz.Page) -> dict[str, Any]:
+def _text_geometry(
+    page: fitz.Page, *, staff_systems: list[dict[str, Any]] | None = None,
+    dpi: int = 144, minimum_staff_clearance_pt: float = 5.0,
+) -> dict[str, Any]:
     words = page.get_text("words")
     page_rect = page.rect
     normalized: list[dict[str, Any]] = []
@@ -139,6 +142,32 @@ def _text_geometry(page: fitz.Page) -> dict[str, Any]:
                     "gap_pt": round(gap, 3), "minimum_pt": round(min_gap, 3),
                 })
 
+    staff_clearance_issues = []
+    scale = float(dpi) / 72.0
+    non_lyric_dynamics = {"f", "p", "mf", "mp", "ff", "pp", "sf", "sfz", "fp"}
+    for staff_index, staff in enumerate(staff_systems or [], 1):
+        staff_top_pt = float(staff.get("top_px", 0)) / scale
+        staff_bottom_pt = float(staff.get("bottom_px", 0)) / scale
+        staff_left_pt = float(staff.get("left_ratio", 0.0)) * page_rect.width
+        staff_right_pt = float(staff.get("right_ratio", 1.0)) * page_rect.width
+        for word in normalized:
+            token = word["text"].strip().casefold().strip(".,;:!?")
+            if token in non_lyric_dynamics:
+                continue
+            x0, y0, x1, y1 = word["bbox"]
+            if x1 <= staff_left_pt or x0 >= staff_right_pt or y0 < staff_top_pt:
+                continue
+            if y0 > staff_bottom_pt + 18.0:
+                continue
+            clearance = y0 - staff_bottom_pt
+            if clearance < minimum_staff_clearance_pt:
+                staff_clearance_issues.append({
+                    "staff_system": staff_index, "text": word["text"],
+                    "clearance_pt": round(clearance, 2),
+                    "minimum_pt": round(minimum_staff_clearance_pt, 2),
+                    "bbox": word["bbox"], "staff_bottom_pt": round(staff_bottom_pt, 2),
+                })
+
     return {
         "text_word_count": len(normalized),
         "text_collision_count": len(collisions),
@@ -147,6 +176,8 @@ def _text_geometry(page: fitz.Page) -> dict[str, Any]:
         "tight_word_gaps": tight_gaps[:40],
         "out_of_page_text_count": len(out_of_page),
         "out_of_page_text": out_of_page[:20],
+        "staff_lyric_clearance_issue_count": len(staff_clearance_issues),
+        "staff_lyric_clearance_issues": staff_clearance_issues[:40],
     }
 
 
@@ -163,14 +194,16 @@ def inspect_pdf_layout(
     collision_total = 0
     tight_gap_total = 0
     out_of_page_total = 0
+    staff_clearance_total = 0
     with fitz.open(path) as document:
         for page_index, page in enumerate(document, 1):
             count, systems = _staff_system_count(page, dpi=dpi)
-            geometry = _text_geometry(page)
+            geometry = _text_geometry(page, staff_systems=systems, dpi=dpi)
             total_text_words += geometry["text_word_count"]
             collision_total += geometry["text_collision_count"]
             tight_gap_total += geometry["tight_word_gap_count"]
             out_of_page_total += geometry["out_of_page_text_count"]
+            staff_clearance_total += geometry["staff_lyric_clearance_issue_count"]
             pages.append({
                 "page": page_index,
                 "systems_detected": count,
@@ -218,6 +251,12 @@ def inspect_pdf_layout(
             "count": out_of_page_total,
             "message": "Có text vượt ra ngoài vùng trang PDF.",
         })
+    if staff_clearance_total:
+        warnings.append({
+            "code": "pdf_lyric_staff_clearance",
+            "count": staff_clearance_total,
+            "message": "Một số lời ca nằm quá sát hoặc chồng lên khuông nhạc.",
+        })
     if tight_gap_total:
         warnings.append({
             "code": "pdf_tight_word_gaps",
@@ -225,10 +264,12 @@ def inspect_pdf_layout(
             "message": "Có khoảng cách giữa các từ quá hẹp; kiểm tra các dòng lời ca.",
         })
 
-    geometry_status = "PASS" if not (collision_total or out_of_page_total or tight_gap_total) else "REVIEW"
+    geometry_status = "PASS" if not (
+        collision_total or out_of_page_total or tight_gap_total or staff_clearance_total
+    ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "pdf_file": path.name,
         "pages": len(pages),
         "actual_systems_per_page": actual_counts,
@@ -240,9 +281,10 @@ def inspect_pdf_layout(
         "text_collision_count": collision_total,
         "tight_word_gap_count": tight_gap_total,
         "out_of_page_text_count": out_of_page_total,
+        "staff_lyric_clearance_issue_count": staff_clearance_total,
         "status": "PASS" if not warnings else "REVIEW",
         "warnings": warnings,
         "staffless_pages": [index for index, count in enumerate(actual_counts, 1) if count == 0],
         "page_details": pages,
-        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; PyMuPDF text boxes independently checked for overlap, tight word gaps and page overflow.",
+        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; PyMuPDF text boxes checked for lyric-to-staff clearance, overlap, tight word gaps and page overflow.",
     }

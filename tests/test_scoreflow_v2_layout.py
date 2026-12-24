@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm, _system_distance_for_verses
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -169,6 +169,15 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         self.assertGreater(three_verses, one_verse)
         self.assertLess(one_verse, 45.0)
         self.assertLessEqual(three_verses, 60.0)
+
+    def test_vertical_page_packing_moves_dense_systems_to_balance_pages(self):
+        breaks, distribution, budget = _pack_systems_by_vertical_budget(
+            [58.0, 58.0, 58.0, 58.0, 36.0, 36.0, 36.0],
+            page_height_mm=228.6, margin_mm=6.35, max_systems_per_page=4,
+        )
+        self.assertEqual(breaks, [3])
+        self.assertEqual(distribution, [3, 4])
+        self.assertGreaterEqual(budget, 199.0)
 
     def test_optimizer_writes_compact_distance_for_single_verse_system(self):
         with tempfile.TemporaryDirectory() as td:

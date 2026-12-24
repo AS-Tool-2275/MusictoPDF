@@ -81,7 +81,7 @@ def _render_pages(
     return pages
 
 
-def _ocr_lines(image: Image.Image, language: str = "vie+eng") -> list[dict[str, Any]]:
+def _ocr_lines(image: Image.Image, language: str = "vie") -> list[dict[str, Any]]:
     """Read a complete source page once so lyric glyphs are never clipped by lane crops.
 
     The caller filters these page-coordinate lines into each staff's lyric lane.
@@ -162,8 +162,9 @@ _VIETNAMESE_ONSETS = (
 _VIETNAMESE_CODAS = ("ng", "nh", "ch", "c", "m", "n", "p", "t", "")
 _VIETNAMESE_NUCLEI = {
     "a", "ai", "ao", "au", "ay", "e", "eo", "eu", "i", "ia", "ie", "ieu", "iu",
-    "o", "oa", "oe", "oi", "oo", "u", "ua", "ue", "ui", "uo", "uoi",
-    "uy", "uye", "y", "ye", "yeu",
+    "o", "oa", "oai", "oao", "oay", "oe", "oeo", "oi", "oo",
+    "u", "ua", "ue", "ui", "uo", "uoi", "uou", "uy", "uye",
+    "uya", "uyu", "uay", "y", "ye", "yeu",
 }
 _VIETNAMESE_VOWELS = set("aeiouy")
 
@@ -719,7 +720,7 @@ def recover_lyrics_from_source(
     output_path: str | Path,
     *,
     selected_pdf_pages: list[int] | None = None,
-    language: str = "vie+eng",
+    language: str = "vie",
     dpi: int = 300,
     min_confidence: float = 42.0,
     max_alignment_distance: float = 0.040,

@@ -67,6 +67,9 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertGreater(options["lyricHeightFactor"], 1.5)
         self.assertEqual(options["minLastJustification"], 0.48)
         self.assertTrue(options["spacingDurDetection"])
+        self.assertTrue(options["lyricVerseCollapse"])
+        self.assertGreater(options["lyricTopMinMargin"], 2.0)
+        self.assertLessEqual(options["lyricTopMinMargin"], 8.0)
         self.assertEqual(options["measureMinWidth"], 18)
         projection = build_verovio_options(
             page_width_mm=406.4,

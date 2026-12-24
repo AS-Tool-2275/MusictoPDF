@@ -103,7 +103,8 @@ def build_verovio_options(
         "scale": 100,
         "lyricWordSpace": 1.6,
         "lyricHeightFactor": max(1.15, min(2.4, 2.0 * lyric_font_size_pt / 32.95)),
-        "lyricVerseCollapse": False,
+        "lyricVerseCollapse": True,
+        "lyricTopMinMargin": 3.5,
         "lyricNoStartHyphen": False,
     }
 

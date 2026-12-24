@@ -58,6 +58,31 @@ class PdfVisualQaTests(unittest.TestCase):
             )
             self.assertEqual(report["status"], "REVIEW")
 
+    def test_detects_lyrics_inside_the_staff_envelope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "staff_lyric_overlap.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            page.insert_text((80, 118), "Lyric sample", fontsize=28)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(path, expected_system_count=1)
+            self.assertGreater(report["staff_lyric_clearance_issue_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+
+    def test_accepts_lyrics_with_safe_staff_clearance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "staff_lyric_clearance.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            page.insert_text((80, 190), "Lyric sample", fontsize=28)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(path, expected_system_count=1)
+            self.assertEqual(report["staff_lyric_clearance_issue_count"], 0)
+
     def test_detects_overlapping_text_boxes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "score.pdf"
