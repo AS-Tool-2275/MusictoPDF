@@ -35,7 +35,18 @@ jobs:
       - name: Install native runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcairo2 libgl1 fontconfig fonts-noto-core fonts-liberation tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie
+          sudo apt-get install -y libcairo2 libgl1 fontconfig fonts-noto-core fonts-noto-extra fonts-liberation tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie
+
+      - name: Verify Noto Sans Condensed font face
+        run: |
+          fc-match -f '%{family}|%{file}\\n' 'Noto Sans Condensed:style=Bold' | tee /tmp/scoreflow-lyric-font.txt
+          grep -qi 'condensed' /tmp/scoreflow-lyric-font.txt
+          FONT_PATH="$(cut -d'|' -f2 /tmp/scoreflow-lyric-font.txt)"
+          test -f "$FONT_PATH"
+          case "$FONT_PATH" in
+            *NotoSans-CondensedBold.ttf|*NotoSansCondensed-Bold.ttf) ;;
+            *) echo "Unexpected lyric font face: $FONT_PATH"; exit 1 ;;
+          esac
 
       - name: Install Python dependencies
         run: |
