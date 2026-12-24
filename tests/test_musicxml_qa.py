@@ -437,5 +437,37 @@ class MusicXmlQaTests(unittest.TestCase):
             )
 
 
+    def test_preexisting_implicit_measure_is_accepted_without_padding_rest(self):
+        note = """
+        <note>
+          <pitch><step>C</step><octave>4</octave></pitch>
+          <duration>10080</duration><voice>1</voice><type>quarter</type>
+        </note>
+        """
+        score = _score(note).replace(
+            '<measure number="1">',
+            '<measure number="1" implicit="yes">',
+        ).replace(
+            "<beats>4</beats><beat-type>4</beat-type>",
+            "<beats>2</beats><beat-type>4</beat-type>",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(score, encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            measure = tree.xpath("//*[local-name()='measure']")[0]
+
+            self.assertEqual(measure.get("implicit"), "yes")
+            self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 0)
+            self.assertEqual(report["summary"]["intentional_partial_measures"], 1)
+            self.assertFalse(
+                any(item.get("code") == "underfull-measure" for item in report["warnings"])
+            )
+            self.assertEqual(report["status"], "PASS")
+
+
 if __name__ == "__main__":
     unittest.main()
