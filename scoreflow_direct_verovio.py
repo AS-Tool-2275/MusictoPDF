@@ -574,6 +574,170 @@ def _calibrate_svg_lyric_size_to_pdf(
     )
 
 
+
+
+def _apply_mei_lyric_row_offsets(
+    mei_root: etree._Element,
+    *,
+    lyric_font_size_pt: float,
+    musicxml_source: str | Path,
+    baseline_shift_pt: float = 16.0,
+) -> dict[str, Any]:
+    """Move imported MEI lyric syllables down and separate verse rows.
+
+    MusicXML <lyric default-y> is not honored by the current Verovio MEI
+    conversion path, so the render-only MEI uses <syl vo>. MEI vo is measured
+    in half-interline units. No lyric content or note linkage is changed.
+    """
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    music_root = etree.parse(str(musicxml_source), parser).getroot()
+    scaling = next((node for node in music_root.iter() if _local(node) == "scaling"), None)
+    mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
+    tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
+    points_per_tenth = 72.0 * (mm / max(tenths, 1e-6)) / 25.4
+    points_per_mei_unit = points_per_tenth * 5.0
+    if points_per_mei_unit <= 0:
+        raise ValueError("MusicXML scaling produced an invalid MEI lyric offset unit.")
+
+    # The PDF calibration run measured Verovio's default verse-row pitch at
+    # 36.6523 pt for a 32.95 pt lyric face (ratio 1.11236). The target is the
+    # estimated glyph height (1.36 × font size) plus a 4 pt optical gap.
+    default_row_pitch_ratio = 36.65232849121094 / 32.95
+    target_row_pitch_pt = float(lyric_font_size_pt) * 1.36 + 4.0
+    default_row_pitch_pt = float(lyric_font_size_pt) * default_row_pitch_ratio
+    extra_row_pitch_pt = max(0.0, target_row_pitch_pt - default_row_pitch_pt)
+    baseline_shift_pt_scaled = float(baseline_shift_pt) * float(lyric_font_size_pt) / 32.95
+    baseline_shift_units = baseline_shift_pt_scaled / points_per_mei_unit
+    row_pitch_extra_units = extra_row_pitch_pt / points_per_mei_unit
+
+    adjusted = 0
+    row_offsets: dict[str, float] = {}
+    samples: list[dict[str, Any]] = []
+    for syllable in (node for node in mei_root.iter() if _local(node) == "syl"):
+        verse = next(
+            (parent for parent in syllable.iterancestors() if _local(parent) == "verse"),
+            None,
+        )
+        verse_number = verse.get("n", "1") if verse is not None else "1"
+        try:
+            row_index = max(0, int(verse_number) - 1)
+        except (TypeError, ValueError):
+            row_index = 0
+        try:
+            existing_vo = float(syllable.get("vo", "0"))
+        except ValueError:
+            existing_vo = 0.0
+        offset = existing_vo + baseline_shift_units + row_index * row_pitch_extra_units
+        syllable.set("vo", f"{offset:.3f}")
+        adjusted += 1
+        row_offsets[verse_number] = round(
+            baseline_shift_units + row_index * row_pitch_extra_units, 3
+        )
+        if len(samples) < 16:
+            samples.append({
+                "text": "".join(syllable.itertext()).strip(),
+                "verse_number": verse_number,
+                "row_index": row_index,
+                "vo": round(offset, 3),
+            })
+
+    return {
+        "engine": "ScoreFlow MEI Lyric Row Positioning",
+        "version": "1.0.0",
+        "status": "PASS" if adjusted else "SKIPPED",
+        "syllables_adjusted": adjusted,
+        "points_per_mei_unit": round(points_per_mei_unit, 4),
+        "baseline_shift_pt": round(baseline_shift_pt_scaled, 2),
+        "baseline_shift_mei_units": round(baseline_shift_units, 3),
+        "default_row_pitch_pt": round(default_row_pitch_pt, 2),
+        "target_row_pitch_pt": round(target_row_pitch_pt, 2),
+        "extra_row_pitch_pt": round(extra_row_pitch_pt, 2),
+        "extra_row_pitch_mei_units": round(row_pitch_extra_units, 3),
+        "row_offsets_mei_units": row_offsets,
+        "samples": samples,
+        "musicxml_content_changed": False,
+    }
+
+
+def _apply_mei_system_spacing(
+    mei_root: etree._Element,
+    musicxml_source: str | Path,
+) -> dict[str, Any]:
+    """Translate MusicXML per-system bottom-to-top gaps into MEI scoreDef.
+
+    Verovio's MusicXML import produces explicit <sb>/<pb> markers in MEI, but
+    per-measure MusicXML print/system-layout overrides are not consistently
+    retained when the MEI intermediate is reloaded. MEI scoreDef@spacing.system
+    is the supported per-section system-spacing control.
+    """
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    music_root = etree.parse(str(musicxml_source), parser).getroot()
+    scaling = next((node for node in music_root.iter() if _local(node) == "scaling"), None)
+    mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
+    tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
+
+    measure_spacing: dict[str, float] = {}
+    parts = [node for node in music_root if _local(node) == "part"]
+    if parts:
+        for index, measure in enumerate(node for node in parts[0] if _local(node) == "measure", 1):
+            print_node = _measure_start_print(measure)
+            if print_node is None or print_node.get("new-system") != "yes":
+                continue
+            layout = _child(print_node, "system-layout")
+            distance = _child(layout, "system-distance") if layout is not None else None
+            if distance is None or not (distance.text or "").strip():
+                continue
+            try:
+                distance_tenths = float(distance.text)
+            except (TypeError, ValueError):
+                continue
+            # MusicXML tenths -> MEI virtual units: 5 tenths per half-interline.
+            measure_spacing[measure.get("number", str(index))] = max(
+                1.0, distance_tenths / 5.0
+            )
+
+    inserted = 0
+    samples: list[dict[str, Any]] = []
+    for measure in (node for node in mei_root.iter() if _local(node) == "measure"):
+        measure_number = measure.get("n", "")
+        if measure_number not in measure_spacing:
+            continue
+        parent = measure.getparent()
+        if parent is None or _local(parent) not in {"section", "ending"}:
+            continue
+        # Remove only duplicate layout-only scoreDefs we previously added for
+        # this exact measure; no musical scoreDef attributes are overwritten.
+        existing = [
+            node for node in parent
+            if _local(node) == "scoreDef"
+            and node.get("data-scoreflow-measure") == measure_number
+        ]
+        for node in existing:
+            parent.remove(node)
+        namespace = etree.QName(mei_root).namespace
+        tag = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
+        score_def = etree.Element(tag)
+        score_def.set("spacing.system", f"{measure_spacing[measure_number]:.3f}")
+        score_def.set("data-scoreflow-measure", measure_number)
+        parent.insert(parent.index(measure), score_def)
+        inserted += 1
+        if len(samples) < 16:
+            samples.append({
+                "measure": measure_number,
+                "spacing_system_mei_units": round(measure_spacing[measure_number], 3),
+            })
+    return {
+        "engine": "ScoreFlow MEI Per-System Spacing",
+        "version": "1.0.0",
+        "status": "PASS" if inserted else "SKIPPED",
+        "system_spacing_overrides_inserted": inserted,
+        "measure_spacing_map": {
+            key: round(value, 3) for key, value in measure_spacing.items()
+        },
+        "samples": samples,
+        "musicxml_content_changed": False,
+    }
+
 def _suppress_mei_semantic_harmonies(root: etree._Element) -> dict[str, int]:
     """Suppress only MEI harmonies that already have an explicit chord-text direction.
 
@@ -913,6 +1077,12 @@ def render_musicxml_to_pdf(
     if not isinstance(mei_data, str) or "<mei" not in mei_data[:2000]:
         raise RuntimeError("Verovio could not export an MEI intermediate for lyric font normalization.")
     mei_root = etree.fromstring(mei_data.encode("utf-8"))
+    mei_lyric_row_report = _apply_mei_lyric_row_offsets(
+        mei_root,
+        lyric_font_size_pt=lyric_font_size_pt,
+        musicxml_source=source,
+    )
+    mei_system_spacing_report = _apply_mei_system_spacing(mei_root, source)
     mei_layout_marker_report = {
         "system_break_markers": sum(1 for node in mei_root.iter() if _local(node) == "sb"),
         "page_break_markers": sum(1 for node in mei_root.iter() if _local(node) == "pb"),
@@ -1238,6 +1408,8 @@ def render_musicxml_to_pdf(
         "rendered_svg_lyric_token_count": len(rendered_svg_lyric_texts),
         "rendered_svg_lyric_text_samples": rendered_svg_lyric_texts[:100],
         "mei_layout_marker_report": mei_layout_marker_report,
+        "mei_lyric_row_report": mei_lyric_row_report,
+        "mei_system_spacing_report": mei_system_spacing_report,
         "rendered_svg_text_node_count": len(rendered_svg_texts),
         "svg_text_font_embedded": True,
         "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
