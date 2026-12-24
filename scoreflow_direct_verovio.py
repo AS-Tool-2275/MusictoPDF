@@ -923,6 +923,29 @@ def render_musicxml_to_pdf(
             for node in mei_root.iter()
             if _local(node) == "syl" and "".join(node.itertext()).strip()
         ][:80],
+        "lyric_syllable_context_samples": [
+            {
+                "text": "".join(node.itertext()).strip(),
+                "attributes": dict(node.attrib),
+                "ancestors": [
+                    {"tag": _local(parent), "attributes": dict(parent.attrib)}
+                    for parent in list(node.iterancestors())[:4]
+                ],
+            }
+            for node in mei_root.iter()
+            if _local(node) == "syl" and "".join(node.itertext()).strip()
+        ][:24],
+        "system_marker_context_samples": [
+            {
+                "marker": _local(node),
+                "ancestors": [
+                    {"tag": _local(parent), "attributes": dict(parent.attrib)}
+                    for parent in list(node.iterancestors())[:4]
+                ],
+            }
+            for node in mei_root.iter()
+            if _local(node) in {"sb", "pb"}
+        ][:12],
     }
     suppressed_lyric_extenders = _suppress_mei_lyric_extenders(mei_root)
     chord_suppression_report = _suppress_mei_semantic_harmonies(mei_root)
