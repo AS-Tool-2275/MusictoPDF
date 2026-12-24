@@ -67,6 +67,11 @@ class LyricsOcrTests(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertFalse(_is_plausible_vietnamese_syllable(word))
 
+    def test_vietnamese_syllable_filter_allows_source_punctuation(self):
+        for word in ("tiền.", "con,", "Chúa;", "vinh!", "đời…"):
+            with self.subTest(word=word):
+                self.assertTrue(_is_plausible_vietnamese_syllable(word))
+
     def test_fused_vietnamese_ocr_word_is_split_using_syllable_structure_and_geometry(self):
         word = {
             "text": "Hồngân",
