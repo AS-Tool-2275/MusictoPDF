@@ -326,9 +326,35 @@ def render_musicxml_to_pdf(
     if loaded is False:
         raise RuntimeError("Verovio rejected the optimized MusicXML input.")
 
-    # MusicXML import builds staff/lyric layout after the initial Toolkit
-    # options are set. Re-apply the canonical text font after import so the
-    # document Resources receives it before the first SVG layout pass.
+    # Verovio 6.5.0's MusicXML importer does not map lyric-font family from
+    # MusicXML <defaults> or <lyric><text font-family>. Its lyric drawing
+    # family is read from MEI scoreDef @lyric.fam. Convert the already loaded
+    # MusicXML to MEI, set that supported attribute, then render the MEI.
+    mei_data = toolkit.getMEI()
+    if not isinstance(mei_data, str) or "<mei" not in mei_data[:2000]:
+        raise RuntimeError("Verovio could not export an MEI intermediate for lyric font normalization.")
+    mei_root = etree.fromstring(mei_data.encode("utf-8"))
+    score_defs = [node for node in mei_root.iter() if _local(node) == "scoreDef"]
+    if not score_defs:
+        raise RuntimeError("Verovio MEI intermediate has no scoreDef to carry Unicode lyric family.")
+    for score_def in score_defs:
+        score_def.set("lyric.fam", registered_font_family)
+
+    mei_xml = etree.tostring(
+        mei_root, encoding="unicode", xml_declaration=False, pretty_print=False
+    )
+    if toolkit.setInputFrom("mei") is False:
+        raise RuntimeError("Verovio rejected MEI as the normalized input format.")
+    mei_loaded = toolkit.loadData(mei_xml)
+    if mei_loaded is False:
+        raise RuntimeError(
+            "Verovio could not reload the score with scoreDef lyric.fam. "
+            f"Toolkit log: {toolkit.getLog()!r}"
+        )
+
+    # Re-apply page options after the MEI import. This updates the shared
+    # Resources text family while scoreDef lyric.fam remains the explicit
+    # source of the lyric family.
     post_import_options_ok = toolkit.setOptions(options)
     if post_import_options_ok is False:
         raise RuntimeError(
@@ -461,6 +487,8 @@ def render_musicxml_to_pdf(
         "font_registration_method": font_registration_method,
         "font_options_applied_after_registration": True,
         "svg_text_font_embedded": True,
+        "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
+        "lyric_font_scoredef_count": len(score_defs),
         "svg_text_font_families": sorted({
             family
             for page in page_reports
