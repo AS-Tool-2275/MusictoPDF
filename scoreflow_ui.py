@@ -819,13 +819,22 @@ if run and uploaded:
                     systems if profile == "standard" else
                     (3 if presentation_mode == "projection" else 4)
                 )
-                # These are MusicXML font-size units calibrated to the 2027
+                # Format 2027 uses MusicXML units calibrated to the prior
                 # reference (about 32.95 pt in the resulting 16:9 PDF).
-                target_lyric_size = {
-                    "balanced": 46.0,
-                    "arranger": 40.0,
-                    "projection": 50.0,
-                }[presentation_mode]
+                # Keep the original scale for A4/Standard profiles.
+                target_lyric_size = (
+                    {
+                        "balanced": 46.0,
+                        "arranger": 40.0,
+                        "projection": 50.0,
+                    }[presentation_mode]
+                    if profile == "2027"
+                    else {
+                        "balanced": 14.0,
+                        "arranger": 12.5,
+                        "projection": 16.0,
+                    }[presentation_mode]
+                )
                 if profile == "2026":
                     target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
                 else:
