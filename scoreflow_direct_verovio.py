@@ -24,7 +24,7 @@ from typing import Any
 from lxml import etree
 
 from musicxml_utils import (
-    element_text as _text,
+    nonempty_element_text as _text,
     first_child as _child,
     local_name as _local,
 )
