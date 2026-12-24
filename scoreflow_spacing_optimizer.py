@@ -500,15 +500,20 @@ def _lyric_vertical_metrics(
     """Estimate lyric block height and extra gap after its final row."""
     rows = max(0, int(verse_rows))
     staff_height_mm = 40.0 * points_per_tenth * 25.4 / 72.0
+    glyph_height_pt = float(lyric_font_size_pt) * 1.36 if rows else 0.0
+    row_gap_pt = 4.0 if rows else 0.0
+    clearance_pt = (
+        6.0 + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
+        if rows else 0.0
+    )
+    baseline_render_correction_pt = (
+        16.0 * float(lyric_font_size_pt) / 32.95 if rows else 0.0
+    )
+    lyric_block_pt = rows * glyph_height_pt + (rows - 1) * row_gap_pt if rows else 0.0
     if rows == 0:
         terminal_below_staff_mm = 0.0
         gap_after_mm = 16.0
     else:
-        glyph_height_pt = float(lyric_font_size_pt) * 1.36
-        row_gap_pt = 4.0
-        clearance_pt = 6.0 + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
-        baseline_render_correction_pt = 16.0 * float(lyric_font_size_pt) / 32.95
-        lyric_block_pt = rows * glyph_height_pt + (rows - 1) * row_gap_pt
         terminal_below_staff_mm = (
             clearance_pt + baseline_render_correction_pt + lyric_block_pt
         ) * 25.4 / 72.0
@@ -524,9 +529,9 @@ def _lyric_vertical_metrics(
     return {
         "staff_height_mm": staff_height_mm,
         "terminal_height_mm": terminal_height_mm,
-        "baseline_render_correction_pt": (
-            round(16.0 * float(lyric_font_size_pt) / 32.95, 2) if rows else 0.0
-        ),
+        "baseline_render_correction_pt": round(baseline_render_correction_pt, 2),
+        "clearance_below_lowest_note_pt": round(clearance_pt, 2),
+        "lyric_block_height_pt": round(lyric_block_pt, 2),
         "system_distance_mm": system_distance_mm,
         "system_pitch_mm": staff_height_mm + system_distance_mm,
         "gap_after_lyric_block_mm": gap_after_mm,
