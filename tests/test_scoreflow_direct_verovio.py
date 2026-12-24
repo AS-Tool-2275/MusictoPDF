@@ -98,6 +98,11 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertFalse(report["breaks_auto_recalculation"])
             self.assertEqual(report["page_count"], 2)
             self.assertTrue(report["musicxml_counts_preserved"])
+            self.assertIn(
+                report["font_registration_method"],
+                {"registerTextFontFile", "registerTextFont", "fontAddTextAs_option_array"},
+            )
+            self.assertTrue(report["registered_font_family"])
             self.assertTrue(report_path.is_file())
 
 
