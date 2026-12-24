@@ -28,6 +28,12 @@ def _local(node: etree._Element) -> str:
     return etree.QName(node).localname
 
 
+def _child(node: etree._Element | None, name: str) -> etree._Element | None:
+    if node is None:
+        return None
+    return next((child for child in node if _local(child) == name), None)
+
+
 def _count_musicxml(source: Path) -> dict[str, int]:
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
     root = etree.parse(str(source), parser).getroot()
