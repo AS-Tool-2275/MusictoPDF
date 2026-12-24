@@ -210,6 +210,36 @@ class MusicXmlQaTests(unittest.TestCase):
             self.assertEqual(len(hidden), 1)
             self.assertEqual(hidden[0].xpath("string(*[local-name()='duration'])"), "2075")
             self.assertEqual(report["summary"]["hidden_rests_missing_type"], 1)
+            self.assertEqual(report["summary"]["unrepresentable_missing_type"], 1)
+            self.assertEqual(report["status"], "REVIEW")
+            self.assertTrue(any(
+                item.get("code") == "hidden-rest-missing-type-not-safely-inferable"
+                for item in report["warnings"]
+            ))
+
+    def test_hidden_rest_with_exact_duration_gets_type_without_becoming_visible(self):
+        notes = _eighth_notes(first_type=True).rsplit("<note>", 1)[0]
+        hidden = """<note print-object="no">
+          <rest/><duration>5040</duration><voice>1</voice>
+        </note>"""
+        notes += hidden
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input.musicxml"
+            output = Path(tmp) / "output.musicxml"
+            source.write_text(_score(notes), encoding="utf-8")
+
+            report = validate_and_repair_musicxml(source, output)
+            tree = etree.parse(str(output))
+            hidden_rest = tree.xpath(
+                "//*[local-name()='note'][@print-object='no'][*[local-name()='rest']]"
+            )[0]
+
+            self.assertEqual(hidden_rest.xpath("string(*[local-name()='duration'])"), "5040")
+            self.assertEqual(hidden_rest.xpath("string(*[local-name()='type'])"), "eighth")
+            self.assertEqual(hidden_rest.get("print-object"), "no")
+            self.assertEqual(report["summary"]["hidden_rests_missing_type"], 1)
+            self.assertEqual(report["summary"]["safe_repairs"], 1)
+            self.assertTrue(report["summary"]["core_music_hash_preserved"])
 
     def test_intentional_partial_measure_is_preserved_without_padding_rest(self):
         partial = """
