@@ -8,7 +8,7 @@ from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_p
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
-  <defaults><lyric-font font-family="Noto Sans Condensed" font-size="40" font-weight="bold"/></defaults>
+  <defaults><lyric-font font-family="Noto Sans Condensed" font-size="46" font-weight="bold"/></defaults>
   <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
   <part id="P1">
     <measure number="1">
@@ -97,8 +97,8 @@ class DirectVerovioTests(unittest.TestCase):
                 for lyric in lyrics
             ))
             self.assertTrue(all(
-                text.get("font-family") == "Noto Sans Condensed"
-                and text.get("font-size") == "40"
+                text.get("font-family") == "Liberation Sans Narrow"
+                and text.get("font-size") == "46"
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
@@ -152,7 +152,8 @@ class DirectVerovioTests(unittest.TestCase):
             )
             self.assertEqual(report["text_font_family_alias"], "Noto Sans Condensed")
             self.assertTrue(report["registered_font_family"])
-            self.assertEqual(report["verovio_options"]["fontText"], "Noto Sans Condensed")
+            self.assertEqual(report["verovio_options"]["fontText"], report["registered_font_family"])
+            self.assertTrue(report["svg_text_font_embedded"])
             # Verify the rendered PDF actually uses the registered font for
             # lyric text, rather than silently falling back to Liberation Serif.
             import fitz
@@ -167,7 +168,7 @@ class DirectVerovioTests(unittest.TestCase):
                 ]
             self.assertTrue(spans, "Expected lyric text was not extractable from the vector PDF.")
             self.assertTrue(
-                all("NotoSans" in span.get("font", "").replace(" ", "") for span in spans),
+                all("LiberationSansNarrow" in span.get("font", "").replace(" ", "") for span in spans),
                 {
                     "pdf_fonts": [(span.get("text"), span.get("font")) for span in spans],
                     "svg_font_families": report.get("svg_text_font_families"),
@@ -178,7 +179,7 @@ class DirectVerovioTests(unittest.TestCase):
             )
             lyric_sizes = [span["size"] for span in spans]
             self.assertTrue(
-                all(28.0 <= size <= 38.0 for size in lyric_sizes),
+                all(32.0 <= size <= 34.5 for size in lyric_sizes),
                 f"Expected ~33 pt 2027 lyrics, got {lyric_sizes}",
             )
             self.assertTrue(report_path.is_file())
