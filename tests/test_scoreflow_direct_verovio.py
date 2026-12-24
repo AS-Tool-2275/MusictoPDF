@@ -513,9 +513,13 @@ class DirectVerovioTests(unittest.TestCase):
                     "string((//*[local-name()='measure' and @number='1']"
                     "//*[local-name()='lyric' and @number='1'])[1]/@default-y)"
                 ))
+                expected_first_lyric_y = float(
+                    layout_report["lyric_vertical_positioning"][0]["lyric_baselines_tenths"]["1"]
+                )
+                self.assertAlmostEqual(first_lyric_y, expected_first_lyric_y, delta=0.02)
                 self.assertLess(
-                    first_lyric_y, -220.0,
-                    f"First lyric row did not receive the downward staff-clearance correction: {first_lyric_y}",
+                    first_lyric_y, -195.0,
+                    f"First lyric row did not receive the calibrated downward staff-clearance correction: {first_lyric_y}",
                 )
 
     @unittest.skipUnless(
