@@ -21,5 +21,64 @@ class StreamlitRuntimeImportTests(unittest.TestCase):
         )
 
 
+    def test_runtime_loader_replaces_a_stale_cached_module(self):
+        import sys
+        import tempfile
+        import types
+
+        from runtime_imports import load_runtime_module
+
+        module_name = "_scoreflow_runtime_loader_test"
+        previous = sys.modules.get(module_name)
+        stale = types.ModuleType(module_name)
+        stale.stale_marker = True
+        sys.modules[module_name] = stale
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "fresh_module.py"
+                source.write_text(
+                    "fresh_marker = True\ndef required_api():\n    return 'ok'\n",
+                    encoding="utf-8",
+                )
+                loaded = load_runtime_module(
+                    module_name,
+                    source,
+                    required_symbols=("required_api",),
+                )
+                self.assertIsNot(loaded, stale)
+                self.assertEqual(Path(loaded.__file__).resolve(), source.resolve())
+                self.assertEqual(loaded.required_api(), "ok")
+                self.assertIs(sys.modules[module_name], loaded)
+        finally:
+            sys.modules.pop(module_name, None)
+            if previous is not None:
+                sys.modules[module_name] = previous
+
+    def test_runtime_loader_rejects_missing_runtime_api(self):
+        import sys
+        import tempfile
+
+        from runtime_imports import load_runtime_module
+
+        module_name = "_scoreflow_runtime_missing_api_test"
+        previous = sys.modules.pop(module_name, None)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "incomplete_module.py"
+                source.write_text("present = True\n", encoding="utf-8")
+                with self.assertRaisesRegex(ImportError, "required_api"):
+                    load_runtime_module(
+                        module_name,
+                        source,
+                        required_symbols=("required_api",),
+                    )
+                self.assertNotIn(module_name, sys.modules)
+        finally:
+            sys.modules.pop(module_name, None)
+            if previous is not None:
+                sys.modules[module_name] = previous
+
+
+
 if __name__ == "__main__":
     unittest.main()
