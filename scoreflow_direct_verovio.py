@@ -9,6 +9,7 @@ each Verovio SVG page to vector PDF and records its own layout diagnostics.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import io
 import json
 import re
@@ -147,48 +148,138 @@ def _apply_musicxml_lyric_font_family(
 
 
 
-def _discover_text_font_file(family: str, configured: str | None = None) -> Path:
-    """Resolve an installed static font and fail rather than silently substituting."""
+def _musicxml_lyric_texts(source: str | Path) -> list[str]:
+    """Return every non-empty MusicXML lyric text token in document order."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(source), parser).getroot()
+    return [
+        unicodedata.normalize("NFC", (node.text or "").strip())
+        for lyric in (node for node in root.iter() if _local(node) == "lyric")
+        for node in lyric
+        if _local(node) == "text" and (node.text or "").strip()
+    ]
+
+
+def _font_missing_characters(font_path: str | Path, required_text: str) -> list[str]:
+    """Check actual Unicode cmap coverage rather than trusting a family alias."""
+    required = {
+        ord(character)
+        for character in unicodedata.normalize("NFC", required_text or "")
+        if not character.isspace()
+    }
+    if not required:
+        return []
+    try:
+        from fontTools.ttLib import TTFont
+    except ImportError as exc:
+        raise RuntimeError(
+            "fontTools is required to verify Vietnamese font glyph coverage. "
+            "Install the pinned application requirements."
+        ) from exc
+
+    font = TTFont(str(font_path), lazy=True)
+    try:
+        cmap: set[int] = set()
+        for table in font["cmap"].tables:
+            if table.isUnicode():
+                cmap.update(table.cmap.keys())
+    finally:
+        font.close()
+    missing = sorted(required - cmap)
+    return [chr(codepoint) for codepoint in missing]
+
+
+def _discover_text_font_file(
+    family: str,
+    configured: str | None = None,
+    *,
+    required_text: str = "",
+) -> Path:
+    """Resolve a static font and reject faces missing any required lyric glyph."""
     if configured:
         path = Path(configured).expanduser()
         if not path.is_file():
             raise FileNotFoundError(f"Configured lyric font file does not exist: {path}")
+        missing = _font_missing_characters(path, required_text)
+        if missing:
+            sample = "".join(missing[:24])
+            raise RuntimeError(
+                f"Configured lyric font {path.name} is missing {len(missing)} "
+                f"required Unicode glyph(s): {sample!r}. Choose a Vietnamese-capable TTF."
+            )
         return path.resolve()
+
+    checked: set[Path] = set()
+    candidates: list[Path] = []
+
+    # Prefer the intended Noto condensed bold face before fontconfig fallbacks.
+    # Liberation Sans Narrow lacks several Vietnamese characters used in the
+    # score (ư, ắ, ể, ố, ồ...), so a family-name match alone is insufficient.
+    for raw_path in (
+        "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansCondensed-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSansNarrow-Bold.ttf",
+    ):
+        path = Path(raw_path)
+        if path.is_file():
+            candidates.append(path)
 
     fc_match = shutil.which("fc-match")
     if fc_match:
-        candidates = [family, "Liberation Sans Narrow", "DejaVu Sans Condensed"]
-        for candidate_family in candidates:
-            proc = subprocess.run(
-                [fc_match, "-f", "%{family}|%{file}", f"{candidate_family}:style=Bold"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=5, check=False,
-            )
+        for candidate_family in (
+            family,
+            "Noto Sans Condensed",
+            "Noto Sans",
+            "DejaVu Sans Condensed",
+            "Liberation Sans Narrow",
+        ):
+            try:
+                proc = subprocess.run(
+                    [
+                        fc_match,
+                        "-f",
+                        "%{family}|%{file}",
+                        f"{candidate_family}:style=Bold",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=5,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                continue
             if proc.returncode != 0 or "|" not in proc.stdout:
                 continue
-            resolved_family, raw_path = proc.stdout.strip().split("|", 1)
-            font_path = Path(raw_path)
-            if not font_path.is_file():
-                continue
-            if candidate_family == family and family.casefold() not in resolved_family.casefold():
-                continue
-            # Register fallback faces under the requested MusicXML family alias.
-            return font_path.resolve()
+            _resolved_family, raw_path = proc.stdout.strip().split("|", 1)
+            path = Path(raw_path)
+            if path.is_file():
+                candidates.append(path)
 
-    known_paths = (
-        "/usr/share/fonts/truetype/noto/NotoSans-CondensedBold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansCondensed-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation2/LiberationSansNarrow-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf",
-    )
-    for raw_path in known_paths:
-        path = Path(raw_path)
-        if path.is_file():
-            return path.resolve()
+    rejected: list[dict[str, Any]] = []
+    for path in candidates:
+        resolved = path.resolve()
+        if resolved in checked:
+            continue
+        checked.add(resolved)
+        missing = _font_missing_characters(resolved, required_text)
+        if not missing:
+            return resolved
+        rejected.append({
+            "file": resolved.name,
+            "missing_glyphs": "".join(missing[:24]),
+            "missing_count": len(missing),
+        })
+
     raise RuntimeError(
-        "No registerable lyric font found. Install Noto Sans Condensed or Liberation Sans Narrow, "
-        "or configure SCOREFLOW_LYRIC_FONT with a static TTF/OTF file."
+        "No installed lyric font covers every required Vietnamese character. "
+        f"Requested family={family!r}; rejected candidates={rejected!r}. "
+        "Install fonts-noto-core or configure SCOREFLOW_LYRIC_FONT with a "
+        "Vietnamese-capable static TTF/OTF file."
     )
 
 
@@ -453,7 +544,12 @@ def render_musicxml_to_pdf(
     target.parent.mkdir(parents=True, exist_ok=True)
 
     before_counts = _count_musicxml(source)
-    resolved_font_path = _discover_text_font_file(text_font_family, text_font_file)
+    required_lyric_text = " ".join(_musicxml_lyric_texts(source))
+    resolved_font_path = _discover_text_font_file(
+        text_font_family,
+        text_font_file,
+        required_text=required_lyric_text,
+    )
 
     try:
         import verovio
