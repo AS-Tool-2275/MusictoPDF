@@ -79,11 +79,13 @@ def build_verovio_options(
         "systemMaxPerPage": int(systems_per_page),
         "adjustPageHeight": False,
         "adjustPageWidth": False,
-        "justifyVertically": True,
+        # Do not vertically stretch sparse pages: the source break plan
+        # and per-system system-distance values own vertical placement.
+        "justifyVertically": False,
         "minLastJustification": 0.48 if systems_per_page >= 4 else 0.62,
         "spacingDurDetection": True,
         "measureMinWidth": 18,
-        "header": "none",
+        "header": "auto",
         "footer": "none",
         "mmOutput": True,
         "svgViewBox": True,
@@ -91,7 +93,7 @@ def build_verovio_options(
         "svgTextEmbedFont": True,
         "scale": 100,
         "lyricWordSpace": 1.6,
-        "lyricHeightFactor": 1.15,
+        "lyricHeightFactor": max(1.15, min(2.4, 2.0 * lyric_font_size_pt / 32.95)),
         "lyricVerseCollapse": False,
         "lyricNoStartHyphen": False,
     }
@@ -521,6 +523,106 @@ def _calibrate_svg_lyric_size_to_pdf(
     )
 
 
+def _suppress_mei_semantic_harmonies(root: etree._Element) -> int:
+    """Remove MEI harmony engravings when an explicit chord-text direction exists.
+
+    MusicXML remains unchanged and retains semantic harmony. Verovio was
+    rendering both the imported <harm> and our Unicode-safe <dir>, producing
+    doubled labels such as DDm/CC and fallback accidental boxes. Only the
+    intermediate MEI <harm> is suppressed; <dir> chord text is retained.
+    """
+    harmonies = [node for node in root.iter() if _local(node) == "harm"]
+    removed = 0
+    for harmony in harmonies:
+        parent = harmony.getparent()
+        if parent is not None:
+            parent.remove(harmony)
+            removed += 1
+    return removed
+
+
+def _musicxml_title_and_composer(source: str | Path) -> tuple[str | None, str | None]:
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(source), parser).getroot()
+    work = next((node for node in root if _local(node) == "work"), None)
+    title_node = _child(work, "work-title") if work is not None else None
+    if title_node is None:
+        title_node = next(
+            (node for node in root if _local(node) == "movement-title"),
+            None,
+        )
+    title = (title_node.text or "").strip() if title_node is not None else ""
+    identification = next(
+        (node for node in root if _local(node) == "identification"),
+        None,
+    )
+    composer_node = next(
+        (
+            node for node in (identification or [])
+            if _local(node) == "creator" and node.get("type") == "composer"
+        ),
+        None,
+    )
+    composer = (composer_node.text or "").strip() if composer_node is not None else ""
+    return title or None, composer or None
+
+
+def _pdf_content_verification(
+    pdf_path: str | Path,
+    expected_lyric_texts: list[str],
+    expected_title: str | None,
+) -> dict[str, Any]:
+    """Verify that every MusicXML lyric token and the visible title survived PDF rendering."""
+    import fitz
+
+    def normalize(value: str) -> str:
+        return unicodedata.normalize("NFC", value or "").strip().casefold()
+
+    expected = Counter(
+        normalize(token)
+        for token in expected_lyric_texts
+        if normalize(token)
+    )
+    actual_tokens: Counter[str] = Counter()
+    all_text_parts: list[str] = []
+    with fitz.open(pdf_path) as document:
+        for page in document:
+            all_text_parts.append(page.get_text())
+            for word in page.get_text("words"):
+                token = normalize(str(word[4]))
+                if token:
+                    actual_tokens[token] += 1
+
+    missing = expected - actual_tokens
+    title_normalized = normalize(expected_title or "")
+    pdf_text_normalized = normalize(" ".join(all_text_parts))
+    title_present = (
+        not title_normalized
+        or title_normalized in pdf_text_normalized
+    )
+    missing_rows = [
+        {"text": token, "missing_count": count}
+        for token, count in sorted(missing.items())
+    ]
+    if missing_rows or not title_present:
+        raise RuntimeError(
+            "PDF content verification failed: "
+            f"{sum(missing.values())} lyric token(s) missing; "
+            f"title_present={title_present}; "
+            f"missing_sample={missing_rows[:16]!r}; "
+            f"expected_title={expected_title!r}."
+        )
+    return {
+        "status": "PASS",
+        "expected_lyric_tokens": sum(expected.values()),
+        "matched_lyric_tokens": sum(expected.values()),
+        "missing_lyric_tokens": [],
+        "title": expected_title,
+        "title_present": title_present,
+    }
+
+
+
 def render_musicxml_to_pdf(
     input_musicxml: str | Path,
     output_pdf: str | Path,
@@ -544,7 +646,9 @@ def render_musicxml_to_pdf(
     target.parent.mkdir(parents=True, exist_ok=True)
 
     before_counts = _count_musicxml(source)
-    required_lyric_text = " ".join(_musicxml_lyric_texts(source))
+    expected_lyric_texts = _musicxml_lyric_texts(source)
+    music_title, music_composer = _musicxml_title_and_composer(source)
+    required_lyric_text = " ".join(expected_lyric_texts)
     resolved_font_path = _discover_text_font_file(
         text_font_family,
         text_font_file,
@@ -678,6 +782,7 @@ def render_musicxml_to_pdf(
     if not isinstance(mei_data, str) or "<mei" not in mei_data[:2000]:
         raise RuntimeError("Verovio could not export an MEI intermediate for lyric font normalization.")
     mei_root = etree.fromstring(mei_data.encode("utf-8"))
+    suppressed_mei_harmonies = _suppress_mei_semantic_harmonies(mei_root)
     score_defs = [node for node in mei_root.iter() if _local(node) == "scoreDef"]
     if not score_defs:
         raise RuntimeError("Verovio MEI intermediate has no scoreDef to carry Unicode lyric family.")
@@ -724,6 +829,11 @@ def render_musicxml_to_pdf(
         raise RuntimeError("Verovio returned zero pages.")
 
     writer = PdfWriter()
+    if music_title or music_composer:
+        writer.add_metadata({
+            **({"/Title": music_title} if music_title else {}),
+            **({"/Author": music_composer} if music_composer else {}),
+        })
     page_reports = []
     svg_sizes = []
     for page_number in range(1, page_count + 1):
@@ -827,9 +937,20 @@ def render_musicxml_to_pdf(
         writer.write(handle)
     final_reader = PdfReader(str(target))
     if len(final_reader.pages) != page_count:
+        target.unlink(missing_ok=True)
         raise RuntimeError(
             f"PDF contains {len(final_reader.pages)} pages but Verovio reported {page_count}."
         )
+
+    try:
+        pdf_content_report = _pdf_content_verification(
+            target,
+            expected_lyric_texts,
+            music_title,
+        )
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
 
     after_counts = _count_musicxml(source)
     if before_counts != after_counts:
@@ -841,6 +962,15 @@ def render_musicxml_to_pdf(
         "status": "PASS",
         "input_file": source.name,
         "output_file": target.name,
+        "title": music_title,
+        "composer": music_composer,
+        "pdf_metadata_title": music_title,
+        "pdf_metadata_author": music_composer,
+        "pdf_content_verification": pdf_content_report,
+        "lyric_text_tokens_expected": pdf_content_report["expected_lyric_tokens"],
+        "all_lyric_tokens_present": True,
+        "title_present": pdf_content_report["title_present"],
+        "semantic_harmonies_suppressed_in_mei": suppressed_mei_harmonies,
         "verovio_version": getattr(verovio, "__version__", "unknown"),
         "page_count": page_count,
         "page_size_mm": [page_width_mm, page_height_mm],
