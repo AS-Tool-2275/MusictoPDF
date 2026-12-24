@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family, _svg_user_font_size_for_physical_points
+from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family, _svg_css_font_size_for_physical_points
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -79,7 +79,7 @@ class DirectVerovioTests(unittest.TestCase):
 
     def test_svg_font_size_is_calibrated_to_viewbox_and_pdf_canvas(self):
         output_width_px = 406.4 * 96.0 / 25.4
-        user_units = _svg_user_font_size_for_physical_points(
+        user_units = _svg_css_font_size_for_physical_points(
             "0 0 40640 22860",
             font_size_pt=32.95,
             output_width_px=output_width_px,
@@ -91,11 +91,11 @@ class DirectVerovioTests(unittest.TestCase):
 
     def test_svg_font_size_rejects_missing_or_invalid_viewbox(self):
         with self.assertRaises(ValueError):
-            _svg_user_font_size_for_physical_points(
+            _svg_css_font_size_for_physical_points(
                 "", font_size_pt=32.95, output_width_px=1536
             )
         with self.assertRaises(ValueError):
-            _svg_user_font_size_for_physical_points(
+            _svg_css_font_size_for_physical_points(
                 "0 0 0 22860", font_size_pt=32.95, output_width_px=1536
             )
 
