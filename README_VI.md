@@ -27,7 +27,7 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
 
 4. **MusicXML QA 2.1** (musicxml_qa.py)
    - lxml + Partitura + music21; kiểm tra XML, MusicXML 3.1 XSD được Partitura đóng gói, parser cross-check, note type/duration, dots, tuplet ratio, tie, accidental và bar duration.
-   - Safe repair chỉ bổ sung note type/dot khi duration hiện có ánh xạ chính xác; không sửa pitch, duration, voice, tie hoặc lyric.
+   - Safe repair bổ sung note type/dot còn thiếu hoặc thay note type không hợp lệ chỉ khi duration + divisions + tuplet ratio ánh xạ chính xác về một giá trị quy ước; giữ nguyên duration, pitch, voice, tie và lyric. Giá trị không thể suy ra chính xác được giữ nguyên và báo REVIEW.
    - Dấu hóa lặp lại key signature và accidental glyph không khớp pitch alter được flag để review, không tự xóa/sửa.
 
 5. **Measure timing and section rules**
@@ -66,7 +66,7 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
 
 When Verovio is available, the Cloud UI renders the optimized MusicXML through `scoreflow_direct_verovio.py` instead of sending it through another layout engine. It sets `breaks=encoded`, reads the system/page directives written by the content-aware optimizer, and converts each Verovio SVG page to vector PDF with CairoSVG. The actual result is then checked by PDF Visual QA. If this direct renderer is bypassed, the UI marks the PDF as preview-only because a fallback renderer may reflow systems.
 
-The renderer supports an optional text-font file configured with `SCOREFLOW_LYRIC_FONT` and the exact MusicXML family alias configured with `SCOREFLOW_LYRIC_FONT_FAMILY` (default `Noto Sans Condensed`). Direct Verovio rendering registers the static font file with `registerTextFontFile`/`registerTextFont`, passing that same alias; the input MusicXML is normalized so `<lyric-font>` and every `<lyric>` use the registered alias before engraving. MusicXML lyric font size remains the primary size setting; Verovio does not apply a second automatic lyric-size override.
+The renderer supports an optional text-font file configured with `SCOREFLOW_LYRIC_FONT` and the exact MusicXML family alias configured with `SCOREFLOW_LYRIC_FONT_FAMILY` (default `Noto Sans Condensed`). Direct Verovio rendering registers the static font file before MusicXML import and again **after switching to MEI input but before loading the normalized MEI**, because MEI resolves `scoreDef@lyric.fam` during import. The input MusicXML is normalized so `<lyric-font>` and every `<lyric>` use the exact registered alias. Per-page font-size calibration runs only on pages that actually contain lyric syllables; pages without lyrics remain valid score pages. MusicXML lyric font size remains the primary size setting; the renderer measures the final PDF text size rather than applying a second Verovio lyric-size override.
 
 ## Renderer và định dạng
 
