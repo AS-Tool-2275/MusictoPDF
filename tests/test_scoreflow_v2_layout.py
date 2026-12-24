@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths, _font_vertical_metrics, _lyric_vertical_metrics
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -31,6 +31,35 @@ XML = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class ScoreFlowV2LayoutTests(unittest.TestCase):
+    def test_vertical_page_packing_uses_actual_font_metrics_for_one_to_four_verses(self):
+        for font_size in (14.0, 16.0, 20.0, 32.95):
+            font_metrics = _font_vertical_metrics(None, font_size)
+            line_height = font_metrics["line_height_pt"]
+            for verse_rows in (0, 1, 2, 3, 4):
+                with self.subTest(font_size=font_size, verse_rows=verse_rows):
+                    metrics = _lyric_vertical_metrics(
+                        verse_rows,
+                        font_size,
+                        font_line_height_pt=line_height,
+                    )
+                    if verse_rows == 0:
+                        self.assertEqual(metrics["lyric_block_height_pt"], 0.0)
+                        self.assertEqual(metrics["baseline_render_correction_pt"], 0.0)
+                    else:
+                        expected_block = verse_rows * line_height + (verse_rows - 1) * 4.0
+                        self.assertAlmostEqual(
+                            metrics["lyric_block_height_pt"],
+                            expected_block,
+                            delta=0.02,
+                        )
+                        self.assertAlmostEqual(
+                            metrics["baseline_render_correction_pt"],
+                            line_height * 0.36,
+                            delta=0.02,
+                        )
+                        self.assertGreater(metrics["terminal_height_mm"], metrics["staff_height_mm"])
+                    self.assertGreater(metrics["system_pitch_mm"], metrics["staff_height_mm"])
+
     def test_manual_merge_only_merges_explicit_exact_underfull_pair(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "in.musicxml"

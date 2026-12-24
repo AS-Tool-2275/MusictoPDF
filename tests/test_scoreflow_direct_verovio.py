@@ -347,6 +347,84 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual([node.get("spacing.system") for node in score_defs], ["0", "0"])
         self.assertFalse(any(node.get("type") == "scoreflow-layout" for node in score_defs))
 
+    def test_font_vertical_metrics_are_relative_to_selected_size(self):
+        from scoreflow_spacing_optimizer import _font_vertical_metrics
+
+        reports = [
+            _font_vertical_metrics(None, size)
+            for size in (14.0, 16.0, 24.0, 32.95, 40.0)
+        ]
+        line_height_ems = [report["line_height_em"] for report in reports]
+        self.assertTrue(all(1.0 <= value <= 1.8 for value in line_height_ems), reports)
+        self.assertLess(max(line_height_ems) - min(line_height_ems), 0.10, reports)
+        for report in reports:
+            self.assertAlmostEqual(
+                report["baseline_clearance_pt"],
+                report["line_height_pt"] * 0.36,
+                delta=0.01,
+            )
+
+    def test_mei_lyric_rows_use_ordered_rank_per_section_and_staff(self):
+        from lxml import etree
+
+        musicxml = """<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling></defaults>
+        </score-partwise>"""
+        mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
+          <music><body><mdiv><score>
+            <section xml:id="verse-section">
+              <measure>
+                <staff n="1"><layer>
+                  <note><verse n="1"><syl>verse one</syl></verse></note>
+                  <note><verse n="3"><syl>verse three</syl></verse></note>
+                  <note><verse n="4"><syl>verse four</syl></verse></note>
+                  <note><verse n="7"><syl>verse seven</syl></verse></note>
+                </layer></staff>
+                <staff n="2"><layer>
+                  <note><verse n="1"><syl>second staff</syl></verse></note>
+                </layer></staff>
+              </measure>
+            </section>
+            <section xml:id="chorus-section">
+              <measure><staff n="1"><layer>
+                <note><verse n="4"><syl>chorus numbered four</syl></verse></note>
+              </layer></staff></measure>
+            </section>
+          </score></mdiv></body></music>
+        </mei>""")
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.musicxml"
+            source.write_text(musicxml, encoding="utf-8")
+            report = _apply_mei_lyric_row_offsets(
+                mei,
+                lyric_font_size_pt=16.0,
+                musicxml_source=source,
+            )
+
+        samples = {item["text"]: item for item in report["samples"]}
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["verse_groups"], 3, report)
+        self.assertEqual(samples["verse one"]["row_index"], 0)
+        self.assertEqual(samples["verse three"]["row_index"], 1)
+        self.assertEqual(samples["verse four"]["row_index"], 2)
+        self.assertEqual(samples["verse seven"]["row_index"], 3)
+        self.assertEqual(samples["second staff"]["row_index"], 0)
+        self.assertEqual(samples["chorus numbered four"]["row_index"], 0)
+        self.assertLess(samples["verse seven"]["vo"], samples["verse four"]["vo"])
+        self.assertLess(samples["verse four"]["vo"], samples["verse three"]["vo"])
+        self.assertLess(samples["verse three"]["vo"], samples["verse one"]["vo"])
+        self.assertAlmostEqual(
+            samples["chorus numbered four"]["vo"],
+            samples["verse one"]["vo"],
+            delta=0.001,
+        )
+        self.assertAlmostEqual(
+            report["font_metrics"]["line_height_pt"],
+            16.0 * report["font_metrics"]["line_height_em"],
+            delta=0.01,
+        )
+
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
         and importlib.util.find_spec("cairosvg")
@@ -571,6 +649,156 @@ class DirectVerovioTests(unittest.TestCase):
                     first_lyric_y, -195.0,
                     f"First lyric row did not receive the calibrated downward staff-clearance correction: {first_lyric_y}",
                 )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
+    def test_lyric_spacing_generalizes_across_font_sizes_and_page_shapes(self):
+        import pymupdf as fitz
+        from lxml import etree
+        from pdf_visual_qa import _staff_system_count
+
+        profiles = (
+            (14.0, 210.0, 297.0),
+            (20.0, 297.0, 210.0),
+            (32.95, 406.4, 228.6),
+        )
+        for font_size, page_width_mm, page_height_mm in profiles:
+            with self.subTest(
+                font_size=font_size,
+                page_width_mm=page_width_mm,
+                page_height_mm=page_height_mm,
+            ):
+                with tempfile.TemporaryDirectory() as td:
+                    source = Path(td) / "multi_verse.musicxml"
+                    output = Path(td) / "multi_verse.pdf"
+                    score = XML.replace(
+                        '<print new-system="yes" new-page="yes"/>',
+                        "",
+                        1,
+                    ).replace(
+                        '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>',
+                        '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>'
+                        '<lyric number="3"><syllabic>single</syllabic><text>Gọi</text></lyric>'
+                        '<lyric number="4"><syllabic>single</syllabic><text>Đường</text></lyric>',
+                        1,
+                    )
+                    # Give the staff lines enough horizontal content to remain
+                    # detectable at 144 DPI on wider landscape pages. Only the
+                    # first four measures carry lyric samples; extra measures
+                    # carry notes/rests only and do not alter the lyric test.
+                    fixture_root = etree.fromstring(score.encode("utf-8"))
+                    fixture_part = next(
+                        node for node in fixture_root
+                        if etree.QName(node).localname == "part"
+                    )
+                    fixture_measures = [
+                        node for node in fixture_part
+                        if etree.QName(node).localname == "measure"
+                    ]
+                    next_number = max(int(node.get("number", "0")) for node in fixture_measures) + 1
+                    for cycle in range(2):
+                        for original in fixture_measures:
+                            clone = deepcopy(original)
+                            clone.set("number", str(next_number))
+                            next_number += 1
+                            for child in list(clone):
+                                if etree.QName(child).localname == "print":
+                                    clone.remove(child)
+                            for lyric in list(clone.iter()):
+                                if etree.QName(lyric).localname == "lyric":
+                                    parent = lyric.getparent()
+                                    if parent is not None:
+                                        parent.remove(lyric)
+                            fixture_part.append(clone)
+                    score = etree.tostring(
+                        fixture_root, encoding="unicode", xml_declaration=False
+                    )
+                    source.write_text(score, encoding="utf-8")
+                    from scoreflow_spacing_optimizer import optimize_musicxml_layout
+                    optimized = Path(td) / "multi_verse.optimized.musicxml"
+                    layout_report = optimize_musicxml_layout(
+                        source,
+                        optimized,
+                        page_width_mm=page_width_mm,
+                        page_height_mm=page_height_mm,
+                        margin_mm=6.35,
+                        systems_per_page=4,
+                        target_system_count=1,
+                        lyric_font_size_pt=font_size,
+                    )
+                    self.assertEqual(layout_report["status"], "PASS", layout_report)
+                    report = render_musicxml_to_pdf(
+                        optimized,
+                        output,
+                        page_width_mm=page_width_mm,
+                        page_height_mm=page_height_mm,
+                        margin_mm=6.35,
+                        systems_per_page=4,
+                        text_font_family="Noto Sans Condensed",
+                        lyric_font_size_pt=font_size,
+                    )
+                    self.assertEqual(report["page_count"], 1)
+                    self.assertTrue(report["pages"][0]["matches_target_physical_size"])
+                    self.assertAlmostEqual(
+                        report["lyric_font_vertical_metrics"]["font_size_pt"],
+                        font_size,
+                        delta=0.01,
+                    )
+                    self.assertEqual(
+                        report["mei_lyric_row_report"]["font_metrics"]["line_height_pt"],
+                        report["lyric_font_vertical_metrics"]["line_height_pt"],
+                    )
+                    with fitz.open(output) as document:
+                        page = document[0]
+                        self.assertAlmostEqual(page.rect.width, page_width_mm * 72.0 / 25.4, delta=1.0)
+                        self.assertAlmostEqual(page.rect.height, page_height_mm * 72.0 / 25.4, delta=1.0)
+                        count, systems = _staff_system_count(page, dpi=144)
+                        self.assertEqual(count, 1, systems)
+                        words = [
+                            word for word in page.get_text("words")
+                            if unicodedata.normalize("NFC", str(word[4])).strip()
+                            in {"Con", "Gọi", "Đường"}
+                        ]
+                        by_text = {
+                            unicodedata.normalize("NFC", str(word[4])).strip(): word
+                            for word in words
+                        }
+                        self.assertEqual(set(by_text), {"Con", "Gọi", "Đường"})
+                        staff_bottom_pt = systems[0]["bottom_px"] / 2.0
+                        self.assertGreaterEqual(
+                            float(by_text["Con"][1]),
+                            staff_bottom_pt + 2.0,
+                            {
+                                "font_size_pt": font_size,
+                                "staff_bottom_pt": staff_bottom_pt,
+                                "first_lyric_top_pt": float(by_text["Con"][1]),
+                                "mei_lyric_row_report": report.get("mei_lyric_row_report"),
+                            },
+                        )
+                        baselines = [
+                            (float(by_text[word][1]) + float(by_text[word][3])) / 2.0
+                            for word in ("Con", "Gọi", "Đường")
+                        ]
+                        line_height_pt = float(
+                            report["lyric_font_vertical_metrics"]["line_height_pt"]
+                        )
+                        gaps = [
+                            baselines[1] - baselines[0],
+                            baselines[2] - baselines[1],
+                        ]
+                        self.assertTrue(
+                            all(gap >= line_height_pt + 2.0 for gap in gaps),
+                            {
+                                "font_size_pt": font_size,
+                                "line_height_pt": line_height_pt,
+                                "baseline_gaps_pt": gaps,
+                                "mei_lyric_row_report": report.get("mei_lyric_row_report"),
+                            },
+                        )
 
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")

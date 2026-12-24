@@ -25,6 +25,58 @@ except Exception:  # pragma: no cover
     ImageFont = None  # type: ignore[assignment]
 
 
+# Typography ratios are renderer/font metrics, not song-specific coordinates.
+# Verovio 6.5's default verse baseline pitch is approximately 1.112 em after
+# the SVG-to-PDF physical-font-size calibration. The MusicXML baseline position
+# needs a 1.30 correction in this renderer path; keep the value named and
+# regression-tested across multiple font sizes and page geometries.
+VEROVIO_REFERENCE_ROW_PITCH_PT = 36.65232849121094
+VEROVIO_REFERENCE_LYRIC_SIZE = 8.0
+VEROVIO_REFERENCE_LYRIC_HEIGHT_FACTOR = 2.0
+VEROVIO_REFERENCE_LYRIC_FONT_SIZE_PT = 32.95
+VEROVIO_REFERENCE_FONT_LINE_HEIGHT_EM = 1.36
+VEROVIO_MUSICXML_ROW_PITCH_CORRECTION = 1.30
+LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO = 0.36
+LYRIC_ROW_GAP_PT = 4.0
+DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
+
+
+def _verovio_lyric_size(font_size_pt: float) -> float:
+    """Return the same clamped lyricSize value passed to Verovio."""
+    return min(8.0, max(2.0, 4.5 * float(font_size_pt) / 11.480315))
+
+
+def _verovio_lyric_height_factor(
+    font_size_pt: float,
+    font_line_height_em: float,
+) -> float:
+    """Return the renderer line-height factor for this size and selected font."""
+    return max(
+        1.15,
+        min(
+            2.4,
+            2.0
+            * float(font_size_pt)
+            / VEROVIO_REFERENCE_LYRIC_FONT_SIZE_PT
+            * max(0.8, float(font_line_height_em))
+            / VEROVIO_REFERENCE_FONT_LINE_HEIGHT_EM,
+        ),
+    )
+
+
+def _verovio_default_row_pitch_pt(
+    font_size_pt: float,
+    font_line_height_em: float,
+) -> float:
+    """Estimate Verovio's unadjusted verse pitch from the options it receives."""
+    size_scale = _verovio_lyric_size(font_size_pt) / VEROVIO_REFERENCE_LYRIC_SIZE
+    height_scale = (
+        _verovio_lyric_height_factor(font_size_pt, font_line_height_em)
+        / VEROVIO_REFERENCE_LYRIC_HEIGHT_FACTOR
+    )
+    return VEROVIO_REFERENCE_ROW_PITCH_PT * size_scale * height_scale
+
+
 def _local(node: etree._Element) -> str:
     return etree.QName(node).localname
 
@@ -115,6 +167,57 @@ def _font(font_path: str | None, size_pt: float):
             except Exception:
                 pass
     return ImageFont.load_default()
+
+
+def _font_line_height_pt(font: Any, size_pt: float) -> float:
+    """Return the actual font line-box height in physical PDF points.
+
+    Pillow reports ascent/descent in the font's raster size (96-DPI px here).
+    Normalize by the loaded size so 14 pt, 16 pt, 32.95 pt, custom fonts and
+    fallback fonts all use their own vertical metrics.
+    """
+    requested = float(size_pt)
+    if requested <= 0:
+        raise ValueError("Lyric font size must be positive.")
+    try:
+        ascent_px, descent_px = font.getmetrics()
+        loaded_px = float(getattr(font, "size", requested * 96.0 / 72.0))
+        ratio = (float(ascent_px) + float(descent_px)) / max(loaded_px, 1.0)
+        if ratio > 0:
+            return requested * ratio
+    except Exception:
+        pass
+    return requested * DEFAULT_FONT_LINE_HEIGHT_EM
+
+
+def _font_vertical_metrics(font_path: str | None, size_pt: float) -> dict[str, float]:
+    """Resolve physical font metrics for layout and return a stable report."""
+    font = _font(font_path, size_pt)
+    requested = float(size_pt)
+    fallback = requested * DEFAULT_FONT_LINE_HEIGHT_EM
+    try:
+        ascent_px, descent_px = font.getmetrics()
+        loaded_px = float(getattr(font, "size", requested * 96.0 / 72.0))
+        scale = requested / max(loaded_px, 1.0)
+        ascent_pt = float(ascent_px) * scale
+        descent_pt = float(descent_px) * scale
+        line_height_pt = (float(ascent_px) + float(descent_px)) * scale
+        if line_height_pt <= 0:
+            raise ValueError("invalid font line metrics")
+    except Exception:
+        ascent_pt = requested * 0.9
+        descent_pt = max(0.0, fallback - ascent_pt)
+        line_height_pt = fallback
+    return {
+        "font_size_pt": round(requested, 4),
+        "ascent_pt": round(ascent_pt, 4),
+        "descent_pt": round(descent_pt, 4),
+        "line_height_pt": round(line_height_pt, 4),
+        "line_height_em": round(line_height_pt / requested, 6),
+        "baseline_clearance_pt": round(
+            line_height_pt * LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO, 4
+        ),
+    }
 
 
 def _text_width_mm(text: str, size_pt: float, font: Any) -> float:
@@ -417,8 +520,9 @@ def _lowest_note_y_tenths(
 def _assign_lyric_positions_for_system(
     part_measures: list[etree._Element], start: int, end: int, *,
     lyric_font_size_pt: float, points_per_tenth: float,
+    font_line_height_pt: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Place verse rows below the lowest note in each staff/system."""
+    """Place each verse row using the selected font's measured line height."""
     lyrics_by_staff: dict[str, dict[str, list[etree._Element]]] = {}
     for measure in part_measures[start:end]:
         for note in _children(measure, "note"):
@@ -429,25 +533,26 @@ def _assign_lyric_positions_for_system(
                     lyrics_by_staff.setdefault(staff, {}).setdefault(verse, []).append(lyric)
 
     reports: list[dict[str, Any]] = []
-    glyph_height_pt = float(lyric_font_size_pt) * 1.36
-    row_gap_pt = 4.0
+    glyph_height_pt = (
+        float(font_line_height_pt)
+        if font_line_height_pt is not None and font_line_height_pt > 0
+        else float(lyric_font_size_pt) * DEFAULT_FONT_LINE_HEIGHT_EM
+    )
+    row_gap_pt = LYRIC_ROW_GAP_PT
     points_per_tenth = max(points_per_tenth, 1e-6)
 
-    # Verovio compresses the MusicXML lyric baseline pitch after the SVG
-    # syllable font is post-calibrated to its final physical PDF size.
-    # The 1.30 correction is calibrated against the 32.95 pt 2027 profile:
-    # a 47.8 pt desired baseline pitch was rendered at about 36.7 pt.
-    renderer_row_pitch_correction = 1.30
+    # These are Verovio 6.5 renderer calibrations expressed as dimensionless
+    # font-relative ratios. The actual selected font's line-box height is
+    # measured above; no score, title, pitch, or fixed page coordinate is used.
+    renderer_row_pitch_correction = VEROVIO_MUSICXML_ROW_PITCH_CORRECTION
     glyph_height_tenths = glyph_height_pt / points_per_tenth
     row_pitch_tenths = (
         (glyph_height_pt + row_gap_pt) / points_per_tenth
         * renderer_row_pitch_correction
     )
-
-    # Independent calibration for the first lyric row. In HAN2 the first
-    # lyric glyph crossed the staff bottom by 7.5-10.7 pt. Moving the MusicXML
-    # baseline 42 tenths downward gives about 16 pt of physical clearance.
-    baseline_render_correction_pt = 16.0 * float(lyric_font_size_pt) / 32.95
+    baseline_render_correction_pt = (
+        glyph_height_pt * LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO
+    )
     baseline_offset_tenths = (
         baseline_render_correction_pt / points_per_tenth
         * renderer_row_pitch_correction
@@ -482,6 +587,7 @@ def _assign_lyric_positions_for_system(
             "lowest_note_y_tenths": round(lowest, 2),
             "lyric_baselines_tenths": baselines,
             "glyph_height_pt_estimate": round(glyph_height_pt, 2),
+            "glyph_height_line_box_em": round(glyph_height_pt / max(float(lyric_font_size_pt), 1e-6), 4),
             "row_pitch_pt_target": round(glyph_height_pt + row_gap_pt, 2),
             "row_pitch_renderer_correction": renderer_row_pitch_correction,
             "row_pitch_musicxml_tenths": round(row_pitch_tenths, 2),
@@ -496,18 +602,23 @@ def _lyric_vertical_metrics(
     verse_rows: int, lyric_font_size_pt: float, *,
     lowest_note_y_tenths: float = -40.0,
     points_per_tenth: float = 72.0 * 0.175 / 25.4,
+    font_line_height_pt: float | None = None,
 ) -> dict[str, float]:
-    """Estimate lyric block height and extra gap after its final row."""
+    """Estimate lyric block height from the selected font's vertical metrics."""
     rows = max(0, int(verse_rows))
     staff_height_mm = 40.0 * points_per_tenth * 25.4 / 72.0
-    glyph_height_pt = float(lyric_font_size_pt) * 1.36 if rows else 0.0
-    row_gap_pt = 4.0 if rows else 0.0
+    glyph_height_pt = (
+        float(font_line_height_pt)
+        if rows and font_line_height_pt is not None and font_line_height_pt > 0
+        else (float(lyric_font_size_pt) * DEFAULT_FONT_LINE_HEIGHT_EM if rows else 0.0)
+    )
+    row_gap_pt = LYRIC_ROW_GAP_PT if rows else 0.0
     clearance_pt = (
         6.0 + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
         if rows else 0.0
     )
     baseline_render_correction_pt = (
-        16.0 * float(lyric_font_size_pt) / 32.95 if rows else 0.0
+        glyph_height_pt * LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO if rows else 0.0
     )
     lyric_block_pt = rows * glyph_height_pt + (rows - 1) * row_gap_pt if rows else 0.0
     if rows == 0:
@@ -542,11 +653,13 @@ def _system_distance_for_verses(
     verse_count: int, lyric_font_size_pt: float, *,
     lowest_note_y_tenths: float = -40.0,
     points_per_tenth: float = 72.0 * 0.175 / 25.4,
+    font_line_height_pt: float | None = None,
 ) -> float:
     return _lyric_vertical_metrics(
         verse_count, lyric_font_size_pt,
         lowest_note_y_tenths=lowest_note_y_tenths,
         points_per_tenth=points_per_tenth,
+        font_line_height_pt=font_line_height_pt,
     )["system_distance_mm"]
 
 
@@ -836,6 +949,7 @@ def apply_lyric_typography(
     system_distance_mm: float = 52.0,
     lyric_font_size_pt: float = 40.0,
     lyric_font_family: str = "Noto Sans Condensed",
+    lyric_font_path: str | None = None,
 ) -> dict[str, Any]:
     """Apply the 2027 typography profile without changing source system breaks.
 
@@ -856,6 +970,8 @@ def apply_lyric_typography(
         for measure in part if _local(measure) == "measure"
     )
     lyric_count = sum(1 for node in root.iter() if _local(node) == "lyric")
+    font = _font(lyric_font_path, lyric_font_size_pt)
+    font_line_height_pt = _font_line_height_pt(font, lyric_font_size_pt)
 
     _set_page_defaults(
         root,
@@ -909,7 +1025,8 @@ def apply_lyric_typography(
                         if _text(_child(lyric, "text")):
                             verse_numbers.add(lyric.get("number", "1"))
         distance_mm = _system_distance_for_verses(
-            len(verse_numbers), lyric_font_size_pt
+            len(verse_numbers), lyric_font_size_pt,
+            font_line_height_pt=font_line_height_pt,
         )
         system_distance_report.append({
             "system": system_no + 1,
@@ -1010,6 +1127,7 @@ def _optimize_musicxml_layout_once(
 
     before_hash = _signature(root)
     font = _font(lyric_font_path, lyric_font_size_pt)
+    font_line_height_pt = _font_line_height_pt(font, lyric_font_size_pt)
     chord_font_size_pt = float(chord_font_size_pt) if chord_font_size_pt is not None else lyric_font_size_pt * 0.92
     records: list[dict[str, Any]] = []
     for measure_index in range(len(measures)):
@@ -1076,7 +1194,9 @@ def _optimize_musicxml_layout_once(
         )
         metrics = _lyric_vertical_metrics(
             verse_count, lyric_font_size_pt,
-            lowest_note_y_tenths=lowest_note, points_per_tenth=points_per_tenth,
+            lowest_note_y_tenths=lowest_note,
+            points_per_tenth=points_per_tenth,
+            font_line_height_pt=font_line_height_pt,
         )
         system_plans.append({
             "system": system_no + 1,
@@ -1148,6 +1268,7 @@ def _optimize_musicxml_layout_once(
                 part_measures, start, end,
                 lyric_font_size_pt=lyric_font_size_pt,
                 points_per_tenth=points_per_tenth,
+                font_line_height_pt=font_line_height_pt,
             ):
                 lyric_position_report.append({
                     "system": system_no + 1,

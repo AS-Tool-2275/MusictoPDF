@@ -81,6 +81,7 @@ def build_verovio_options(
     systems_per_page: int,
     text_font_family: str = "Noto Sans Condensed",
     lyric_font_size_pt: float = 32.95,
+    font_line_height_em: float = 1.36,
 ) -> dict[str, Any]:
     """Build layout options using a registered Unicode-capable text-font alias."""
     if page_width_mm <= 0 or page_height_mm <= 0:
@@ -89,6 +90,8 @@ def build_verovio_options(
         raise ValueError("Page margin is invalid for the selected page size.")
     if systems_per_page < 1:
         raise ValueError("systems_per_page must be at least 1.")
+    from scoreflow_spacing_optimizer import _verovio_lyric_size, _verovio_lyric_height_factor
+
     return {
         "breaks": "encoded",
         # Verovio defaults to a Times-like text font even when lyric-font is
@@ -97,7 +100,7 @@ def build_verovio_options(
         "fontText": text_font_family,
         # Verovio uses lyricSize for internal spacing/layout and caps it at 8.
         # We post-apply the exact physical text size to SVG class=syl nodes.
-        "lyricSize": min(8.0, max(2.0, 4.5 * lyric_font_size_pt / 11.480315)),
+        "lyricSize": _verovio_lyric_size(lyric_font_size_pt),
         "pageWidth": int(round(page_width_mm * 10)),
         "pageHeight": int(round(page_height_mm * 10)),
         "pageMarginLeft": int(round(margin_mm * 10)),
@@ -125,7 +128,12 @@ def build_verovio_options(
         "svgTextEmbedFont": True,
         "scale": 100,
         "lyricWordSpace": 1.6,
-        "lyricHeightFactor": max(1.15, min(2.4, 2.0 * lyric_font_size_pt / 32.95)),
+        # Scale Verovio's internal lyric extents with the selected font size
+        # and measured font line box. The 2027 default is a style reference,
+        # not a score-specific calibration.
+        "lyricHeightFactor": _verovio_lyric_height_factor(
+            lyric_font_size_pt, font_line_height_em
+        ),
         "lyricVerseCollapse": True,
         "lyricTopMinMargin": 3.5,
         "lyricNoStartHyphen": False,
@@ -604,78 +612,154 @@ def _apply_mei_lyric_row_offsets(
     *,
     lyric_font_size_pt: float,
     musicxml_source: str | Path,
-    baseline_shift_pt: float = 16.0,
+    font_path: str | Path | None = None,
+    baseline_shift_pt: float | None = None,
 ) -> dict[str, Any]:
-    """Move imported MEI lyric syllables down and separate verse rows.
+    """Place imported MEI lyrics using font metrics and local verse ordering.
 
-    MusicXML <lyric default-y> is not honored by the current Verovio MEI
-    conversion path, so the render-only MEI uses <syl vo>. MEI vo is measured
-    in half-interline units. No lyric content or note linkage is changed.
+    MusicXML default-y is not honored consistently by Verovio's MEI import,
+    so this render-only adapter uses <syl vo>. The baseline clearance and row
+    pitch are derived from the selected font's measured line box. Verse rows
+    are ranked within their own score/section/staff, rather than assuming that
+    lyric numbers are consecutive or begin at 1 (e.g. a chorus numbered 4).
+    No lyric content or note linkage is changed.
     """
+    from scoreflow_spacing_optimizer import (
+        _verovio_default_row_pitch_pt,
+        LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO,
+        LYRIC_ROW_GAP_PT,
+        _font_vertical_metrics,
+    )
+
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
     music_root = etree.parse(str(musicxml_source), parser).getroot()
     scaling = next((node for node in music_root.iter() if _local(node) == "scaling"), None)
     mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
     tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
     points_per_tenth = 72.0 * (mm / max(tenths, 1e-6)) / 25.4
-    # Verovio's MEI virtual unit maps to one MusicXML adjacent-line
-    # spacing in the rendered staff geometry (10 MusicXML tenths). This
-    # calibration is confirmed by the PDF integration test: using 5 tenths
-    # produced a 24 pt baseline pitch where the target was ~49 pt.
     points_per_mei_unit = points_per_tenth * 5.0
     if points_per_mei_unit <= 0:
         raise ValueError("MusicXML scaling produced an invalid MEI lyric offset unit.")
 
-    # The PDF calibration run measured Verovio's default verse-row pitch at
-    # 36.6523 pt for a 32.95 pt lyric face (ratio 1.11236). The target is the
-    # estimated glyph height (1.36 × font size) plus a 4 pt optical gap.
-    default_row_pitch_ratio = 36.65232849121094 / 32.95
-    target_row_pitch_pt = float(lyric_font_size_pt) * 1.36 + 4.0
-    default_row_pitch_pt = float(lyric_font_size_pt) * default_row_pitch_ratio
+    font_metrics = _font_vertical_metrics(str(font_path) if font_path else None, lyric_font_size_pt)
+    font_line_height_pt = float(font_metrics["line_height_pt"])
+    baseline_shift_pt_scaled = (
+        float(baseline_shift_pt)
+        if baseline_shift_pt is not None
+        else font_line_height_pt * LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO
+    )
+    target_row_pitch_pt = font_line_height_pt + LYRIC_ROW_GAP_PT
+    default_row_pitch_pt = _verovio_default_row_pitch_pt(
+        lyric_font_size_pt,
+        float(font_metrics["line_height_em"]),
+    )
     extra_row_pitch_pt = max(0.0, target_row_pitch_pt - default_row_pitch_pt)
-    baseline_shift_pt_scaled = float(baseline_shift_pt) * float(lyric_font_size_pt) / 32.95
     baseline_shift_units = baseline_shift_pt_scaled / points_per_mei_unit
     row_pitch_extra_units = extra_row_pitch_pt / points_per_mei_unit
+
+    syllables = [
+        node for node in mei_root.iter()
+        if _local(node) == "syl" and "".join(node.itertext()).strip()
+    ]
+
+    def _ancestor(node: etree._Element, tag_name: str) -> etree._Element | None:
+        return next(
+            (parent for parent in node.iterancestors() if _local(parent) == tag_name),
+            None,
+        )
+
+    def _verse_number(syllable: etree._Element) -> str:
+        verse = _ancestor(syllable, "verse")
+        return verse.get("n", "1") if verse is not None else "1"
+
+    def _context(
+        syllable: etree._Element,
+    ) -> tuple[
+        tuple[etree._Element | None, etree._Element | None, str],
+        etree._Element | None,
+        etree._Element | None,
+    ]:
+        score_node = _ancestor(syllable, "score")
+        section_node = _ancestor(syllable, "section")
+        staff_node = _ancestor(syllable, "staff")
+        staff_number = staff_node.get("n", "1") if staff_node is not None else "1"
+        # lxml element proxies can be recreated between independent tree
+        # iterations, so id(element) is not a stable grouping key. The element
+        # nodes themselves are hashable and retain XML identity/equality.
+        return (score_node, section_node, staff_number), section_node, staff_node
+
+    def _verse_sort_key(value: str) -> tuple[int, int | str]:
+        try:
+            return (0, int(value))
+        except (TypeError, ValueError):
+            return (1, str(value).casefold())
+
+    group_verses: dict[tuple[etree._Element | None, etree._Element | None, str], set[str]] = {}
+    for syllable in syllables:
+        group_key, section_node, staff_node = _context(syllable)
+        group_verses.setdefault(group_key, set()).add(_verse_number(syllable))
+
+    row_rank_by_group = {
+        group_key: {
+            verse_number: rank
+            for rank, verse_number in enumerate(sorted(numbers, key=_verse_sort_key))
+        }
+        for group_key, numbers in group_verses.items()
+    }
 
     adjusted = 0
     row_offsets: dict[str, float] = {}
     samples: list[dict[str, Any]] = []
-    for syllable in (node for node in mei_root.iter() if _local(node) == "syl"):
-        verse = next(
-            (parent for parent in syllable.iterancestors() if _local(parent) == "verse"),
-            None,
-        )
-        verse_number = verse.get("n", "1") if verse is not None else "1"
-        try:
-            row_index = max(0, int(verse_number) - 1)
-        except (TypeError, ValueError):
-            row_index = 0
+    for syllable in syllables:
+        group_key, section_node, staff_node = _context(syllable)
+        verse_number = _verse_number(syllable)
+        row_index = row_rank_by_group[group_key][verse_number]
         try:
             existing_vo = float(syllable.get("vo", "0"))
-        except ValueError:
+        except (TypeError, ValueError):
             existing_vo = 0.0
-        # MEI's positive vo moves the syllable upward in Verovio's page
-        # coordinates. Lyrics must move down, so subtract the calibrated
-        # baseline and row-pitch offsets.
+        # MEI positive vo moves syllables upward; subtracting a positive amount
+        # moves each row down. The offset scales with the selected font metrics.
         offset = existing_vo - baseline_shift_units - row_index * row_pitch_extra_units
         syllable.set("vo", f"{offset:.3f}")
         adjusted += 1
-        row_offsets[verse_number] = round(
+        score_node = _ancestor(syllable, "score")
+        score_label = (
+            score_node.get("{http://www.w3.org/XML/1998/namespace}id")
+            or score_node.get("n", "score")
+            if score_node is not None else "score"
+        )
+        section_label = (
+            section_node.get("{http://www.w3.org/XML/1998/namespace}id")
+            or section_node.get("n", "section")
+            if section_node is not None else "section"
+        )
+        group_label = (
+            f"score={score_label};section={section_label};"
+            f"staff={staff_node.get('n', '1') if staff_node is not None else '1'}"
+        )
+        row_offsets[f"{group_label};verse={verse_number}"] = round(
             -baseline_shift_units - row_index * row_pitch_extra_units, 3
         )
-        if len(samples) < 16:
+        if len(samples) < 24:
             samples.append({
                 "text": "".join(syllable.itertext()).strip(),
                 "verse_number": verse_number,
                 "row_index": row_index,
+                "staff": staff_node.get("n", "1") if staff_node is not None else "1",
+                "section_id": (
+                    section_node.get("{http://www.w3.org/XML/1998/namespace}id")
+                    if section_node is not None else None
+                ),
                 "vo": round(offset, 3),
             })
 
     return {
-        "engine": "ScoreFlow MEI Lyric Row Positioning",
-        "version": "1.0.0",
+        "engine": "ScoreFlow MEI Font-Metric Lyric Row Positioning",
+        "version": "2.0.0",
         "status": "PASS" if adjusted else "SKIPPED",
         "syllables_adjusted": adjusted,
+        "font_metrics": font_metrics,
         "points_per_mei_unit": round(points_per_mei_unit, 4),
         "baseline_shift_pt": round(baseline_shift_pt_scaled, 2),
         "baseline_shift_mei_units": round(baseline_shift_units, 3),
@@ -683,11 +767,11 @@ def _apply_mei_lyric_row_offsets(
         "target_row_pitch_pt": round(target_row_pitch_pt, 2),
         "extra_row_pitch_pt": round(extra_row_pitch_pt, 2),
         "extra_row_pitch_mei_units": round(row_pitch_extra_units, 3),
+        "verse_groups": len(group_verses),
         "row_offsets_mei_units": row_offsets,
         "samples": samples,
         "musicxml_content_changed": False,
     }
-
 
 def _apply_mei_system_spacing(
     mei_root: etree._Element,
@@ -934,6 +1018,10 @@ def render_musicxml_to_pdf(
         text_font_file,
         required_text=required_lyric_text,
     )
+    from scoreflow_spacing_optimizer import _font_vertical_metrics
+    selected_font_metrics = _font_vertical_metrics(
+        str(resolved_font_path), lyric_font_size_pt
+    )
 
     try:
         import verovio
@@ -957,6 +1045,7 @@ def render_musicxml_to_pdf(
         systems_per_page=systems_per_page,
         text_font_family=text_font_family,
         lyric_font_size_pt=lyric_font_size_pt,
+        font_line_height_em=float(selected_font_metrics["line_height_em"]),
     )
     toolkit = verovio.toolkit()
     # Input format is a dedicated Toolkit method, not an Options key.
@@ -1068,6 +1157,7 @@ def render_musicxml_to_pdf(
         mei_root,
         lyric_font_size_pt=lyric_font_size_pt,
         musicxml_source=source,
+        font_path=resolved_font_path,
     )
     mei_system_spacing_report = _apply_mei_system_spacing(mei_root, source)
     mei_layout_marker_report = {
@@ -1303,6 +1393,7 @@ def render_musicxml_to_pdf(
             "pdf_page_height_mm": round(actual_height_mm, 2),
             "svg_text_font_families": svg_font_families,
             "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
+            "lyric_font_vertical_metrics": selected_font_metrics,
             "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
             "lyric_font_size_svg_css_px": round(
                 float(lyric_calibration_attempts[-1]["svg_font_size_css_px"]), 4
@@ -1417,6 +1508,7 @@ def render_musicxml_to_pdf(
         "lyric_font_applied_via": "MEI scoreDef@lyric.fam",
         "lyric_font_scoredef_count": len(score_defs),
         "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
+        "lyric_font_vertical_metrics": selected_font_metrics,
         "lyric_font_size_mei_pt": round(lyric_font_size_mei_pt, 2),
         "lyric_font_size_svg_px": round(lyric_font_size_svg_px, 2),
         "lyric_font_size_measured_pdf_pt_by_page": [
