@@ -13,6 +13,9 @@ from scoreflow_direct_verovio import (
     _font_missing_characters,
     _suppress_mei_semantic_harmonies,
     _musicxml_title_and_composer,
+    _pdf_content_verification,
+    _extract_svg_lyric_occurrences,
+    VEROVIO_TEXT_FONT_ALIAS,
 )
 
 
@@ -171,6 +174,77 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(len(root.xpath("//*[local-name()='harm']")), 1)
         self.assertEqual(root.xpath("string(//*[local-name()='dir'])"), "Dm")
 
+    def test_musicxml_generic_omr_title_is_not_treated_as_real_title(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "placeholder.musicxml"
+            source.write_text(
+                """<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <work><work-title>Interpreted score</work-title></work>
+  <identification><creator type="composer">Test Composer</creator></identification>
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1"><measure number="1"><note><rest/><duration>1</duration><type>quarter</type></note></measure></part>
+</score-partwise>""",
+                encoding="utf-8",
+            )
+            title, composer = _musicxml_title_and_composer(source)
+            self.assertIsNone(title)
+            self.assertEqual(composer, "Test Composer")
+
+    def test_svg_lyric_extraction_preserves_repeated_syllable_occurrences(self):
+        svg = """<svg xmlns="http://www.w3.org/2000/svg">
+          <g class="syl"><text>Hồng</text></g>
+          <g class="syl"><text>ân</text></g>
+          <g class="syl"><text>Hồng</text></g>
+        </svg>"""
+        self.assertEqual(
+            _extract_svg_lyric_occurrences(svg),
+            ["Hồng", "ân", "Hồng"],
+        )
+
+    def test_pdf_content_verification_accepts_complete_svg_when_pdf_text_map_is_partial(self):
+        with tempfile.TemporaryDirectory() as td:
+            import pymupdf as fitz
+            pdf_path = Path(td) / "partial_text_map.pdf"
+            document = fitz.open()
+            page = document.new_page(width=406.4, height=228.6)
+            # The rendered PDF can have incomplete ToUnicode extraction for
+            # some embedded fonts; the SVG still proves all lyrics were drawn.
+            page.insert_text((40, 60), "Hồng ân Chúa")
+            document.save(pdf_path)
+            document.close()
+
+            report = _pdf_content_verification(
+                pdf_path,
+                ["Hồng", "ân", "Chúa", "nồng", "thắm"],
+                "Hồng ân Chúa",
+                ["Hồng", "ân", "Chúa", "nồng", "thắm"],
+                ["Hồng ân Chúa", "Hồng", "ân", "Chúa", "nồng", "thắm"],
+            )
+            self.assertEqual(report["status"], "PASS")
+            self.assertTrue(report["svg_lyrics_complete"])
+            self.assertEqual(report["pdf_text_extraction_status"], "PARTIAL")
+            self.assertTrue(report["title_verified_from_svg"])
+
+    def test_pdf_content_verification_blocks_lyrics_missing_from_svg(self):
+        with tempfile.TemporaryDirectory() as td:
+            import pymupdf as fitz
+            pdf_path = Path(td) / "missing_svg_lyrics.pdf"
+            document = fitz.open()
+            page = document.new_page(width=406.4, height=228.6)
+            page.insert_text((40, 60), "Hồng ân Chúa")
+            document.save(pdf_path)
+            document.close()
+
+            with self.assertRaisesRegex(RuntimeError, "Verovio SVG is missing lyric content"):
+                _pdf_content_verification(
+                    pdf_path,
+                    ["Hồng", "ân", "Chúa", "nồng", "thắm"],
+                    "Hồng ân Chúa",
+                    ["Hồng", "ân", "Chúa"],
+                    ["Hồng ân Chúa"],
+                )
+
     def test_musicxml_title_and_composer_are_read_from_standard_metadata(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "title.musicxml"
@@ -205,6 +279,11 @@ class DirectVerovioTests(unittest.TestCase):
                 and text.get("font-size") == "54"
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
+            ))
+            self.assertEqual(VEROVIO_TEXT_FONT_ALIAS, "ScoreFlow Lyrics Condensed")
+            self.assertTrue(all(
+                node.get("font-family") == "ScoreFlow Lyrics Condensed"
+                for node in tree.xpath("//*[local-name()='words' or local-name()='credit-words']")
             ))
             self.assertEqual(len(tree.xpath("//*[local-name()='pitch']")), 3)
             self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 1)
@@ -265,7 +344,10 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertGreaterEqual(report["lyric_syllables_styled"], 1)
             self.assertGreaterEqual(report["lyric_font_scoredef_count"], 1)
             self.assertTrue(report["registered_font_family"])
+            self.assertEqual(report["registered_font_family"], "ScoreFlow Lyrics Condensed")
+            self.assertEqual(report["font_canonical_family"], "Noto Sans")
             self.assertEqual(report["verovio_options"]["fontText"], report["registered_font_family"])
+            self.assertEqual(report["toolkit_log_font_errors"], [])
             self.assertTrue(report["svg_text_font_embedded"])
             # Verify the rendered PDF actually uses the registered font for
             # lyric text, rather than silently falling back to Liberation Serif.
