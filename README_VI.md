@@ -65,7 +65,7 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
 
 When Verovio is available, the Cloud UI renders the optimized MusicXML through `scoreflow_direct_verovio.py` instead of sending it through another layout engine. It sets `breaks=encoded`, reads the system/page directives written by the content-aware optimizer, and converts each Verovio SVG page to vector PDF with CairoSVG. The actual result is then checked by PDF Visual QA. If this direct renderer is bypassed, the UI marks the PDF as preview-only because a fallback renderer may reflow systems.
 
-The renderer supports an optional text-font file configured with `SCOREFLOW_LYRIC_FONT`, a stable MusicXML/Verovio alias configured with `SCOREFLOW_LYRIC_FONT_ALIAS` (default `ScoreFlowLyrics`), and the installed face family used for font discovery with `SCOREFLOW_LYRIC_FONT_FAMILY` (default `Noto Sans Condensed`). The alias is registered with the actual font file before engraving. MusicXML lyric font size remains the primary size setting; Verovio does not apply a second automatic lyric-size override.
+The renderer supports an optional text-font file configured with `SCOREFLOW_LYRIC_FONT` and the installed face family used for font discovery with `SCOREFLOW_LYRIC_FONT_FAMILY` (default `Noto Sans Condensed`). Verovio registers the font file and returns its canonical family name; ScoreFlow rewrites the MusicXML lyric font hints to that exact name before engraving and saves the normalized MusicXML. MusicXML lyric font size remains the primary size setting; Verovio does not apply a second automatic lyric-size override.
 
 ## Renderer và định dạng
 
