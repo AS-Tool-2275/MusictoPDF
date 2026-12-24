@@ -17,6 +17,7 @@ from lyrics_ocr import (
     _is_plausible_vietnamese_syllable,
     _expand_vietnamese_ocr_word,
     _append_lyric,
+    _merge_ocr_candidate_lines,
     _has_unmatched_lyric_between,
 )
 
@@ -87,6 +88,58 @@ class LyricsOcrTests(unittest.TestCase):
         self.assertTrue(_append_lyric(note, unicodedata.normalize("NFD", forms), 1))
         stored = note.xpath("string(./*[local-name()='lyric']/*[local-name()='text'])")
         self.assertEqual(stored, unicodedata.normalize("NFC", forms))
+
+    def test_alternate_ocr_restores_missing_vietnamese_tone_and_shape_marks(self):
+        primary = [{
+            "text": "Em Tieng goi",
+            "confidence": 88.0,
+            "y": 0.50,
+            "top": 480,
+            "bottom": 520,
+            "words": [
+                {"text": "Em", "confidence": 90, "x": 0.20, "y": 0.50, "left": 180, "top": 480, "width": 35, "height": 40},
+                {"text": "Tieng", "confidence": 78, "x": 0.42, "y": 0.50, "left": 360, "top": 480, "width": 90, "height": 40},
+                {"text": "goi", "confidence": 96, "x": 0.66, "y": 0.50, "left": 590, "top": 480, "width": 55, "height": 40},
+            ],
+        }]
+        alternate = [{
+            "text": "Tiếng",
+            "confidence": 65.0,
+            "y": 0.50,
+            "top": 481,
+            "bottom": 519,
+            "words": [
+                {"text": "Tiếng", "confidence": 65, "x": 0.42, "y": 0.50, "left": 361, "top": 481, "width": 88, "height": 38},
+            ],
+        }]
+        merged = _merge_ocr_candidate_lines(primary, alternate, image_height=1000)
+        self.assertEqual(merged[0]["text"], "Em Tiếng goi")
+        self.assertEqual(merged[0]["words"][1]["text"], "Tiếng")
+
+    def test_alternate_ocr_can_restore_a_missing_word_in_an_existing_line(self):
+        primary = [{
+            "text": "Em goi",
+            "confidence": 90.0,
+            "y": 0.50,
+            "top": 480,
+            "bottom": 520,
+            "words": [
+                {"text": "Em", "confidence": 90, "x": 0.20, "y": 0.50, "left": 180, "top": 480, "width": 35, "height": 40},
+                {"text": "goi", "confidence": 90, "x": 0.66, "y": 0.50, "left": 590, "top": 480, "width": 55, "height": 40},
+            ],
+        }]
+        alternate = [{
+            "text": "Tiếng",
+            "confidence": 72.0,
+            "y": 0.50,
+            "top": 481,
+            "bottom": 519,
+            "words": [
+                {"text": "Tiếng", "confidence": 72, "x": 0.42, "y": 0.50, "left": 361, "top": 481, "width": 88, "height": 38},
+            ],
+        }]
+        merged = _merge_ocr_candidate_lines(primary, alternate, image_height=1000)
+        self.assertEqual(merged[0]["text"], "Em Tiếng goi")
 
     def test_vietnamese_syllable_filter_allows_source_punctuation(self):
         for word in ("tiền.", "con,", "Chúa;", "vinh!", "đời…"):

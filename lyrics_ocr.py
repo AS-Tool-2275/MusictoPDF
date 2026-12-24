@@ -82,77 +82,106 @@ def _render_pages(
 
 
 def _ocr_lines(image: Image.Image, language: str = "vie") -> list[dict[str, Any]]:
-    """Read a complete source page once so lyric glyphs are never clipped by lane crops.
+    """Recognize a full page twice so isolated/accented lyric tokens are not lost.
 
-    The caller filters these page-coordinate lines into each staff's lyric lane.
-    This is materially more reliable than OCR-ing a narrow crop: in compact
-    systems, Vietnamese accents and the upper halves of letters can sit above
-    the old crop boundary even though their baselines are below it.
+    PSM 6 provides the main reading order. PSM 11 is a conservative recovery
+    pass for sparse or detached glyph groups. Both passes inspect the complete
+    page, never a crop that could clip Vietnamese tone/shape marks.
     """
     with tempfile.TemporaryDirectory(prefix="scoreflow_lyrics_") as td:
         path = Path(td) / "source-page.png"
         image.convert("RGB").save(path, format="PNG")
-        proc = subprocess.run(
-            ["tesseract", str(path), "stdout", "-l", language, "--psm", "6", "tsv"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-        )
-    if proc.returncode:
-        raise RuntimeError(proc.stderr.strip() or "Tesseract Vietnamese OCR failed.")
-    raw_lines = proc.stdout.splitlines()
-    if not raw_lines:
-        return []
-    header = raw_lines[0].split("\t")
-    positions = {name: index for index, name in enumerate(header)}
-    required = {"level", "block_num", "par_num", "line_num", "left", "top", "width", "height", "conf", "text"}
-    if not required.issubset(positions):
-        raise RuntimeError("Unexpected Tesseract TSV format.")
-    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
-    for raw in raw_lines[1:]:
-        cells = raw.split("\t")
-        if len(cells) < len(header):
-            continue
-        try:
-            if int(cells[positions["level"]]) != 5:
-                continue
-            word = unicodedata.normalize("NFC", cells[positions["text"]].strip())
-            confidence = float(cells[positions["conf"]])
-            left, top = int(cells[positions["left"]]), int(cells[positions["top"]])
-            width, height = int(cells[positions["width"]]), int(cells[positions["height"]])
-        except (ValueError, TypeError, IndexError):
-            continue
-        if not word or confidence < 18 or width <= 0 or height <= 0:
-            continue
-        key = tuple(cells[positions[name]] for name in ("block_num", "par_num", "line_num"))
-        grouped[key].append({
-            "text": word,
-            "confidence": confidence,
-            "x": (left + width / 2) / image.width,
-            "y": (top + height / 2) / image.height,
-            "x_left": left / image.width,
-            "x_right": (left + width) / image.width,
-            "left": left,
-            "top": top,
-            "width": width,
-            "height": height,
-        })
-    output = []
-    for words in grouped.values():
-        words.sort(key=lambda item: item["left"])
-        text = " ".join(item["text"] for item in words).strip()
-        if text:
-            output.append({
-                "text": text,
-                "words": words,
-                "confidence": sum(item["confidence"] for item in words) / len(words),
-                "y": sum(item["y"] for item in words) / len(words),
-                "top": min(item["top"] for item in words),
-                "bottom": max(item["top"] + item["height"] for item in words),
-            })
-    return sorted(output, key=lambda item: (item["y"], item["words"][0]["left"] if item["words"] else 0))
+
+        def run_pass(psm: int):
+            return subprocess.run(
+                ["tesseract", str(path), "stdout", "-l", language, "--psm", str(psm), "tsv"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+
+        def parse_tsv(raw_text: str) -> list[dict[str, Any]]:
+            raw_lines = raw_text.splitlines()
+            if not raw_lines:
+                return []
+            header = raw_lines[0].split("\t")
+            positions = {name: index for index, name in enumerate(header)}
+            required = {
+                "level", "block_num", "par_num", "line_num",
+                "left", "top", "width", "height", "conf", "text",
+            }
+            if not required.issubset(positions):
+                raise RuntimeError("Unexpected Tesseract TSV format.")
+            grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+            for raw in raw_lines[1:]:
+                cells = raw.split("\t")
+                if len(cells) < len(header):
+                    continue
+                try:
+                    if int(cells[positions["level"]]) != 5:
+                        continue
+                    word = unicodedata.normalize("NFC", cells[positions["text"]].strip())
+                    confidence = float(cells[positions["conf"]])
+                    left = int(cells[positions["left"]])
+                    top = int(cells[positions["top"]])
+                    width = int(cells[positions["width"]])
+                    height = int(cells[positions["height"]])
+                except (ValueError, TypeError, IndexError):
+                    continue
+                if not word or confidence < 18 or width <= 0 or height <= 0:
+                    continue
+                key = tuple(
+                    cells[positions[name]]
+                    for name in ("block_num", "par_num", "line_num")
+                )
+                grouped[key].append({
+                    "text": word,
+                    "confidence": confidence,
+                    "x": (left + width / 2) / image.width,
+                    "y": (top + height / 2) / image.height,
+                    "x_left": left / image.width,
+                    "x_right": (left + width) / image.width,
+                    "left": left,
+                    "top": top,
+                    "width": width,
+                    "height": height,
+                })
+            parsed = []
+            for words in grouped.values():
+                words.sort(key=lambda item: item["left"])
+                line_text = " ".join(item["text"] for item in words).strip()
+                if line_text:
+                    parsed.append({
+                        "text": line_text,
+                        "words": words,
+                        "confidence": sum(item["confidence"] for item in words) / len(words),
+                        "y": sum(item["y"] for item in words) / len(words),
+                        "top": min(item["top"] for item in words),
+                        "bottom": max(item["top"] + item["height"] for item in words),
+                    })
+            return sorted(
+                parsed,
+                key=lambda item: (
+                    item["y"],
+                    item["words"][0]["left"] if item["words"] else 0,
+                ),
+            )
+
+        primary_proc = run_pass(6)
+        if primary_proc.returncode:
+            raise RuntimeError(primary_proc.stderr.strip() or "Tesseract Vietnamese OCR failed.")
+        primary = parse_tsv(primary_proc.stdout)
+
+        # PSM 11 is a recovery pass only. A failure here must not invalidate
+        # the full-page PSM 6 recognition.
+        alternate_proc = run_pass(11)
+        if alternate_proc.returncode:
+            return primary
+        alternate = parse_tsv(alternate_proc.stdout)
+
+    return _merge_ocr_candidate_lines(primary, alternate, image_height=image.height)
 
 
 _VIETNAMESE_ONSETS = (
@@ -200,6 +229,134 @@ def _is_plausible_vietnamese_syllable(value: str) -> bool:
             if nucleus in _VIETNAMESE_NUCLEI:
                 return True
     return False
+
+
+def _vietnamese_diacritic_count(value: str) -> int:
+    return sum(
+        1 for character in unicodedata.normalize("NFD", value or "")
+        if unicodedata.category(character) == "Mn"
+    )
+
+
+def _merge_ocr_candidate_lines(
+    primary_lines: list[dict[str, Any]],
+    alternate_lines: list[dict[str, Any]],
+    *,
+    image_height: int,
+) -> list[dict[str, Any]]:
+    """Merge second-pass words only when geometry and Vietnamese text support them."""
+    merged = [
+        {
+            **line,
+            "words": [dict(word) for word in line.get("words", [])],
+        }
+        for line in primary_lines
+    ]
+
+    for alternate_line in alternate_lines:
+        for candidate in alternate_line.get("words", []):
+            token = unicodedata.normalize("NFC", str(candidate.get("text", "")).strip())
+            confidence = float(candidate.get("confidence", 0.0))
+            if confidence < 40.0 or not _is_plausible_vietnamese_syllable(token):
+                continue
+
+            candidate_top = float(candidate.get("top", 0))
+            candidate_bottom = candidate_top + float(candidate.get("height", 0))
+            candidate_left = float(candidate.get("left", 0))
+            candidate_right = candidate_left + float(candidate.get("width", 0))
+            candidate_y = float(candidate.get("y", 0.0))
+            best_overlap: tuple[dict[str, Any], dict[str, Any], float] | None = None
+
+            for line in merged:
+                for existing in line["words"]:
+                    left = float(existing.get("left", 0))
+                    right = left + float(existing.get("width", 0))
+                    top = float(existing.get("top", 0))
+                    bottom = top + float(existing.get("height", 0))
+                    overlap_x = min(right, candidate_right) - max(left, candidate_left)
+                    overlap_y = min(bottom, candidate_bottom) - max(top, candidate_top)
+                    min_width = max(1.0, min(right - left, candidate_right - candidate_left))
+                    min_height = max(1.0, min(bottom - top, candidate_bottom - candidate_top))
+                    score = min(
+                        max(0.0, overlap_x) / min_width,
+                        max(0.0, overlap_y) / min_height,
+                    )
+                    if score >= 0.42 and (best_overlap is None or score > best_overlap[2]):
+                        best_overlap = (line, existing, score)
+
+            if best_overlap is not None:
+                line, existing, _ = best_overlap
+                existing_text = unicodedata.normalize("NFC", existing["text"])
+                same_base = _strip_vietnamese_marks(existing_text) == _strip_vietnamese_marks(token)
+                if (
+                    same_base
+                    and _vietnamese_diacritic_count(token) > _vietnamese_diacritic_count(existing_text)
+                    and confidence >= float(existing.get("confidence", 0.0)) - 30.0
+                ):
+                    # Keep the primary bounding box: the alternate pass supplies
+                    # better Vietnamese glyphs, not a different note alignment.
+                    existing["text"] = token
+                    existing["confidence"] = max(
+                        float(existing.get("confidence", 0.0)), confidence
+                    )
+                continue
+
+            # A PSM 11 token can recover a word wholly missed by PSM 6. Attach it
+            # only to a nearby existing line and only if its x-range is empty.
+            nearest_line = min(
+                merged,
+                key=lambda line: abs(float(line.get("y", 0.0)) - candidate_y),
+                default=None,
+            )
+            if nearest_line is None:
+                continue
+            line_height_ratio = max(
+                0.01,
+                (float(nearest_line.get("bottom", 0)) - float(nearest_line.get("top", 0)))
+                / max(1.0, float(image_height)),
+            )
+            if abs(float(nearest_line.get("y", 0.0)) - candidate_y) > max(
+                0.012, line_height_ratio * 0.75
+            ):
+                continue
+            overlaps_existing = any(
+                min(
+                    float(word.get("left", 0)) + float(word.get("width", 0)),
+                    candidate_right,
+                ) - max(float(word.get("left", 0)), candidate_left)
+                > min(float(word.get("width", 0)), candidate_right - candidate_left) * 0.30
+                for word in nearest_line["words"]
+            )
+            if overlaps_existing:
+                continue
+            existing_left = min(float(word.get("left", 0)) for word in nearest_line["words"])
+            existing_right = max(
+                float(word.get("left", 0)) + float(word.get("width", 0))
+                for word in nearest_line["words"]
+            )
+            # Recover a missed word inside an existing text line, not isolated
+            # chord letters or marks outside the lyric phrase.
+            if candidate_left < existing_left - 6.0 or candidate_right > existing_right + 6.0:
+                continue
+            same_word_present = any(
+                _strip_vietnamese_marks(word["text"]) == _strip_vietnamese_marks(token)
+                for word in nearest_line["words"]
+            )
+            if not same_word_present:
+                nearest_line["words"].append(dict(candidate))
+
+    for line in merged:
+        line["words"].sort(key=lambda word: float(word.get("left", 0)))
+        words = line["words"]
+        line["text"] = " ".join(word["text"] for word in words).strip()
+        if words:
+            line["confidence"] = sum(float(word["confidence"]) for word in words) / len(words)
+            line["y"] = sum(float(word["y"]) for word in words) / len(words)
+            line["top"] = min(float(word["top"]) for word in words)
+            line["bottom"] = max(
+                float(word["top"]) + float(word["height"]) for word in words
+            )
+    return sorted(merged, key=lambda line: (line["y"], line["words"][0]["left"] if line["words"] else 0))
 
 
 def _expand_vietnamese_ocr_word(word: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1023,6 +1180,7 @@ def recover_lyrics_from_source(
         "status": status,
         "ocr_engine": "Tesseract",
         "ocr_language": language,
+        "ocr_segmentation_passes": ["6", "11"],
         "source_pages": len(images),
         "omr_pages": len(pages),
         "title": title,
