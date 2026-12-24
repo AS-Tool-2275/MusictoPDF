@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,7 @@ def build_verovio_options(
     margin_mm: float,
     systems_per_page: int,
     text_font_family: str = "Noto Sans Condensed",
+    lyric_font_size_pt: float = 32.95,
 ) -> dict[str, Any]:
     """Build layout options using a registered Unicode-capable text-font alias."""
     if page_width_mm <= 0 or page_height_mm <= 0:
@@ -63,6 +65,9 @@ def build_verovio_options(
         # present in MusicXML. Use the exact alias registered from the Unicode
         # TTF so accents render consistently in lyrics and directions.
         "fontText": text_font_family,
+        # Verovio uses lyricSize for internal spacing/layout and caps it at 8.
+        # We post-apply the exact physical text size to SVG class=syl nodes.
+        "lyricSize": min(8.0, max(2.0, 4.5 * lyric_font_size_pt / 11.480315)),
         "pageWidth": int(round(page_width_mm * 10)),
         "pageHeight": int(round(page_height_mm * 10)),
         "pageMarginLeft": int(round(margin_mm * 10)),
@@ -186,6 +191,48 @@ def _discover_text_font_file(family: str, configured: str | None = None) -> Path
     )
 
 
+def _apply_lyric_svg_font_size(svg: str, font_size_px: float) -> tuple[str, int]:
+    """Set the exact final size on lyric-only SVG text (Verovio groups it as class=syl)."""
+    root = etree.fromstring(svg.encode("utf-8"))
+    lyric_groups = []
+    for node in root.iter():
+        classes = set((node.get("class") or "").split())
+        if "syl" in classes:
+            lyric_groups.append(node)
+
+    styled_text_nodes = []
+    for group in lyric_groups:
+        candidates = (
+            [group]
+            if _local(group) in {"text", "tspan"}
+            else [
+                child for child in group.iter()
+                if _local(child) in {"text", "tspan"}
+            ]
+        )
+        for text_node in candidates:
+            text_node.set("font-size", f"{font_size_px:.2f}px")
+            style = text_node.get("style")
+            if style:
+                if re.search(r"(?:^|;)\s*font-size\s*:", style):
+                    style = re.sub(
+                        r"(^|;)\s*font-size\s*:[^;]+",
+                        lambda match: f"{match.group(1)}font-size:{font_size_px:.2f}px",
+                        style,
+                    )
+                else:
+                    style = style.rstrip(";") + f";font-size:{font_size_px:.2f}px"
+                text_node.set("style", style)
+            styled_text_nodes.append(text_node)
+
+    if not styled_text_nodes:
+        raise RuntimeError(
+            "Verovio SVG has no text nodes inside class=syl lyric groups; "
+            "refusing to export with an unverified lyric point size."
+        )
+    return etree.tostring(root, encoding="unicode"), len(styled_text_nodes)
+
+
 def render_musicxml_to_pdf(
     input_musicxml: str | Path,
     output_pdf: str | Path,
@@ -232,6 +279,7 @@ def render_musicxml_to_pdf(
         margin_mm=margin_mm,
         systems_per_page=systems_per_page,
         text_font_family=text_font_family,
+        lyric_font_size_pt=lyric_font_size_pt,
     )
     toolkit = verovio.toolkit()
     # Input format is a dedicated Toolkit method, not an Options key.
@@ -385,6 +433,10 @@ def render_musicxml_to_pdf(
         svg = toolkit.renderToSVG(page_number)
         if not isinstance(svg, str) or "<svg" not in svg[:2000]:
             raise RuntimeError(f"Verovio returned invalid SVG for page {page_number}.")
+        target_lyric_svg_px = lyric_font_size_pt * 96.0 / 72.0
+        svg, styled_lyric_text_count = _apply_lyric_svg_font_size(
+            svg, target_lyric_svg_px
+        )
         svg_root = etree.fromstring(svg.encode("utf-8"))
         svg_font_families = sorted({
             family.strip().strip('"')
@@ -448,6 +500,9 @@ def render_musicxml_to_pdf(
             "pdf_page_width_mm": round(actual_width_mm, 2),
             "pdf_page_height_mm": round(actual_height_mm, 2),
             "svg_text_font_families": svg_font_families,
+            "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
+            "lyric_font_size_svg_px": round(target_lyric_svg_px, 2),
+            "lyric_svg_text_nodes_styled": styled_lyric_text_count,
             "matches_target_physical_size": True,
         })
 
@@ -504,6 +559,9 @@ def render_musicxml_to_pdf(
         "lyric_font_size_target_pdf_pt": round(lyric_font_size_pt, 2),
         "lyric_font_size_svg_px": round(lyric_font_size_svg_px, 2),
         "lyric_syllables_styled": len(lyric_syllables),
+        "lyric_svg_text_nodes_styled_total": sum(
+            page["lyric_svg_text_nodes_styled"] for page in page_reports
+        ),
         "svg_text_font_families": sorted({
             family
             for page in page_reports
