@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import streamlit as st
@@ -69,7 +70,7 @@ def _parse_measure_pairs(raw: str) -> list[tuple[str, str]]:
         token = item.strip()
         if not token:
             continue
-        match = re.fullmatch(r"(\\d+)\\s*\\+\\s*(\\d+)", token)
+        match = re.fullmatch(r"(\d+)\s*\+\s*(\d+)", token)
         if not match:
             raise ValueError(f"Cặp ô nhịp không hợp lệ: {token}. Dùng dạng 4+5, 12+13.")
         first, second = match.groups()
@@ -95,6 +96,7 @@ MAX_UPLOAD_BYTES = int(os.environ.get("SCOREFLOW_MAX_UPLOAD_MB", "50")) * 1024 *
 # Keep generated downloads in this browser session. Streamlit reruns the script
 # after normal widget interactions, while TemporaryDirectory is cleaned up.
 DOWNLOADS_KEY = "scoreflow_download_files"
+PROCESS_LOG_KEY = "scoreflow_process_log"
 
 
 def _store_download(files: list[dict], label: str, path: Path, mime: str) -> None:
@@ -108,6 +110,85 @@ def _store_download(files: list[dict], label: str, path: Path, mime: str) -> Non
                 "data": path.read_bytes(),
             }
         )
+
+
+class _ProcessLogProgress:
+    """Drop the visual progress bar while preserving its messages in Process log."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self._lines = lines
+
+    def progress(self, value: float, text: str | None = None) -> None:
+        message = text or f"Progress: {float(value):.0%}"
+        self._lines.append(f"[PROGRESS] {message}")
+
+
+class _ProcessLogStreamlit:
+    """Capture transient Streamlit status/details instead of rendering many run steps."""
+
+    _OUTPUT_METHODS = {
+        "caption", "code", "error", "info", "json", "markdown",
+        "subheader", "success", "text", "title", "warning", "write",
+    }
+
+    def __init__(self, delegate, lines: list[str]) -> None:
+        self._delegate = delegate
+        self._lines = lines
+
+    def _record(self, level: str, value) -> None:
+        if isinstance(value, str):
+            rendered = value
+        else:
+            try:
+                rendered = json.dumps(value, ensure_ascii=False, default=str)
+            except Exception:
+                rendered = repr(value)
+        limit = 12000 if level == "TEXT" else 5000
+        if len(rendered) > limit:
+            rendered = rendered[:limit] + " … [truncated]"
+        self._lines.append(f"[{level}] {rendered}")
+
+    def __getattr__(self, name: str):
+        if name == "spinner":
+            def _spinner(label, *args, **kwargs):
+                self._record("RUN", label)
+                return nullcontext()
+            return _spinner
+
+        if name == "expander":
+            def _expander(label, *args, **kwargs):
+                self._record("DETAIL", label)
+                return nullcontext()
+            return _expander
+
+        if name == "progress":
+            def _progress(value=0.0, text=None, *args, **kwargs):
+                self._record("PROGRESS", text or f"Progress: {float(value):.0%}")
+                return _ProcessLogProgress(self._lines)
+            return _progress
+
+        if name in self._OUTPUT_METHODS:
+            def _output(*args, **kwargs):
+                value = " ".join(str(item) for item in args)
+                if name == "json" and args:
+                    value = args[0]
+                self._record(name.upper(), value)
+                return None
+            return _output
+
+        return getattr(self._delegate, name)
+
+
+@contextmanager
+def _capture_process_ui(lines: list[str]):
+    """Temporarily route Streamlit run-step output into one text log."""
+    global st
+    original_st = st
+    st = _ProcessLogStreamlit(original_st, lines)
+    try:
+        yield
+    finally:
+        st = original_st
 
 _OMR_WRITER_LOCK = __import__("threading").RLock()
 
@@ -159,6 +240,8 @@ def _recognize_with_source_notation(
 st.set_page_config(page_title="ScoreFlow – Sheet Music Studio", page_icon="🎼", layout="wide")
 if DOWNLOADS_KEY not in st.session_state:
     st.session_state[DOWNLOADS_KEY] = []
+if PROCESS_LOG_KEY not in st.session_state:
+    st.session_state[PROCESS_LOG_KEY] = []
 st.title("🎼 ScoreFlow – Sheet Music Studio")
 st.caption("Cloud edition · PDF/ảnh → Score Reader OMR → MusicXML → Verovio → PDF vector")
 st.caption(f"Giới hạn Cloud mặc định: {MAX_UPLOAD_BYTES // (1024 * 1024)} MB tổng upload/lượt · tối đa {MAX_OMR_PAGES} trang OMR mỗi lượt.")
@@ -347,11 +430,7 @@ uploaded = st.file_uploader(
     type=["musicxml", "xml", "mxl", "pdf", "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "gif"],
     accept_multiple_files=True,
 )
-col_a, col_b = st.columns([2, 1])
-with col_a:
-    output_name = st.text_input("Tên file PDF đầu ra", value="score_final")
-with col_b:
-    show_command = st.checkbox("Hiện lệnh xử lý", value=False)
+output_name = st.text_input("Tên file PDF đầu ra", value="score_final")
 
 if uploaded:
     st.write("**Thứ tự file đã chọn**")
@@ -401,1065 +480,1075 @@ run = st.button(
     use_container_width=True,
 )
 
+process_log: list[str] = []
 if run and uploaded:
-    suffixes = [Path(f.name).suffix.lower() for f in uploaded]
-    music_exts = {".musicxml", ".xml", ".mxl"}
-    is_musicxml = len(uploaded) == 1 and suffixes[0] in music_exts
-    is_pdf = len(uploaded) == 1 and suffixes[0] == ".pdf"
-    is_images = all(ext in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"} for ext in suffixes)
-    output_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(output_name).name).strip("._") or "score_final"
+    try:
+        with _capture_process_ui(process_log):
+            suffixes = [Path(f.name).suffix.lower() for f in uploaded]
+            music_exts = {".musicxml", ".xml", ".mxl"}
+            is_musicxml = len(uploaded) == 1 and suffixes[0] in music_exts
+            is_pdf = len(uploaded) == 1 and suffixes[0] == ".pdf"
+            is_images = all(ext in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"} for ext in suffixes)
+            output_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(output_name).name).strip("._") or "score_final"
 
-    if sum(item.size for item in uploaded) > MAX_UPLOAD_BYTES:
-        st.error(f"Tổng dung lượng upload vượt giới hạn Cloud ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB/lượt). Hãy nén hoặc chia nhỏ file.")
-    elif is_images and len(uploaded) > MAX_OMR_PAGES:
-        st.error(f"Bản Cloud giới hạn {MAX_OMR_PAGES} ảnh mỗi lượt OMR. Hãy chia thành nhiều lượt.")
-    elif not (is_musicxml or is_pdf or is_images):
-        st.error("Input không hợp lệ: chọn một PDF, một MusicXML/MXL hoặc nhiều ảnh theo thứ tự.")
-    elif not is_musicxml and not OMR_STATUS.get("available"):
-        st.error("Không thể chạy OMR: Score Reader chưa sẵn sàng. Xem các yêu cầu Python 3.11 và Java 17+ ở sidebar.")
-    elif renderer == "python" and profile == "2026":
-        st.error("Python Vector hiện chỉ hỗ trợ Format 2027/Standard. Dùng Auto hoặc Verovio cho Format 2026.")
-    elif profile == "2026" and renderer == "auto" and not VEROVIO_STATUS.get("available"):
-        st.error("Format 2026 cần Verovio. Kiểm tra requirements.txt và trạng thái Verovio ở sidebar rồi khởi động lại app.")
-    else:
-        with tempfile.TemporaryDirectory(prefix="scoreflow_streamlit_") as td:
-            work = Path(td)
-            input_paths: list[Path] = []
-            for i, item in enumerate(uploaded, 1):
-                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(item.name).name)
-                staged = work / f"{i:02d}_{safe_name}"
-                staged.write_bytes(item.getvalue())
-                input_paths.append(staged)
-
-            out_pdf = work / f"{output_stem}.pdf"
-            musicxml_out = work / f"{output_stem}.musicxml"
-            layout_json = work / f"{output_stem}.layout.json"
-            render_json = work / f"{output_stem}.render_report.json"
-            omr_json = work / f"{output_stem}.omr.json"
-            omr_report = None
-            source_preprocess_report = None
-            source_metadata_report = None
-            source_metadata_apply_report = None
-            global_rest_report = None
-            layout_preserve_report = None
-            spacing_report = None
-            typography_report = None
-            manual_merge_report = None
-            lyrics_report = None
-            section_number_report = None
-            chords_report = None
-            chord_display_report = None
-            source_for_render: Path
-            source_system_count: int | None = None
-            source_systems_per_page: list[int] | None = None
-
-            if is_musicxml:
-                source_for_render = input_paths[0]
+            if sum(item.size for item in uploaded) > MAX_UPLOAD_BYTES:
+                st.error(f"Tổng dung lượng upload vượt giới hạn Cloud ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB/lượt). Hãy nén hoặc chia nhỏ file.")
+            elif is_images and len(uploaded) > MAX_OMR_PAGES:
+                st.error(f"Bản Cloud giới hạn {MAX_OMR_PAGES} ảnh mỗi lượt OMR. Hãy chia thành nhiều lượt.")
+            elif not (is_musicxml or is_pdf or is_images):
+                st.error("Input không hợp lệ: chọn một PDF, một MusicXML/MXL hoặc nhiều ảnh theo thứ tự.")
+            elif not is_musicxml and not OMR_STATUS.get("available"):
+                st.error("Không thể chạy OMR: Score Reader chưa sẵn sàng. Xem các yêu cầu Python 3.11 và Java 17+ ở sidebar.")
+            elif renderer == "python" and profile == "2026":
+                st.error("Python Vector hiện chỉ hỗ trợ Format 2027/Standard. Dùng Auto hoặc Verovio cho Format 2026.")
+            elif profile == "2026" and renderer == "auto" and not VEROVIO_STATUS.get("available"):
+                st.error("Format 2026 cần Verovio. Kiểm tra requirements.txt và trạng thái Verovio ở sidebar rồi khởi động lại app.")
             else:
-                try:
-                    selected_pages = parse_page_selection(pages_text if is_pdf else None)
-                    pages_to_process = None
-                    if is_pdf:
-                        total_pdf_pages = len(PdfReader(str(input_paths[0])).pages)
-                        pages_to_process = selected_pages if selected_pages is not None else list(range(1, total_pdf_pages + 1))
-                        if len(pages_to_process) > MAX_OMR_PAGES:
-                            raise ValueError(
-                                f"PDF có {total_pdf_pages} trang; Cloud giới hạn {MAX_OMR_PAGES} trang OMR mỗi lượt. "
-                                "Hãy nhập ví dụ 1-6 hoặc 7-12 để chọn từng phần."
-                            )
-                        if any(page > total_pdf_pages for page in pages_to_process):
-                            raise ValueError(f"Số trang chọn vượt tổng số {total_pdf_pages} trang của PDF.")
+                with tempfile.TemporaryDirectory(prefix="scoreflow_streamlit_") as td:
+                    work = Path(td)
+                    input_paths: list[Path] = []
+                    for i, item in enumerate(uploaded, 1):
+                        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(item.name).name)
+                        staged = work / f"{i:02d}_{safe_name}"
+                        staged.write_bytes(item.getvalue())
+                        input_paths.append(staged)
 
-                    # Metadata/credits are extracted from every selected source
-                    # page, including pages with no music staff. This is separate
-                    # from lyrics OCR and never feeds the lyric-note aligner.
-                    source_metadata_json = work / f"{output_stem}.source_metadata.json"
-                    try:
-                        with st.spinner("Đang đọc tiêu đề, tác giả và thông tin nguồn ngoài khuông nhạc..."):
-                            source_metadata_report = extract_source_metadata(
-                                input_paths,
-                                source_metadata_json,
-                                selected_pdf_pages=None if is_pdf else pages_to_process,
-                                language="vie+eng",
-                                dpi=300,
-                            )
-                        st.write("**Source Metadata / Credits OCR**")
-                        st.json({
-                            "status": source_metadata_report.get("status"),
-                            "title": source_metadata_report.get("title"),
-                            "composer": source_metadata_report.get("composer"),
-                            "source_url": source_metadata_report.get("source_url"),
-                            "email": source_metadata_report.get("email"),
-                            "channels": source_metadata_report.get("channels"),
-                            "links": source_metadata_report.get("links"),
-                            "copyright_disclaimer": source_metadata_report.get("copyright_disclaimer"),
-                            "credits": source_metadata_report.get("credits"),
-                            "other_text": source_metadata_report.get("other_text"),
-                            "pages_processed": source_metadata_report.get("pages_processed"),
-                            "warnings": source_metadata_report.get("warnings"),
-                        })
-                    except Exception as metadata_exc:
-                        source_metadata_report = {
-                            "engine": "ScoreFlow Source Metadata OCR",
-                            "status": "REVIEW",
-                            "error": f"{type(metadata_exc).__name__}: {metadata_exc}",
-                        }
-                        st.warning(f"Metadata OCR chưa hoàn tất: {type(metadata_exc).__name__}: {metadata_exc}")
+                    out_pdf = work / f"{output_stem}.pdf"
+                    musicxml_out = work / f"{output_stem}.musicxml"
+                    layout_json = work / f"{output_stem}.layout.json"
+                    render_json = work / f"{output_stem}.render_report.json"
+                    omr_json = work / f"{output_stem}.omr.json"
+                    omr_report = None
+                    source_preprocess_report = None
+                    source_metadata_report = None
+                    source_metadata_apply_report = None
+                    global_rest_report = None
+                    layout_preserve_report = None
+                    spacing_report = None
+                    typography_report = None
+                    manual_merge_report = None
+                    lyrics_report = None
+                    section_number_report = None
+                    chords_report = None
+                    chord_display_report = None
+                    source_for_render: Path
+                    source_system_count: int | None = None
+                    source_systems_per_page: list[int] | None = None
 
-                    preprocess_dir = work / "source_preprocessed"
-                    with st.spinner("Đang phân tích khuông và làm sạch riêng bản sao OMR; bản gốc được giữ nguyên..."):
-                        source_preprocess_report = preprocess_inputs_for_omr(
-                            input_paths,
-                            preprocess_dir,
-                            selected_pdf_pages=pages_to_process,
-                            dpi=300,
-                            language="vie+eng",
-                        )
-                    source_systems_per_page = [
-                        int(page.get("staff_systems", 0))
-                        for page in source_preprocess_report.get("pages", [])
-                        if page.get("status") != "SKIPPED"
-                    ]
-                    source_system_count = sum(source_systems_per_page)
-                    if source_system_count <= 0:
-                        raise ValueError("Không phát hiện được hệ thống khuông nhạc trong file nguồn.")
-                    st.info(
-                        f"Source Analyzer: {source_system_count} hệ thống khuông trên "
-                        f"{len(source_systems_per_page)} trang có nhạc. "
-                        f"Đã tạo {source_preprocess_report.get('pages_sent_to_omr', 0)} ảnh OMR; "
-                        "lời ca và ký hiệu hợp âm được mask trên bản sao OMR, còn source gốc được giữ cho OCR riêng."
-                    )
-                    with st.expander("Chi tiết Source Analyzer", expanded=False):
-                        st.json({
-                            "status": source_preprocess_report.get("status"),
-                            "source_staff_systems": source_system_count,
-                            "source_systems_per_page": source_systems_per_page,
-                            "pages": source_preprocess_report.get("pages"),
-                            "principle": source_preprocess_report.get("principle"),
-                        })
-
-                    progress_bar = st.progress(0.0, text="Đang khởi tạo Score Reader OMR...")
-
-                    def update_progress(done: int, total: int, page_number: int) -> None:
-                        ratio = min(1.0, done / max(1, total))
-                        progress_bar.progress(
-                            ratio,
-                            text=f"Đang nhận diện trang sạch {page_number} ({done}/{total})...",
-                        )
-
-                    omr_inputs = [Path(value) for value in source_preprocess_report["omr_input_paths"]]
-                    with st.spinner("Score Reader đang nhận diện nốt trên bản sao đã mask lyric/chord labels; bản nguồn gốc được giữ nguyên..."):
-                        omr_report = _recognize_with_source_notation(
-                            omr_inputs,
-                            musicxml_out,
-                            page_layout=page_layout,
-                            pages=None,
-                            json_output=omr_json,
-                            progress_callback=update_progress,
-                            source_meter=source_meter,
-                            source_key_fifths=source_key_fifths,
-                        )
-                    omr_report["source_meter_override"] = (
-                        list(source_meter) if source_meter is not None else "Score Reader default 4/4"
-                    )
-                    omr_report["source_key_fifths"] = source_key_fifths
-                    omr_report["source_key_label"] = source_key_label
-                    omr_report["source_staff_systems"] = source_system_count
-                    omr_report["source_systems_per_page"] = source_systems_per_page
-                    omr_report["source_preprocessor_status"] = source_preprocess_report.get("status")
-                    progress_bar.progress(1.0, text="OMR hoàn tất. Đang OCR lời trên source gốc...")
-
-                    lyrics_musicxml = work / f"{output_stem}.lyrics.musicxml"
-                    lyric_sources = source_preprocess_report.get("lyric_source_paths", [])
-                    try:
-                        with st.spinner("Đang nhận diện lời tiếng Việt từ source gốc và căn âm tiết theo note..."):
-                            lyrics_report = recover_lyrics_from_source(
-                                lyric_sources,
-                                omr_json,
-                                musicxml_out,
-                                lyrics_musicxml,
-                                selected_pdf_pages=source_preprocess_report.get("lyric_source_pdf_pages"),
-                                language="vie",
-                                dpi=300,
-                            )
-                        if lyrics_musicxml.is_file():
-                            source_for_render = lyrics_musicxml
-                        else:
-                            source_for_render = musicxml_out
-
-                        # Default OMR policy: never pad measures with generated rests.
-                        # Reconcile every boundary rest against source OMR evidence first.
-                        # This step is skipped for uploaded MusicXML because there is no
-                        # independent OMR provenance to justify deleting an event.
-                        if not is_musicxml and omr_json.is_file() and source_for_render.is_file():
-                            global_reconciled_xml = work / f"{output_stem}.omr_rest_reconciled.musicxml"
-                            try:
-                                global_rest_report = reconcile_unbacked_omr_rests(
-                                    source_for_render,
-                                    omr_json,
-                                    global_reconciled_xml,
-                                    partial_measures=allowed_partial_measures,
-                                )
-                                if global_reconciled_xml.is_file() and global_rest_report.get("pitched_event_signature_preserved"):
-                                    source_for_render = global_reconciled_xml
-                                st.write("**Unified OMR Rest Reconciliation – một pass cho toàn bài và ô partial đã chọn**")
-                                st.json(global_rest_report)
-                                removed = global_rest_report.get("summary", {}).get("unsupported_boundary_rests_removed", 0)
-                                partial_removed = global_rest_report.get("summary", {}).get("explicit_partial_boundary_rests_removed", 0)
-                                if removed:
-                                    st.info(
-                                        f"Đã loại {removed} rest đệm biên không có bằng chứng OMR "
-                                        f"({partial_removed} rest thuộc ô partial được cho phép). "
-                                        "Không tạo nốt hoặc rest thay thế; rest nội bộ và rest ẩn được giữ nguyên."
-                                    )
-                                if global_rest_report.get("status") != "PASS":
-                                    st.warning(
-                                        "Có rest không đủ bằng chứng để tự xử lý. Rest đó được giữ nguyên và PDF chỉ là preview."
-                                    )
-                            except Exception as global_rest_exc:
-                                global_rest_report = {
-                                    "engine": "ScoreFlow Global OMR Rest Provenance Reconciliation",
-                                    "status": "REVIEW",
-                                    "error": f"{type(global_rest_exc).__name__}: {global_rest_exc}",
-                                }
-                                st.warning(
-                                    f"Đối chiếu rest toàn bài chưa hoàn tất: "
-                                    f"{type(global_rest_exc).__name__}: {global_rest_exc}"
-                                )
-
-                        st.write("**Lyrics OCR / Note Alignment**")
-                        st.json({
-                            "status": lyrics_report.get("status"),
-                            "title": lyrics_report.get("title"),
-                            "composer": lyrics_report.get("composer"),
-                            "lyric_words_detected": lyrics_report.get("lyric_words_detected"),
-                            "lyric_words_inserted": lyrics_report.get("lyric_words_inserted"),
-                            "alignment_ratio": lyrics_report.get("alignment_ratio"),
-                            "melisma_extenders_added": lyrics_report.get("melisma_extenders_added"),
-                            "sections": lyrics_report.get("sections"),
-                            "unresolved_words": lyrics_report.get("unresolved_words"),
-                            "error": lyrics_report.get("error"),
-                        })
-                        if lyrics_report.get("status") != "PASS":
-                            st.warning(
-                                "Lyrics OCR/Alignment còn vị trí cần soát. Chỉ những âm tiết căn được vào note mới được ghi vào MusicXML; "
-                                "không tự sinh lời cho phần chưa chắc chắn."
-                            )
-                        # The fourth OCR row is the chorus in this workflow. Normalize
-                        # its MusicXML lyric number to row 1 only inside the declared
-                        # chorus measure range, so it starts at the top lyric lane.
-                        chorus_sections = [
-                            section for section in (lyrics_report or {}).get("sections", [])
-                            if str(section.get("section_id", "")).casefold() == "chorus"
-                        ]
-                        if chorus_sections and source_for_render is not None and source_for_render.is_file():
-                            normalized_sections_xml = work / f"{output_stem}.section_lyrics.musicxml"
-                            try:
-                                section_number_report = normalize_section_lyric_numbers(
-                                    source_for_render,
-                                    normalized_sections_xml,
-                                    (lyrics_report or {}).get("sections", []),
-                                    section_id="chorus",
-                                    display_lyric_number="1",
-                                )
-                                if section_number_report.get("status") == "PASS" and normalized_sections_xml.is_file():
-                                    source_for_render = normalized_sections_xml
-                                    for section in (lyrics_report or {}).get("sections", []):
-                                        if str(section.get("section_id", "")).casefold() == "chorus":
-                                            section["source_lyric_number"] = section.get("lyric_number", 4)
-                                            section["lyric_number"] = 1
-                                            section["display_lyric_number"] = 1
-                                    lyrics_report["section_number_normalization"] = section_number_report
-                                    st.write("**Section-aware Lyrics Layout**")
-                                    st.json(section_number_report)
-                                else:
-                                    section_number_report = {
-                                        "engine": "ScoreFlow Section-aware Lyrics Layout",
-                                        "status": "REVIEW",
-                                        "reason": "Chorus lyric rows could not be safely normalized.",
-                                    }
-                                    lyrics_report["section_number_normalization"] = section_number_report
-                                    st.warning("Không thể đưa điệp khúc về dòng lời đầu tiên một cách an toàn.")
-                            except Exception as section_exc:
-                                section_number_report = {
-                                    "engine": "ScoreFlow Section-aware Lyrics Layout",
-                                    "status": "REVIEW",
-                                    "error": f"{type(section_exc).__name__}: {section_exc}",
-                                }
-                                lyrics_report["section_number_normalization"] = section_number_report
-                                st.warning(
-                                    "Chuẩn hóa dòng lời điệp khúc chưa hoàn tất: "
-                                    f"{type(section_exc).__name__}: {section_exc}"
-                                )
-
-                    except Exception as lyric_exc:
-                        lyrics_report = {
-                            "engine": "ScoreFlow Vietnamese Lyrics OCR",
-                            "status": "REVIEW",
-                            "error": f"{type(lyric_exc).__name__}: {lyric_exc}",
-                            "lyric_words_inserted": 0,
-                            "allowed_incomplete_measures": [],
-                            "sections": [],
-                        }
-                        source_for_render = musicxml_out
-                        st.warning(f"Lyrics OCR chưa hoàn tất: {type(lyric_exc).__name__}: {lyric_exc}")
-
-                    # Keep non-lyric metadata in MusicXML identification/miscellaneous
-                    # fields. Do not place titles, links or credits on lyric syllables.
-                    if source_metadata_report and source_metadata_report.get("status") == "PASS":
+                    if is_musicxml:
+                        source_for_render = input_paths[0]
+                    else:
                         try:
-                            metadata_musicxml = work / f"{output_stem}.metadata.musicxml"
-                            source_metadata_apply_report = apply_source_metadata_to_musicxml(
-                                source_for_render,
-                                metadata_musicxml,
-                                source_metadata_report,
-                            )
-                            source_for_render = metadata_musicxml
-                        except Exception as metadata_apply_exc:
-                            st.warning(
-                                "Không gắn được metadata vào MusicXML: "
-                                f"{type(metadata_apply_exc).__name__}: {metadata_apply_exc}"
-                            )
+                            selected_pages = parse_page_selection(pages_text if is_pdf else None)
+                            pages_to_process = None
+                            if is_pdf:
+                                total_pdf_pages = len(PdfReader(str(input_paths[0])).pages)
+                                pages_to_process = selected_pages if selected_pages is not None else list(range(1, total_pdf_pages + 1))
+                                if len(pages_to_process) > MAX_OMR_PAGES:
+                                    raise ValueError(
+                                        f"PDF có {total_pdf_pages} trang; Cloud giới hạn {MAX_OMR_PAGES} trang OMR mỗi lượt. "
+                                        "Hãy nhập ví dụ 1-6 hoặc 7-12 để chọn từng phần."
+                                    )
+                                if any(page > total_pdf_pages for page in pages_to_process):
+                                    raise ValueError(f"Số trang chọn vượt tổng số {total_pdf_pages} trang của PDF.")
 
-                    chords_musicxml = work / f"{output_stem}.chords.musicxml"
-                    chords_json = work / f"{output_stem}.chord_ocr.json"
-                    try:
-                        with st.spinner("Đang OCR hợp âm trên vùng phía trên từng khuông và gắn vào MusicXML..."):
-                            chords_report = recover_chords_from_source(
-                                lyric_sources,
-                                omr_json,
-                                source_for_render,
-                                chords_musicxml,
-                                chords_json,
-                                selected_pdf_pages=source_preprocess_report.get("lyric_source_pdf_pages"),
-                                language="vie+eng",
-                                dpi=300,
-                            )
-                        if chords_musicxml.is_file():
-                            source_for_render = chords_musicxml
-                        st.write("**Chord OCR / Harmony Reconstruction**")
-                        st.json({
-                            "status": chords_report.get("status"),
-                            "chords_detected": chords_report.get("chords_detected"),
-                            "chords_inserted": chords_report.get("chords_inserted"),
-                            "unresolved": chords_report.get("unresolved"),
-                            "error": chords_report.get("error"),
-                        })
-                        if chords_report.get("status") == "REVIEW":
-                            st.warning("Một số hợp âm chưa parse/map chắc chắn. Các mục này được giữ trong Chord OCR report và không tự suy diễn.")
-                    except Exception as chord_exc:
-                        chords_report = {
-                            "engine": "ScoreFlow Chord OCR",
-                            "status": "REVIEW",
-                            "error": f"{type(chord_exc).__name__}: {chord_exc}",
-                            "chords_detected": 0,
-                            "chords_inserted": 0,
-                            "unresolved": [],
-                        }
-                        st.warning(f"Chord OCR chưa hoàn tất: {type(chord_exc).__name__}: {chord_exc}")
+                            # Metadata/credits are extracted from every selected source
+                            # page, including pages with no music staff. This is separate
+                            # from lyrics OCR and never feeds the lyric-note aligner.
+                            source_metadata_json = work / f"{output_stem}.source_metadata.json"
+                            try:
+                                with st.spinner("Đang đọc tiêu đề, tác giả và thông tin nguồn ngoài khuông nhạc..."):
+                                    source_metadata_report = extract_source_metadata(
+                                        input_paths,
+                                        source_metadata_json,
+                                        selected_pdf_pages=None if is_pdf else pages_to_process,
+                                        language="vie+eng",
+                                        dpi=300,
+                                    )
+                                st.write("**Source Metadata / Credits OCR**")
+                                st.json({
+                                    "status": source_metadata_report.get("status"),
+                                    "title": source_metadata_report.get("title"),
+                                    "composer": source_metadata_report.get("composer"),
+                                    "source_url": source_metadata_report.get("source_url"),
+                                    "email": source_metadata_report.get("email"),
+                                    "channels": source_metadata_report.get("channels"),
+                                    "links": source_metadata_report.get("links"),
+                                    "copyright_disclaimer": source_metadata_report.get("copyright_disclaimer"),
+                                    "credits": source_metadata_report.get("credits"),
+                                    "other_text": source_metadata_report.get("other_text"),
+                                    "pages_processed": source_metadata_report.get("pages_processed"),
+                                    "warnings": source_metadata_report.get("warnings"),
+                                })
+                            except Exception as metadata_exc:
+                                source_metadata_report = {
+                                    "engine": "ScoreFlow Source Metadata OCR",
+                                    "status": "REVIEW",
+                                    "error": f"{type(metadata_exc).__name__}: {metadata_exc}",
+                                }
+                                st.warning(f"Metadata OCR chưa hoàn tất: {type(metadata_exc).__name__}: {metadata_exc}")
 
-                    # Explicit manual merges are opt-in. The function is deliberately
-                    # incapable of inserting a note or rest and records an event hash.
-                    if manual_merge_pairs and source_for_render is not None:
-                        manual_merge_xml = work / f"{output_stem}.manual_merge.musicxml"
-                        try:
-                            lyric_sections = (lyrics_report or {}).get("sections", [])
-                            detected_section_starts = [
-                                item.get("start_measure") for item in lyric_sections
-                                if item.get("start_measure") is not None
+                            preprocess_dir = work / "source_preprocessed"
+                            with st.spinner("Đang phân tích khuông và làm sạch riêng bản sao OMR; bản gốc được giữ nguyên..."):
+                                source_preprocess_report = preprocess_inputs_for_omr(
+                                    input_paths,
+                                    preprocess_dir,
+                                    selected_pdf_pages=pages_to_process,
+                                    dpi=300,
+                                    language="vie+eng",
+                                )
+                            source_systems_per_page = [
+                                int(page.get("staff_systems", 0))
+                                for page in source_preprocess_report.get("pages", [])
+                                if page.get("status") != "SKIPPED"
                             ]
-                            manual_merge_report = apply_manual_measure_merges(
-                                source_for_render,
-                                manual_merge_xml,
-                                manual_merge_pairs,
-                                section_start_measures=list(section_start_measures) + detected_section_starts,
-                                allowed_partial_measures=allowed_partial_measures,
+                            source_system_count = sum(source_systems_per_page)
+                            if source_system_count <= 0:
+                                raise ValueError("Không phát hiện được hệ thống khuông nhạc trong file nguồn.")
+                            st.info(
+                                f"Source Analyzer: {source_system_count} hệ thống khuông trên "
+                                f"{len(source_systems_per_page)} trang có nhạc. "
+                                f"Đã tạo {source_preprocess_report.get('pages_sent_to_omr', 0)} ảnh OMR; "
+                                "lời ca và ký hiệu hợp âm được mask trên bản sao OMR, còn source gốc được giữ cho OCR riêng."
                             )
-                            st.write("**Manual Measure Merge – ghép fragment do người dùng chọn**")
-                            st.json(manual_merge_report)
-                            if manual_merge_report.get("summary", {}).get("merged", 0) > 0 and manual_merge_report.get("music_event_hash_preserved"):
-                                source_for_render = manual_merge_xml
-                                st.success("Đã ghép đúng các cặp được chọn; không thêm/xóa nốt hoặc nốt lặng.")
-                            elif manual_merge_report.get("summary", {}).get("rejected", 0):
-                                st.warning("Có cặp không đủ điều kiện ghép; ScoreFlow giữ nguyên các ô đó.")
-                        except Exception as merge_exc:
-                            manual_merge_report = {
-                                "engine": "ScoreFlow Manual Measure Merge",
-                                "status": "REVIEW",
-                                "error": f"{type(merge_exc).__name__}: {merge_exc}",
-                            }
-                            st.warning(f"Ghép ô thủ công chưa hoàn tất: {type(merge_exc).__name__}: {merge_exc}")
+                            with st.expander("Chi tiết Source Analyzer", expanded=False):
+                                st.json({
+                                    "status": source_preprocess_report.get("status"),
+                                    "source_staff_systems": source_system_count,
+                                    "source_systems_per_page": source_systems_per_page,
+                                    "pages": source_preprocess_report.get("pages"),
+                                    "principle": source_preprocess_report.get("principle"),
+                                })
 
-                    st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Metadata OCR, Lyrics OCR, Chord OCR và Layout Preservation đã chạy.")
-                    st.json({k: omr_report.get(k) for k in [
-                        "engine", "engine_version", "pages", "measures", "events",
-                        "lyric_elements", "lyric_text_count", "lyrics_detected",
-                        "timing_review_count", "clef_inferred_count", "duration_fallback_count", "warning_count",
-                        "source_meter_override", "source_key_fifths", "source_staff_systems",
-                    ]})
-                    if omr_report.get("timing_review_measures") or omr_report.get("warnings") or omr_report.get("clef_inferred_count") or omr_report.get("duration_fallback_count"):
-                        st.warning("Score Reader phát hiện các vị trí cần soát lại. Đừng xem MusicXML OMR là bản cuối khi chưa đối chiếu source.")
-                        with st.expander("Chi tiết OMR cần review", expanded=True):
-                            st.json({k: omr_report.get(k) for k in [
-                                "timing_review_measures", "warnings", "review_note"
-                            ]})
-                except Exception as exc:
-                    st.error(f"Source preprocessing / OMR thất bại: {type(exc).__name__}: {exc}")
-                    source_for_render = None
+                            progress_bar = st.progress(0.0, text="Đang khởi tạo Score Reader OMR...")
 
-            # Normalize chord display for every input type. PDF/image runs
-            # have already passed through Chord OCR; uploaded MusicXML must
-            # receive the same Unicode-safe display treatment before layout.
-            if source_for_render is not None:
-                chord_display_xml = work / f"{output_stem}.unicode_chords.musicxml"
-                try:
-                    chord_display_report = normalize_musicxml_chord_display(
-                        source_for_render,
-                        chord_display_xml,
-                    )
-                    if chord_display_xml.is_file():
-                        source_for_render = chord_display_xml
-                    st.write("**Unicode Chord Display – Harmony / Text Reconciliation**")
-                    st.json(chord_display_report)
-                except Exception as chord_display_exc:
-                    chord_display_report = {
-                        "engine": "ScoreFlow Unicode Chord Display",
-                        "status": "REVIEW",
-                        "error": f"{type(chord_display_exc).__name__}: {chord_display_exc}",
-                    }
-                    st.warning(
-                        "Chuẩn hóa cách hiển thị hợp âm chưa hoàn tất: "
-                        f"{type(chord_display_exc).__name__}: {chord_display_exc}"
-                    )
+                            def update_progress(done: int, total: int, page_number: int) -> None:
+                                ratio = min(1.0, done / max(1, total))
+                                progress_bar.progress(
+                                    ratio,
+                                    text=f"Đang nhận diện trang sạch {page_number} ({done}/{total})...",
+                                )
 
-            # Layout and typography are a shared post-OMR stage. Uploaded
-            # MusicXML must not bypass the user's layout/font settings.
-            if source_for_render is not None:
-                target_systems_per_page = (
-                    systems if profile == "standard" else
-                    (8 if profile == "2027" and layout_strategy == "optimized" else
-                     (3 if presentation_mode == "projection" else 4))
-                )
-                # One physical unit across UI, optimizer and PDF: this value
-                # is the actual lyric size in the resulting PDF, measured in pt.
-                base_lyric_size = (
-                    {
-                        "balanced": 32.95,
-                        "arranger": 29.5,
-                        "projection": 36.75,
-                    }[presentation_mode]
-                    if profile == "2027"
-                    else {
-                        "balanced": 14.0,
-                        "arranger": 12.5,
-                        "projection": 16.0,
-                    }[presentation_mode]
-                )
-                target_lyric_size = round(base_lyric_size, 2)
-                try:
-                    required_lyric_text = " ".join(_musicxml_lyric_texts(source_for_render))
-                    resolved_lyric_font_path = _discover_text_font_file(
-                        lyric_font_source_family,
-                        lyric_font.strip() or None,
-                        required_text=required_lyric_text,
-                    )
-                    font_resolution_status = "PASS"
-                    st.caption(f"Unicode lyric font: {resolved_lyric_font_path.name}")
-                except Exception as font_exc:
-                    resolved_lyric_font_path = None
-                    font_resolution_status = "REVIEW"
-                    st.warning(
-                        "Không phân giải được font Unicode cho lời ca: "
-                        f"{type(font_exc).__name__}: {font_exc}"
-                    )
-
-                if profile == "2026":
-                    target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
-                else:
-                    target_page_width_mm, target_page_height_mm, target_margin_mm = 406.4, 228.6, 6.35
-                if profile == "2027":
-                    # Calibrated from the 2027 reference: four systems/page,
-                    # 3 lyric rows, ~33 pt balanced text and ~58 mm system pitch.
-                    if target_systems_per_page <= 3:
-                        target_system_distance_mm = 62.0 if target_lyric_size >= 36.0 else 58.0
-                    elif target_lyric_size >= 32.5:
-                        target_system_distance_mm = 58.0
-                    elif target_lyric_size >= 29.0:
-                        target_system_distance_mm = 52.0
-                    else:
-                        target_system_distance_mm = 46.0
-                else:
-                    target_system_distance_mm = (
-                        56.0 if target_systems_per_page <= 3
-                        else (42.0 if target_lyric_size >= 13.5 else 38.0)
-                    )
-
-                if layout_strategy == "optimized":
-                    optimized_xml = work / f"{output_stem}.spacing_optimized.musicxml"
-                    try:
-                        with st.spinner("Đang tối ưu nốt – lời – hợp âm, cỡ chữ Unicode và ngắt hệ..."):
-                            spacing_report = optimize_musicxml_layout(
-                                source_for_render,
-                                optimized_xml,
-                                omr_json_path=str(omr_json) if (not is_musicxml and omr_json.is_file()) else None,
-                                page_width_mm=target_page_width_mm,
-                                page_height_mm=target_page_height_mm,
-                                margin_mm=target_margin_mm,
-                                systems_per_page=target_systems_per_page,
-                                target_system_count=source_system_count if not is_musicxml else None,
-                                lyric_font_size_pt=target_lyric_size,
-                                lyric_font_family=lyric_font_source_family,
-                                lyric_font_path=str(resolved_lyric_font_path) if resolved_lyric_font_path else None,
-                                auto_fit_lyric_size=(profile == "2027" and layout_strategy == "optimized"),
-                                minimum_lyric_font_size_pt=(base_lyric_size * 0.85),
+                            omr_inputs = [Path(value) for value in source_preprocess_report["omr_input_paths"]]
+                            with st.spinner("Score Reader đang nhận diện nốt trên bản sao đã mask lyric/chord labels; bản nguồn gốc được giữ nguyên..."):
+                                omr_report = _recognize_with_source_notation(
+                                    omr_inputs,
+                                    musicxml_out,
+                                    page_layout=page_layout,
+                                    pages=None,
+                                    json_output=omr_json,
+                                    progress_callback=update_progress,
+                                    source_meter=source_meter,
+                                    source_key_fifths=source_key_fifths,
+                                )
+                            omr_report["source_meter_override"] = (
+                                list(source_meter) if source_meter is not None else "Score Reader default 4/4"
                             )
-                        if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
-                            source_for_render = optimized_xml
-                            target_lyric_size = float(spacing_report.get("lyric_font_size_pt", target_lyric_size))
-                        st.write("**Content-Aware Spacing Optimizer**")
-                        st.json({
-                            "status": spacing_report.get("status"),
-                            "system_starts_1based": spacing_report.get("system_starts_1based"),
-                            "measures_per_system": spacing_report.get("measures_per_system"),
-                            "systems_per_page_actual": spacing_report.get("systems_per_page_actual"),
-                            "lyric_font_family": lyric_font_source_family,
-                            "lyric_font_size_musicxml": spacing_report.get("lyric_font_size_pt"),
-                            "target_systems_per_page": target_systems_per_page,
-                            "page_break_before_systems_1based": spacing_report.get("page_break_before_systems_1based"),
-                            "system_distance_mm": spacing_report.get("system_distance_mm"),
-                            "system_distance_mm_by_system": spacing_report.get("system_distance_mm_by_system"),
-                            "vertical_spacing_mode": spacing_report.get("vertical_spacing_mode"),
-                            "music_content_changed": spacing_report.get("music_content_changed"),
-                        })
-                        if spacing_report.get("status") != "PASS":
-                            st.warning("Optimizer chưa hoàn tất; PDF sẽ không được đánh dấu release-ready.")
-                    except Exception as spacing_exc:
-                        spacing_report = {
-                            "engine": "ScoreFlow Content-Aware Spacing Optimizer",
-                            "status": "REVIEW",
-                            "error": f"{type(spacing_exc).__name__}: {spacing_exc}",
-                        }
-                        st.warning(f"Tối ưu khoảng cách chưa hoàn tất: {type(spacing_exc).__name__}: {spacing_exc}")
-                        # Preserve the source breaks, but do not let a failed
-                        # optimizer silently drop the requested larger Unicode font.
-                        typography_fallback_xml = work / f"{output_stem}.typography_fallback.musicxml"
-                        try:
-                            typography_report = apply_lyric_typography(
-                                source_for_render,
-                                typography_fallback_xml,
-                                page_width_mm=target_page_width_mm,
-                                page_height_mm=target_page_height_mm,
-                                margin_mm=target_margin_mm,
-                                system_distance_mm=target_system_distance_mm,
-                                lyric_font_size_pt=target_lyric_size,
-                                lyric_font_family=lyric_font_source_family,
-                            )
-                            if typography_report.get("status") == "PASS":
-                                source_for_render = typography_fallback_xml
-                        except Exception as typography_exc:
-                            typography_report = {
-                                "engine": "ScoreFlow Lyric Typography Profile",
-                                "status": "REVIEW",
-                                "error": f"{type(typography_exc).__name__}: {typography_exc}",
-                            }
-                else:
-                    # Source strategy preserves source measure/system order and
-                    # uses typography-only processing; it does not silently
-                    # skip the user's font-size selection.
-                    if not is_musicxml and omr_json.is_file():
-                        layout_xml = work / f"{output_stem}.source_layout.musicxml"
-                        try:
-                            layout_preserve_report = preserve_source_system_layout(
-                                source_for_render,
-                                omr_json,
-                                layout_xml,
-                                systems_per_page=target_systems_per_page,
-                            )
-                            if layout_preserve_report.get("status") == "PASS" and layout_xml.is_file():
-                                source_for_render = layout_xml
-                            st.write("**Source System Layout Preservation**")
-                            st.json(layout_preserve_report)
-                        except Exception as layout_exc:
-                            layout_preserve_report = {
-                                "engine": "ScoreFlow Source System Layout Preservation",
-                                "status": "REVIEW",
-                                "error": f"{type(layout_exc).__name__}: {layout_exc}",
-                            }
-                            st.warning(f"Giữ layout nguồn chưa hoàn tất: {type(layout_exc).__name__}: {layout_exc}")
+                            omr_report["source_key_fifths"] = source_key_fifths
+                            omr_report["source_key_label"] = source_key_label
+                            omr_report["source_staff_systems"] = source_system_count
+                            omr_report["source_systems_per_page"] = source_systems_per_page
+                            omr_report["source_preprocessor_status"] = source_preprocess_report.get("status")
+                            progress_bar.progress(1.0, text="OMR hoàn tất. Đang OCR lời trên source gốc...")
 
-                    typography_xml = work / f"{output_stem}.typography.musicxml"
-                    try:
-                        typography_report = apply_lyric_typography(
-                            source_for_render,
-                            typography_xml,
-                            page_width_mm=target_page_width_mm,
-                            page_height_mm=target_page_height_mm,
-                            margin_mm=target_margin_mm,
-                            system_distance_mm=target_system_distance_mm,
-                            lyric_font_size_pt=target_lyric_size,
-                            lyric_font_family=lyric_font_source_family,
-                        )
-                        if typography_report.get("status") == "PASS" and typography_xml.is_file():
-                            source_for_render = typography_xml
-                        st.write("**2027 Unicode Typography Profile**")
-                        st.json(typography_report)
-                    except Exception as typography_exc:
-                        typography_report = {
-                            "engine": "ScoreFlow Lyric Typography Profile",
-                            "status": "REVIEW",
-                            "error": f"{type(typography_exc).__name__}: {typography_exc}",
-                        }
-                        st.warning(f"Áp dụng font/cỡ chữ chưa hoàn tất: {type(typography_exc).__name__}: {typography_exc}")
-
-            qa_report = None
-            qa_json = work / f"{output_stem}.musicxml_qa.json"
-            if source_for_render is not None:
-                qa_xml = work / f"{output_stem}.qa.musicxml"
-                try:
-                    with st.spinner("ScoreFlow đang kiểm tra MusicXML (schema, duration, tie, tuplet)..."):
-                        lyrics_boundaries_trusted = bool(
-                            lyrics_report and lyrics_report.get("status") == "PASS"
-                            and not lyrics_report.get("unresolved_words")
-                        )
-                        detected_partial = (
-                            lyrics_report.get("allowed_incomplete_measures", [])
-                            if lyrics_boundaries_trusted else []
-                        )
-                        detected_section_starts = [
-                            section.get("start_measure")
-                            for section in (lyrics_report.get("sections", []) if lyrics_boundaries_trusted else [])
-                            if section.get("start_measure") is not None
-                        ]
-                        qa_allowed_partial = sorted(
-                            {str(value) for value in allowed_partial_measures}
-                            | {str(value) for value in detected_partial},
-                            key=lambda value: int(value),
-                        )
-                        qa_section_starts = sorted(
-                            {str(value) for value in section_start_measures}
-                            | {str(value) for value in detected_section_starts},
-                            key=lambda value: int(value),
-                        )
-                        qa_report = validate_and_repair_musicxml(
-                            source_for_render,
-                            qa_xml,
-                            qa_json,
-                            allowed_partial_measures=qa_allowed_partial,
-                            section_start_measures=qa_section_starts,
-                            auto_merge_split_measures=(auto_merge_split_measures and not bool(manual_merge_pairs)),
-                            omr_json_path=str(omr_json) if not is_musicxml and omr_json.is_file() else None,
-                            # Preserve the attributes already stored in uploaded MusicXML/MXL.
-                            time_signature_override=source_meter if not is_musicxml else None,
-                            key_fifths_override=source_key_fifths if not is_musicxml else None,
-                        )
-                    source_for_render = qa_xml
-                    summary = qa_report.get("summary", {})
-                    if qa_report.get("timing_analysis"):
-                        st.info(
-                            f"Timing QA: {len(qa_report['timing_analysis'].get('partial_measures', []))} ô partial có chủ ý · "
-                            f"{len(qa_report['timing_analysis'].get('split_measure_merges', []))} cặp đã ghép an toàn · "
-                            "0 nốt lặng được tự chèn."
-                        )
-                    counts = qa_report.get("counts", {})
-                    if qa_report.get("status") == "PASS":
-                        st.success(
-                            f"MusicXML QA: PASS · {summary.get('parts', 0)} part · "
-                            f"{summary.get('measures', 0)} measures · "
-                            f"{summary.get('safe_repairs', 0)} safe repairs."
-                        )
-                    else:
-                        st.warning(
-                            f"MusicXML QA cần review: {counts.get('errors', 0)} lỗi, "
-                            f"{counts.get('warnings', 0)} cảnh báo, "
-                            f"{summary.get('unrepresentable_missing_type', 0)} duration không thể suy ra an toàn."
-                        )
-                    with st.expander("Chi tiết MusicXML QA", expanded=qa_report.get("status") != "PASS"):
-                        st.json({
-                            "summary": summary,
-                            "schema_validation": qa_report.get("schema_validation"),
-                            "independent_parsers": qa_report.get("independent_parsers"),
-                            "counts": counts,
-                            "repairs": qa_report.get("repairs"),
-                            "warnings": qa_report.get("warnings"),
-                            "timing_analysis": qa_report.get("timing_analysis"),
-                        })
-                except Exception as exc:
-                    st.warning(
-                        f"MusicXML QA không hoàn tất ({type(exc).__name__}: {exc}). "
-                        "ScoreFlow giữ nguyên MusicXML nguồn và tiếp tục render; hãy review thủ công."
-                    )
-                    qa_report = None
-
-                direct_verovio = bool(
-                    renderer in {"auto", "verovio"}
-                    and VEROVIO_STATUS.get("available")
-                    and DIRECT_VEROVIO_RENDERER.is_file()
-                )
-                if direct_verovio:
-                    # The direct renderer consumes optimized MusicXML, sets
-                    # breaks=encoded, and exports a copy normalized to the exact
-                    # canonical Unicode font family used by the PDF.
-                    if spacing_report is not None:
-                        layout_json.write_text(
-                            json.dumps(spacing_report, ensure_ascii=False, indent=2),
-                            encoding="utf-8",
-                        )
-                    elif layout_preserve_report is not None:
-                        layout_json.write_text(
-                            json.dumps(layout_preserve_report, ensure_ascii=False, indent=2),
-                            encoding="utf-8",
-                        )
-                    elif typography_report is not None:
-                        layout_json.write_text(
-                            json.dumps(typography_report, ensure_ascii=False, indent=2),
-                            encoding="utf-8",
-                        )
-                    page_width_mm = 210.0 if profile == "2026" else 406.4
-                    page_height_mm = 297.0 if profile == "2026" else 228.6
-                    margin_mm = 10.0 if profile == "2026" else 6.35
-                    cmd = [
-                        sys.executable, str(DIRECT_VEROVIO_RENDERER), str(source_for_render),
-                        "--out", str(out_pdf), "--report", str(render_json),
-                        "--page-width-mm", str(page_width_mm),
-                        "--page-height-mm", str(page_height_mm),
-                        "--margin-mm", str(margin_mm),
-                        "--systems-per-page", str(target_systems_per_page),
-                        "--text-font-family", lyric_font_source_family,
-                        "--normalized-musicxml-out", str(musicxml_out),
-                        "--lyric-font-size-pt", str(target_lyric_size),
-                    ]
-                    if resolved_lyric_font_path is not None:
-                        cmd += ["--text-font-file", str(resolved_lyric_font_path)]
-                else:
-                    cmd = [
-                        sys.executable, str(ENGINE), str(source_for_render),
-                        "--out", str(out_pdf), "--profile", profile, "--renderer", renderer,
-                        "--musicxml-out", str(musicxml_out), "--layout-json", str(layout_json),
-                        "--render-report", str(render_json),
-                    ]
-                if not direct_verovio and resolved_lyric_font_path is not None and renderer in {"auto", "verovio", "python"}:
-                    cmd += ["--lyric-font-file", str(resolved_lyric_font_path)]
-                if not direct_verovio and music_font.strip() and renderer == "python":
-                    cmd += ["--music-font-file", music_font.strip()]
-                if not direct_verovio and profile == "standard":
-                    cmd += ["--systems-per-page", str(systems)]
-
-                with st.spinner("Đang kiểm tra MusicXML và dựng PDF..."):
-                    try:
-                        proc = subprocess.run(
-                            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900
-                        )
-                    except subprocess.TimeoutExpired:
-                        st.error("Quá thời gian xử lý (15 phút). Hãy thử file ít trang hơn hoặc chạy trên máy local.")
-                        proc = None
-
-                if proc is not None:
-                    log_text = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-                    if show_command:
-                        st.code(" ".join(cmd), language="bash")
-                    if log_text:
-                        with st.expander("Process log", expanded=proc.returncode != 0):
-                            st.text(log_text[-20000:])
-                    if proc.returncode != 0:
-                        st.error("Engraving thất bại. Xem Process log để biết nguyên nhân.")
-                    elif not out_pdf.is_file() or out_pdf.stat().st_size < 1000:
-                        st.error("Pipeline trả về thành công nhưng không tìm thấy PDF hợp lệ.")
-                    else:
-                        # Independent visual QA scans the rendered PDF itself, not only
-                        # the renderer's SVG/layout report.
-                        pdf_visual_report = None
-                        if spacing_report and spacing_report.get("status") == "PASS":
-                            expected_system_count = spacing_report.get("system_count")
-                            expected_distribution = spacing_report.get("systems_per_page_actual")
-                        elif layout_preserve_report and layout_preserve_report.get("status") == "PASS":
-                            expected_system_count = layout_preserve_report.get("source_system_count")
-                            page_count = max(1, (expected_system_count + target_systems_per_page - 1) // target_systems_per_page)
-                            base = expected_system_count // page_count
-                            extra = expected_system_count % page_count
-                            expected_distribution = [base + (1 if index < extra else 0) for index in range(page_count)]
-                        elif source_system_count is not None:
-                            expected_system_count = source_system_count
-                            page_count = max(1, (source_system_count + target_systems_per_page - 1) // target_systems_per_page)
-                            base = source_system_count // page_count
-                            extra = source_system_count % page_count
-                            expected_distribution = [base + (1 if index < extra else 0) for index in range(page_count)]
-                        else:
-                            expected_system_count = None
-                            expected_distribution = None
-                        # Always inspect the actual PDF, even for MusicXML-only
-                        # inputs. Missing source-system inventory suppresses only
-                        # the comparison, never text/page geometry QA.
-                        lyric_inventory = _musicxml_lyric_texts(source_for_render)
-                        pdf_visual_report = inspect_pdf_layout(
-                            out_pdf,
-                            expected_system_count=expected_system_count,
-                            expected_systems_per_page=expected_distribution,
-                            lyric_tokens=lyric_inventory,
-                        )
-                        st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
-                        st.json({
-                            "status": pdf_visual_report.get("status"),
-                            "expected_system_count": pdf_visual_report.get("expected_system_count"),
-                            "actual_system_count": pdf_visual_report.get("actual_system_count"),
-                            "expected_systems_per_page": pdf_visual_report.get("expected_systems_per_page"),
-                            "actual_systems_per_page": pdf_visual_report.get("actual_systems_per_page"),
-                            "lyric_tokens_checked": sum(
-                                page.get("text_geometry", {}).get("lyric_tokens_checked", 0)
-                                for page in pdf_visual_report.get("page_details", [])
-                            ),
-                            "warnings": pdf_visual_report.get("warnings"),
-                            "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
-                        })
-                        pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
-                        pdf_visual_json.write_text(
-                            json.dumps(pdf_visual_report, ensure_ascii=False, indent=2),
-                            encoding="utf-8",
-                        )
-
-                        report_data = {}
-                        if render_json.is_file():
+                            lyrics_musicxml = work / f"{output_stem}.lyrics.musicxml"
+                            lyric_sources = source_preprocess_report.get("lyric_source_paths", [])
                             try:
-                                report_data = json.loads(render_json.read_text(encoding="utf-8"))
-                            except Exception:
-                                report_data = {}
+                                with st.spinner("Đang nhận diện lời tiếng Việt từ source gốc và căn âm tiết theo note..."):
+                                    lyrics_report = recover_lyrics_from_source(
+                                        lyric_sources,
+                                        omr_json,
+                                        musicxml_out,
+                                        lyrics_musicxml,
+                                        selected_pdf_pages=source_preprocess_report.get("lyric_source_pdf_pages"),
+                                        language="vie",
+                                        dpi=300,
+                                    )
+                                if lyrics_musicxml.is_file():
+                                    source_for_render = lyrics_musicxml
+                                else:
+                                    source_for_render = musicxml_out
 
-                        release_blockers = []
-                        if report_data.get("status") != "PASS":
-                            release_blockers.append("Renderer chưa PASS.")
-                        if direct_verovio:
-                            if report_data.get("musicxml_counts_preserved") is not True:
-                                release_blockers.append("Renderer chưa chứng minh bảo toàn số lượng sự kiện MusicXML.")
-                            content_verification = report_data.get("pdf_content_verification") or {}
-                            if content_verification.get("status") != "PASS" or content_verification.get("svg_lyrics_complete") is not True:
-                                release_blockers.append("Đối chiếu nội dung lời ca giữa MusicXML và SVG chưa PASS.")
-                        elif report_data.get("music_content_hash_preserved") is False:
-                            release_blockers.append("Renderer fallback báo nội dung âm nhạc đã thay đổi.")
-                        if section_number_report is not None and section_number_report.get("status") != "PASS":
-                            release_blockers.append("Section-aware Lyrics Layout chưa PASS.")
-                        if not is_musicxml:
-                            if source_meter is None:
-                                release_blockers.append(
-                                    "Chưa xác nhận nhịp nguồn; Score Reader 0.2.5 mặc định 4/4."
-                                )
-                            if source_key_fifths is None:
-                                release_blockers.append(
-                                    "Chưa xác nhận hóa biểu nguồn; Score Reader 0.2.5 mặc định 0 dấu."
-                                )
-                            if not lyrics_report or int(lyrics_report.get("lyric_words_inserted", 0)) == 0:
-                                release_blockers.append("Chưa khôi phục được lời ca từ source.")
-                            elif lyrics_report.get("status") != "PASS":
-                                release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
-                        if chords_report is not None and chords_report.get("status") != "PASS":
-                            release_blockers.append("Chord OCR còn hợp âm chưa xác minh hoặc chưa gắn được.")
-                        if chord_display_report is not None and chord_display_report.get("status") != "PASS":
-                            release_blockers.append("Unicode Chord Display chưa PASS.")
-                        if font_resolution_status != "PASS":
-                            release_blockers.append("Không xác nhận được cùng một file font Unicode cho optimizer và renderer.")
-                        if direct_verovio:
-                            if report_data.get("all_pages_match_target_size") is not True:
-                                release_blockers.append("PDF vector chưa xác nhận đúng kích thước trang vật lý theo profile.")
-                            if report_data.get("text_font_family_alias") != lyric_font_source_family:
-                                release_blockers.append("Renderer chưa xác nhận đúng font Unicode đã cấu hình.")
-                            if not report_data.get("registered_font_family"):
-                                release_blockers.append("Font Unicode chưa được đăng ký trong Verovio.")
-                        if qa_report is None or qa_report.get("status") != "PASS":
-                            release_blockers.append("MusicXML QA chưa PASS.")
-                        if global_rest_report is not None and global_rest_report.get("status") != "PASS":
-                            release_blockers.append("Global OMR Rest Provenance Reconciliation chưa PASS.")
-                        if layout_strategy == "source" and (
-                            typography_report is None or typography_report.get("status") != "PASS"
-                        ):
-                            release_blockers.append("Unicode Typography Profile chưa PASS; cỡ chữ mẫu 2027 chưa được xác nhận.")
-                        if spacing_report is not None and spacing_report.get("status") != "PASS":
-                            release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
-                        if spacing_report is not None and layout_strategy == "optimized" and not direct_verovio:
-                            release_blockers.append("PDF chưa dùng Direct Verovio breaks=encoded; renderer fallback có thể tự bố trí lại hệ/trang.")
-                        if manual_merge_report is not None and manual_merge_report.get("status") != "PASS":
-                            release_blockers.append("Manual Measure Merge còn cặp cần review.")
-                        if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
-                            release_blockers.append("Source System Layout Preservation chưa PASS.")
-                        if pdf_visual_report is None or pdf_visual_report.get("status") != "PASS":
-                            release_blockers.append("PDF Visual QA chưa PASS; không chấp nhận bỏ qua kiểm tra trang.")
-                        elif pdf_visual_report.get("text_geometry_status") not in {"PASS", None}:
-                            release_blockers.append("PDF text geometry còn va chạm/khoảng cách chữ cần review.")
-                        if release_blockers:
+                                # Default OMR policy: never pad measures with generated rests.
+                                # Reconcile every boundary rest against source OMR evidence first.
+                                # This step is skipped for uploaded MusicXML because there is no
+                                # independent OMR provenance to justify deleting an event.
+                                if not is_musicxml and omr_json.is_file() and source_for_render.is_file():
+                                    global_reconciled_xml = work / f"{output_stem}.omr_rest_reconciled.musicxml"
+                                    try:
+                                        global_rest_report = reconcile_unbacked_omr_rests(
+                                            source_for_render,
+                                            omr_json,
+                                            global_reconciled_xml,
+                                            partial_measures=allowed_partial_measures,
+                                        )
+                                        if global_reconciled_xml.is_file() and global_rest_report.get("pitched_event_signature_preserved"):
+                                            source_for_render = global_reconciled_xml
+                                        st.write("**Unified OMR Rest Reconciliation – một pass cho toàn bài và ô partial đã chọn**")
+                                        st.json(global_rest_report)
+                                        removed = global_rest_report.get("summary", {}).get("unsupported_boundary_rests_removed", 0)
+                                        partial_removed = global_rest_report.get("summary", {}).get("explicit_partial_boundary_rests_removed", 0)
+                                        if removed:
+                                            st.info(
+                                                f"Đã loại {removed} rest đệm biên không có bằng chứng OMR "
+                                                f"({partial_removed} rest thuộc ô partial được cho phép). "
+                                                "Không tạo nốt hoặc rest thay thế; rest nội bộ và rest ẩn được giữ nguyên."
+                                            )
+                                        if global_rest_report.get("status") != "PASS":
+                                            st.warning(
+                                                "Có rest không đủ bằng chứng để tự xử lý. Rest đó được giữ nguyên và PDF chỉ là preview."
+                                            )
+                                    except Exception as global_rest_exc:
+                                        global_rest_report = {
+                                            "engine": "ScoreFlow Global OMR Rest Provenance Reconciliation",
+                                            "status": "REVIEW",
+                                            "error": f"{type(global_rest_exc).__name__}: {global_rest_exc}",
+                                        }
+                                        st.warning(
+                                            f"Đối chiếu rest toàn bài chưa hoàn tất: "
+                                            f"{type(global_rest_exc).__name__}: {global_rest_exc}"
+                                        )
+
+                                st.write("**Lyrics OCR / Note Alignment**")
+                                st.json({
+                                    "status": lyrics_report.get("status"),
+                                    "title": lyrics_report.get("title"),
+                                    "composer": lyrics_report.get("composer"),
+                                    "lyric_words_detected": lyrics_report.get("lyric_words_detected"),
+                                    "lyric_words_inserted": lyrics_report.get("lyric_words_inserted"),
+                                    "alignment_ratio": lyrics_report.get("alignment_ratio"),
+                                    "melisma_extenders_added": lyrics_report.get("melisma_extenders_added"),
+                                    "sections": lyrics_report.get("sections"),
+                                    "unresolved_words": lyrics_report.get("unresolved_words"),
+                                    "error": lyrics_report.get("error"),
+                                })
+                                if lyrics_report.get("status") != "PASS":
+                                    st.warning(
+                                        "Lyrics OCR/Alignment còn vị trí cần soát. Chỉ những âm tiết căn được vào note mới được ghi vào MusicXML; "
+                                        "không tự sinh lời cho phần chưa chắc chắn."
+                                    )
+                                # The fourth OCR row is the chorus in this workflow. Normalize
+                                # its MusicXML lyric number to row 1 only inside the declared
+                                # chorus measure range, so it starts at the top lyric lane.
+                                chorus_sections = [
+                                    section for section in (lyrics_report or {}).get("sections", [])
+                                    if str(section.get("section_id", "")).casefold() == "chorus"
+                                ]
+                                if chorus_sections and source_for_render is not None and source_for_render.is_file():
+                                    normalized_sections_xml = work / f"{output_stem}.section_lyrics.musicxml"
+                                    try:
+                                        section_number_report = normalize_section_lyric_numbers(
+                                            source_for_render,
+                                            normalized_sections_xml,
+                                            (lyrics_report or {}).get("sections", []),
+                                            section_id="chorus",
+                                            display_lyric_number="1",
+                                        )
+                                        if section_number_report.get("status") == "PASS" and normalized_sections_xml.is_file():
+                                            source_for_render = normalized_sections_xml
+                                            for section in (lyrics_report or {}).get("sections", []):
+                                                if str(section.get("section_id", "")).casefold() == "chorus":
+                                                    section["source_lyric_number"] = section.get("lyric_number", 4)
+                                                    section["lyric_number"] = 1
+                                                    section["display_lyric_number"] = 1
+                                            lyrics_report["section_number_normalization"] = section_number_report
+                                            st.write("**Section-aware Lyrics Layout**")
+                                            st.json(section_number_report)
+                                        else:
+                                            section_number_report = {
+                                                "engine": "ScoreFlow Section-aware Lyrics Layout",
+                                                "status": "REVIEW",
+                                                "reason": "Chorus lyric rows could not be safely normalized.",
+                                            }
+                                            lyrics_report["section_number_normalization"] = section_number_report
+                                            st.warning("Không thể đưa điệp khúc về dòng lời đầu tiên một cách an toàn.")
+                                    except Exception as section_exc:
+                                        section_number_report = {
+                                            "engine": "ScoreFlow Section-aware Lyrics Layout",
+                                            "status": "REVIEW",
+                                            "error": f"{type(section_exc).__name__}: {section_exc}",
+                                        }
+                                        lyrics_report["section_number_normalization"] = section_number_report
+                                        st.warning(
+                                            "Chuẩn hóa dòng lời điệp khúc chưa hoàn tất: "
+                                            f"{type(section_exc).__name__}: {section_exc}"
+                                        )
+
+                            except Exception as lyric_exc:
+                                lyrics_report = {
+                                    "engine": "ScoreFlow Vietnamese Lyrics OCR",
+                                    "status": "REVIEW",
+                                    "error": f"{type(lyric_exc).__name__}: {lyric_exc}",
+                                    "lyric_words_inserted": 0,
+                                    "allowed_incomplete_measures": [],
+                                    "sections": [],
+                                }
+                                source_for_render = musicxml_out
+                                st.warning(f"Lyrics OCR chưa hoàn tất: {type(lyric_exc).__name__}: {lyric_exc}")
+
+                            # Keep non-lyric metadata in MusicXML identification/miscellaneous
+                            # fields. Do not place titles, links or credits on lyric syllables.
+                            if source_metadata_report and source_metadata_report.get("status") == "PASS":
+                                try:
+                                    metadata_musicxml = work / f"{output_stem}.metadata.musicxml"
+                                    source_metadata_apply_report = apply_source_metadata_to_musicxml(
+                                        source_for_render,
+                                        metadata_musicxml,
+                                        source_metadata_report,
+                                    )
+                                    source_for_render = metadata_musicxml
+                                except Exception as metadata_apply_exc:
+                                    st.warning(
+                                        "Không gắn được metadata vào MusicXML: "
+                                        f"{type(metadata_apply_exc).__name__}: {metadata_apply_exc}"
+                                    )
+
+                            chords_musicxml = work / f"{output_stem}.chords.musicxml"
+                            chords_json = work / f"{output_stem}.chord_ocr.json"
+                            try:
+                                with st.spinner("Đang OCR hợp âm trên vùng phía trên từng khuông và gắn vào MusicXML..."):
+                                    chords_report = recover_chords_from_source(
+                                        lyric_sources,
+                                        omr_json,
+                                        source_for_render,
+                                        chords_musicxml,
+                                        chords_json,
+                                        selected_pdf_pages=source_preprocess_report.get("lyric_source_pdf_pages"),
+                                        language="vie+eng",
+                                        dpi=300,
+                                    )
+                                if chords_musicxml.is_file():
+                                    source_for_render = chords_musicxml
+                                st.write("**Chord OCR / Harmony Reconstruction**")
+                                st.json({
+                                    "status": chords_report.get("status"),
+                                    "chords_detected": chords_report.get("chords_detected"),
+                                    "chords_inserted": chords_report.get("chords_inserted"),
+                                    "unresolved": chords_report.get("unresolved"),
+                                    "error": chords_report.get("error"),
+                                })
+                                if chords_report.get("status") == "REVIEW":
+                                    st.warning("Một số hợp âm chưa parse/map chắc chắn. Các mục này được giữ trong Chord OCR report và không tự suy diễn.")
+                            except Exception as chord_exc:
+                                chords_report = {
+                                    "engine": "ScoreFlow Chord OCR",
+                                    "status": "REVIEW",
+                                    "error": f"{type(chord_exc).__name__}: {chord_exc}",
+                                    "chords_detected": 0,
+                                    "chords_inserted": 0,
+                                    "unresolved": [],
+                                }
+                                st.warning(f"Chord OCR chưa hoàn tất: {type(chord_exc).__name__}: {chord_exc}")
+
+                            # Explicit manual merges are opt-in. The function is deliberately
+                            # incapable of inserting a note or rest and records an event hash.
+                            if manual_merge_pairs and source_for_render is not None:
+                                manual_merge_xml = work / f"{output_stem}.manual_merge.musicxml"
+                                try:
+                                    lyric_sections = (lyrics_report or {}).get("sections", [])
+                                    detected_section_starts = [
+                                        item.get("start_measure") for item in lyric_sections
+                                        if item.get("start_measure") is not None
+                                    ]
+                                    manual_merge_report = apply_manual_measure_merges(
+                                        source_for_render,
+                                        manual_merge_xml,
+                                        manual_merge_pairs,
+                                        section_start_measures=list(section_start_measures) + detected_section_starts,
+                                        allowed_partial_measures=allowed_partial_measures,
+                                    )
+                                    st.write("**Manual Measure Merge – ghép fragment do người dùng chọn**")
+                                    st.json(manual_merge_report)
+                                    if manual_merge_report.get("summary", {}).get("merged", 0) > 0 and manual_merge_report.get("music_event_hash_preserved"):
+                                        source_for_render = manual_merge_xml
+                                        st.success("Đã ghép đúng các cặp được chọn; không thêm/xóa nốt hoặc nốt lặng.")
+                                    elif manual_merge_report.get("summary", {}).get("rejected", 0):
+                                        st.warning("Có cặp không đủ điều kiện ghép; ScoreFlow giữ nguyên các ô đó.")
+                                except Exception as merge_exc:
+                                    manual_merge_report = {
+                                        "engine": "ScoreFlow Manual Measure Merge",
+                                        "status": "REVIEW",
+                                        "error": f"{type(merge_exc).__name__}: {merge_exc}",
+                                    }
+                                    st.warning(f"Ghép ô thủ công chưa hoàn tất: {type(merge_exc).__name__}: {merge_exc}")
+
+                            st.success("OMR hoàn tất – đã tạo MusicXML; Source Analyzer, Metadata OCR, Lyrics OCR, Chord OCR và Layout Preservation đã chạy.")
+                            st.json({k: omr_report.get(k) for k in [
+                                "engine", "engine_version", "pages", "measures", "events",
+                                "lyric_elements", "lyric_text_count", "lyrics_detected",
+                                "timing_review_count", "clef_inferred_count", "duration_fallback_count", "warning_count",
+                                "source_meter_override", "source_key_fifths", "source_staff_systems",
+                            ]})
+                            if omr_report.get("timing_review_measures") or omr_report.get("warnings") or omr_report.get("clef_inferred_count") or omr_report.get("duration_fallback_count"):
+                                st.warning("Score Reader phát hiện các vị trí cần soát lại. Đừng xem MusicXML OMR là bản cuối khi chưa đối chiếu source.")
+                                with st.expander("Chi tiết OMR cần review", expanded=True):
+                                    st.json({k: omr_report.get(k) for k in [
+                                        "timing_review_measures", "warnings", "review_note"
+                                    ]})
+                        except Exception as exc:
+                            st.error(f"Source preprocessing / OMR thất bại: {type(exc).__name__}: {exc}")
+                            source_for_render = None
+
+                    # Normalize chord display for every input type. PDF/image runs
+                    # have already passed through Chord OCR; uploaded MusicXML must
+                    # receive the same Unicode-safe display treatment before layout.
+                    if source_for_render is not None:
+                        chord_display_xml = work / f"{output_stem}.unicode_chords.musicxml"
+                        try:
+                            chord_display_report = normalize_musicxml_chord_display(
+                                source_for_render,
+                                chord_display_xml,
+                            )
+                            if chord_display_xml.is_file():
+                                source_for_render = chord_display_xml
+                            st.write("**Unicode Chord Display – Harmony / Text Reconciliation**")
+                            st.json(chord_display_report)
+                        except Exception as chord_display_exc:
+                            chord_display_report = {
+                                "engine": "ScoreFlow Unicode Chord Display",
+                                "status": "REVIEW",
+                                "error": f"{type(chord_display_exc).__name__}: {chord_display_exc}",
+                            }
                             st.warning(
-                                "Đã tạo PDF preview, nhưng CHƯA ĐỦ ĐIỀU KIỆN phát hành chính thức:\n- "
-                                + "\n- ".join(release_blockers)
+                                "Chuẩn hóa cách hiển thị hợp âm chưa hoàn tất: "
+                                f"{type(chord_display_exc).__name__}: {chord_display_exc}"
                             )
-                        else:
-                            st.success("PDF preview đã vượt qua các kiểm tra tự động; vẫn cần người dùng soát bản nhạc với source.")
 
-                        if report_data:
-                            st.json({k: report_data.get(k) for k in [
-                                "renderer", "verovio_version", "pages", "systems", "systems_per_page",
-                                "noteheads", "lyrics", "all_pages_match_target_size", "music_content_hash_preserved", "warnings",
-                            ] if k in report_data})
-                        # Save bytes before TemporaryDirectory is removed. The download
-                        # panel below is rendered on every rerun from Session State.
-                        download_files = []
-                        _store_download(download_files, "⬇️ Tải PDF", out_pdf, "application/pdf")
-                        final_musicxml_path = musicxml_out if musicxml_out.is_file() else (qa_xml if qa_report is not None and qa_xml.is_file() else source_for_render)
-                        _store_download(
-                            download_files,
-                            "Tải MusicXML đã QA",
-                            final_musicxml_path,
-                            "application/vnd.recordare.musicxml+xml",
+                    # Layout and typography are a shared post-OMR stage. Uploaded
+                    # MusicXML must not bypass the user's layout/font settings.
+                    if source_for_render is not None:
+                        target_systems_per_page = (
+                            systems if profile == "standard" else
+                            (8 if profile == "2027" and layout_strategy == "optimized" else
+                             (3 if presentation_mode == "projection" else 4))
                         )
-                        if musicxml_out.is_file() and final_musicxml_path != musicxml_out:
-                            _store_download(
-                                download_files,
-                                "Tải MusicXML OMR gốc",
-                                musicxml_out,
-                                "application/vnd.recordare.musicxml+xml",
-                            )
-                        if not is_musicxml:
-                            _store_download(
-                                download_files,
-                                "Tải OMR recognition JSON",
-                                omr_json,
-                                "application/json",
-                            )
-                        if omr_report:
-                            omr_report_path = work / f"{output_stem}.omr_report.json"
-                            omr_report_path.write_text(
-                                json.dumps(omr_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                            _store_download(
-                                download_files,
-                                "Tải OMR report",
-                                omr_report_path,
-                                "application/json",
-                            )
-                        _store_download(
-                            download_files,
-                            "Tải Layout report",
-                            layout_json,
-                            "application/json",
+                        # One physical unit across UI, optimizer and PDF: this value
+                        # is the actual lyric size in the resulting PDF, measured in pt.
+                        base_lyric_size = (
+                            {
+                                "balanced": 32.95,
+                                "arranger": 29.5,
+                                "projection": 36.75,
+                            }[presentation_mode]
+                            if profile == "2027"
+                            else {
+                                "balanced": 14.0,
+                                "arranger": 12.5,
+                                "projection": 16.0,
+                            }[presentation_mode]
                         )
-                        _store_download(
-                            download_files,
-                            "Tải Render report",
-                            render_json,
-                            "application/json",
+                        target_lyric_size = round(base_lyric_size, 2)
+                        try:
+                            required_lyric_text = " ".join(_musicxml_lyric_texts(source_for_render))
+                            resolved_lyric_font_path = _discover_text_font_file(
+                                lyric_font_source_family,
+                                lyric_font.strip() or None,
+                                required_text=required_lyric_text,
+                            )
+                            font_resolution_status = "PASS"
+                            st.caption(f"Unicode lyric font: {resolved_lyric_font_path.name}")
+                        except Exception as font_exc:
+                            resolved_lyric_font_path = None
+                            font_resolution_status = "REVIEW"
+                            st.warning(
+                                "Không phân giải được font Unicode cho lời ca: "
+                                f"{type(font_exc).__name__}: {font_exc}"
+                            )
+
+                        if profile == "2026":
+                            target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
+                        else:
+                            target_page_width_mm, target_page_height_mm, target_margin_mm = 406.4, 228.6, 6.35
+                        if profile == "2027":
+                            # Calibrated from the 2027 reference: four systems/page,
+                            # 3 lyric rows, ~33 pt balanced text and ~58 mm system pitch.
+                            if target_systems_per_page <= 3:
+                                target_system_distance_mm = 62.0 if target_lyric_size >= 36.0 else 58.0
+                            elif target_lyric_size >= 32.5:
+                                target_system_distance_mm = 58.0
+                            elif target_lyric_size >= 29.0:
+                                target_system_distance_mm = 52.0
+                            else:
+                                target_system_distance_mm = 46.0
+                        else:
+                            target_system_distance_mm = (
+                                56.0 if target_systems_per_page <= 3
+                                else (42.0 if target_lyric_size >= 13.5 else 38.0)
+                            )
+
+                        if layout_strategy == "optimized":
+                            optimized_xml = work / f"{output_stem}.spacing_optimized.musicxml"
+                            try:
+                                with st.spinner("Đang tối ưu nốt – lời – hợp âm, cỡ chữ Unicode và ngắt hệ..."):
+                                    spacing_report = optimize_musicxml_layout(
+                                        source_for_render,
+                                        optimized_xml,
+                                        omr_json_path=str(omr_json) if (not is_musicxml and omr_json.is_file()) else None,
+                                        page_width_mm=target_page_width_mm,
+                                        page_height_mm=target_page_height_mm,
+                                        margin_mm=target_margin_mm,
+                                        systems_per_page=target_systems_per_page,
+                                        target_system_count=source_system_count if not is_musicxml else None,
+                                        lyric_font_size_pt=target_lyric_size,
+                                        lyric_font_family=lyric_font_source_family,
+                                        lyric_font_path=str(resolved_lyric_font_path) if resolved_lyric_font_path else None,
+                                        auto_fit_lyric_size=(profile == "2027" and layout_strategy == "optimized"),
+                                        minimum_lyric_font_size_pt=(base_lyric_size * 0.85),
+                                    )
+                                if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
+                                    source_for_render = optimized_xml
+                                    target_lyric_size = float(spacing_report.get("lyric_font_size_pt", target_lyric_size))
+                                st.write("**Content-Aware Spacing Optimizer**")
+                                st.json({
+                                    "status": spacing_report.get("status"),
+                                    "system_starts_1based": spacing_report.get("system_starts_1based"),
+                                    "measures_per_system": spacing_report.get("measures_per_system"),
+                                    "systems_per_page_actual": spacing_report.get("systems_per_page_actual"),
+                                    "lyric_font_family": lyric_font_source_family,
+                                    "lyric_font_size_musicxml": spacing_report.get("lyric_font_size_pt"),
+                                    "target_systems_per_page": target_systems_per_page,
+                                    "page_break_before_systems_1based": spacing_report.get("page_break_before_systems_1based"),
+                                    "system_distance_mm": spacing_report.get("system_distance_mm"),
+                                    "system_distance_mm_by_system": spacing_report.get("system_distance_mm_by_system"),
+                                    "vertical_spacing_mode": spacing_report.get("vertical_spacing_mode"),
+                                    "music_content_changed": spacing_report.get("music_content_changed"),
+                                })
+                                if spacing_report.get("status") != "PASS":
+                                    st.warning("Optimizer chưa hoàn tất; PDF sẽ không được đánh dấu release-ready.")
+                            except Exception as spacing_exc:
+                                spacing_report = {
+                                    "engine": "ScoreFlow Content-Aware Spacing Optimizer",
+                                    "status": "REVIEW",
+                                    "error": f"{type(spacing_exc).__name__}: {spacing_exc}",
+                                }
+                                st.warning(f"Tối ưu khoảng cách chưa hoàn tất: {type(spacing_exc).__name__}: {spacing_exc}")
+                                # Preserve the source breaks, but do not let a failed
+                                # optimizer silently drop the requested larger Unicode font.
+                                typography_fallback_xml = work / f"{output_stem}.typography_fallback.musicxml"
+                                try:
+                                    typography_report = apply_lyric_typography(
+                                        source_for_render,
+                                        typography_fallback_xml,
+                                        page_width_mm=target_page_width_mm,
+                                        page_height_mm=target_page_height_mm,
+                                        margin_mm=target_margin_mm,
+                                        system_distance_mm=target_system_distance_mm,
+                                        lyric_font_size_pt=target_lyric_size,
+                                        lyric_font_family=lyric_font_source_family,
+                                    )
+                                    if typography_report.get("status") == "PASS":
+                                        source_for_render = typography_fallback_xml
+                                except Exception as typography_exc:
+                                    typography_report = {
+                                        "engine": "ScoreFlow Lyric Typography Profile",
+                                        "status": "REVIEW",
+                                        "error": f"{type(typography_exc).__name__}: {typography_exc}",
+                                    }
+                        else:
+                            # Source strategy preserves source measure/system order and
+                            # uses typography-only processing; it does not silently
+                            # skip the user's font-size selection.
+                            if not is_musicxml and omr_json.is_file():
+                                layout_xml = work / f"{output_stem}.source_layout.musicxml"
+                                try:
+                                    layout_preserve_report = preserve_source_system_layout(
+                                        source_for_render,
+                                        omr_json,
+                                        layout_xml,
+                                        systems_per_page=target_systems_per_page,
+                                    )
+                                    if layout_preserve_report.get("status") == "PASS" and layout_xml.is_file():
+                                        source_for_render = layout_xml
+                                    st.write("**Source System Layout Preservation**")
+                                    st.json(layout_preserve_report)
+                                except Exception as layout_exc:
+                                    layout_preserve_report = {
+                                        "engine": "ScoreFlow Source System Layout Preservation",
+                                        "status": "REVIEW",
+                                        "error": f"{type(layout_exc).__name__}: {layout_exc}",
+                                    }
+                                    st.warning(f"Giữ layout nguồn chưa hoàn tất: {type(layout_exc).__name__}: {layout_exc}")
+
+                            typography_xml = work / f"{output_stem}.typography.musicxml"
+                            try:
+                                typography_report = apply_lyric_typography(
+                                    source_for_render,
+                                    typography_xml,
+                                    page_width_mm=target_page_width_mm,
+                                    page_height_mm=target_page_height_mm,
+                                    margin_mm=target_margin_mm,
+                                    system_distance_mm=target_system_distance_mm,
+                                    lyric_font_size_pt=target_lyric_size,
+                                    lyric_font_family=lyric_font_source_family,
+                                )
+                                if typography_report.get("status") == "PASS" and typography_xml.is_file():
+                                    source_for_render = typography_xml
+                                st.write("**2027 Unicode Typography Profile**")
+                                st.json(typography_report)
+                            except Exception as typography_exc:
+                                typography_report = {
+                                    "engine": "ScoreFlow Lyric Typography Profile",
+                                    "status": "REVIEW",
+                                    "error": f"{type(typography_exc).__name__}: {typography_exc}",
+                                }
+                                st.warning(f"Áp dụng font/cỡ chữ chưa hoàn tất: {type(typography_exc).__name__}: {typography_exc}")
+
+                    qa_report = None
+                    qa_json = work / f"{output_stem}.musicxml_qa.json"
+                    if source_for_render is not None:
+                        qa_xml = work / f"{output_stem}.qa.musicxml"
+                        try:
+                            with st.spinner("ScoreFlow đang kiểm tra MusicXML (schema, duration, tie, tuplet)..."):
+                                lyrics_boundaries_trusted = bool(
+                                    lyrics_report and lyrics_report.get("status") == "PASS"
+                                    and not lyrics_report.get("unresolved_words")
+                                )
+                                detected_partial = (
+                                    lyrics_report.get("allowed_incomplete_measures", [])
+                                    if lyrics_boundaries_trusted else []
+                                )
+                                detected_section_starts = [
+                                    section.get("start_measure")
+                                    for section in (lyrics_report.get("sections", []) if lyrics_boundaries_trusted else [])
+                                    if section.get("start_measure") is not None
+                                ]
+                                qa_allowed_partial = sorted(
+                                    {str(value) for value in allowed_partial_measures}
+                                    | {str(value) for value in detected_partial},
+                                    key=lambda value: int(value),
+                                )
+                                qa_section_starts = sorted(
+                                    {str(value) for value in section_start_measures}
+                                    | {str(value) for value in detected_section_starts},
+                                    key=lambda value: int(value),
+                                )
+                                qa_report = validate_and_repair_musicxml(
+                                    source_for_render,
+                                    qa_xml,
+                                    qa_json,
+                                    allowed_partial_measures=qa_allowed_partial,
+                                    section_start_measures=qa_section_starts,
+                                    auto_merge_split_measures=(auto_merge_split_measures and not bool(manual_merge_pairs)),
+                                    omr_json_path=str(omr_json) if not is_musicxml and omr_json.is_file() else None,
+                                    # Preserve the attributes already stored in uploaded MusicXML/MXL.
+                                    time_signature_override=source_meter if not is_musicxml else None,
+                                    key_fifths_override=source_key_fifths if not is_musicxml else None,
+                                )
+                            source_for_render = qa_xml
+                            summary = qa_report.get("summary", {})
+                            if qa_report.get("timing_analysis"):
+                                st.info(
+                                    f"Timing QA: {len(qa_report['timing_analysis'].get('partial_measures', []))} ô partial có chủ ý · "
+                                    f"{len(qa_report['timing_analysis'].get('split_measure_merges', []))} cặp đã ghép an toàn · "
+                                    "0 nốt lặng được tự chèn."
+                                )
+                            counts = qa_report.get("counts", {})
+                            if qa_report.get("status") == "PASS":
+                                st.success(
+                                    f"MusicXML QA: PASS · {summary.get('parts', 0)} part · "
+                                    f"{summary.get('measures', 0)} measures · "
+                                    f"{summary.get('safe_repairs', 0)} safe repairs."
+                                )
+                            else:
+                                st.warning(
+                                    f"MusicXML QA cần review: {counts.get('errors', 0)} lỗi, "
+                                    f"{counts.get('warnings', 0)} cảnh báo, "
+                                    f"{summary.get('unrepresentable_missing_type', 0)} duration không thể suy ra an toàn."
+                                )
+                            with st.expander("Chi tiết MusicXML QA", expanded=qa_report.get("status") != "PASS"):
+                                st.json({
+                                    "summary": summary,
+                                    "schema_validation": qa_report.get("schema_validation"),
+                                    "independent_parsers": qa_report.get("independent_parsers"),
+                                    "counts": counts,
+                                    "repairs": qa_report.get("repairs"),
+                                    "warnings": qa_report.get("warnings"),
+                                    "timing_analysis": qa_report.get("timing_analysis"),
+                                })
+                        except Exception as exc:
+                            st.warning(
+                                f"MusicXML QA không hoàn tất ({type(exc).__name__}: {exc}). "
+                                "ScoreFlow giữ nguyên MusicXML nguồn và tiếp tục render; hãy review thủ công."
+                            )
+                            qa_report = None
+
+                        direct_verovio = bool(
+                            renderer in {"auto", "verovio"}
+                            and VEROVIO_STATUS.get("available")
+                            and DIRECT_VEROVIO_RENDERER.is_file()
                         )
-                        _store_download(
-                            download_files,
-                            "Tải MusicXML QA report",
-                            qa_json,
-                            "application/json",
-                        )
-                        if chords_report is not None and chords_json.is_file():
-                            _store_download(
-                                download_files,
-                                "Tải Chord OCR report",
-                                chords_json,
-                                "application/json",
-                            )
-                        if chord_display_report is not None:
-                            chord_display_json = work / f"{output_stem}.unicode_chords.json"
-                            chord_display_json.write_text(
-                                json.dumps(chord_display_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                            _store_download(
-                                download_files,
-                                "Tải Unicode Chord Display report",
-                                chord_display_json,
-                                "application/json",
-                            )
-                        if manual_merge_report is not None:
-                            manual_merge_json = work / f"{output_stem}.manual_merge.json"
-                            manual_merge_json.write_text(json.dumps(manual_merge_report, ensure_ascii=False, indent=2), encoding="utf-8")
-                            _store_download(download_files, "Tải Manual Measure Merge report", manual_merge_json, "application/json")
-                        if typography_report is not None:
-                            typography_json = work / f"{output_stem}.typography_profile.json"
-                            typography_json.write_text(
-                                json.dumps(typography_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                            _store_download(
-                                download_files,
-                                "Tải Unicode Typography Profile report",
-                                typography_json,
-                                "application/json",
-                            )
-                        if spacing_report is not None:
-                            spacing_json = work / f"{output_stem}.spacing_optimizer.json"
-                            spacing_json.write_text(json.dumps(spacing_report, ensure_ascii=False, indent=2), encoding="utf-8")
-                            _store_download(download_files, "Tải Content-Aware Spacing report", spacing_json, "application/json")
-                        if layout_preserve_report is not None:
-                            layout_preserve_json = work / f"{output_stem}.layout_preserve.json"
-                            layout_preserve_json.write_text(
-                                json.dumps(layout_preserve_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                            _store_download(
-                                download_files,
-                                "Tải Source System Layout report",
-                                layout_preserve_json,
-                                "application/json",
-                            )
-                        if global_rest_report is not None:
-                            global_rest_json = work / f"{output_stem}.global_rest_reconcile.json"
-                            global_rest_json.write_text(
-                                json.dumps(global_rest_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                            _store_download(
-                                download_files,
-                                "Tải Global OMR Rest Reconciliation report",
-                                global_rest_json,
-                                "application/json",
-                            )
-                        if source_metadata_report:
-                            if not source_metadata_json.is_file():
-                                source_metadata_json.write_text(
-                                    json.dumps(source_metadata_report, ensure_ascii=False, indent=2),
+                        if direct_verovio:
+                            # The direct renderer consumes optimized MusicXML, sets
+                            # breaks=encoded, and exports a copy normalized to the exact
+                            # canonical Unicode font family used by the PDF.
+                            if spacing_report is not None:
+                                layout_json.write_text(
+                                    json.dumps(spacing_report, ensure_ascii=False, indent=2),
                                     encoding="utf-8",
                                 )
-                            _store_download(
-                                download_files,
-                                "Tải Source Metadata / Credits report",
-                                source_metadata_json,
-                                "application/json",
-                            )
-                        if source_preprocess_report:
-                            source_preprocess_json = work / f"{output_stem}.source_preprocess.json"
-                            source_preprocess_json.write_text(
-                                json.dumps(source_preprocess_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                            _store_download(
-                                download_files,
-                                "Tải Source Analyzer report",
-                                source_preprocess_json,
-                                "application/json",
-                            )
-                        if lyrics_report:
-                            lyrics_json = work / f"{output_stem}.lyrics_ocr.json"
-                            lyrics_json.write_text(
-                                json.dumps(lyrics_report, ensure_ascii=False, indent=2),
-                                encoding="utf-8",
-                            )
-                            _store_download(
-                                download_files,
-                                "Tải Lyrics OCR / Alignment report",
-                                lyrics_json,
-                                "application/json",
-                            )
-                        _store_download(
-                            download_files,
-                            "Tải PDF Visual QA report",
-                            pdf_visual_json,
-                            "application/json",
-                        )
-                        st.session_state[DOWNLOADS_KEY] = download_files
-                        st.info(
-                            f"Đã lưu {len(download_files)} file đầu ra trong phiên làm việc hiện tại. "
-                            "Bạn có thể tải từng file mà không cần chạy OMR lại."
-                        )
+                            elif layout_preserve_report is not None:
+                                layout_json.write_text(
+                                    json.dumps(layout_preserve_report, ensure_ascii=False, indent=2),
+                                    encoding="utf-8",
+                                )
+                            elif typography_report is not None:
+                                layout_json.write_text(
+                                    json.dumps(typography_report, ensure_ascii=False, indent=2),
+                                    encoding="utf-8",
+                                )
+                            page_width_mm = 210.0 if profile == "2026" else 406.4
+                            page_height_mm = 297.0 if profile == "2026" else 228.6
+                            margin_mm = 10.0 if profile == "2026" else 6.35
+                            cmd = [
+                                sys.executable, str(DIRECT_VEROVIO_RENDERER), str(source_for_render),
+                                "--out", str(out_pdf), "--report", str(render_json),
+                                "--page-width-mm", str(page_width_mm),
+                                "--page-height-mm", str(page_height_mm),
+                                "--margin-mm", str(margin_mm),
+                                "--systems-per-page", str(target_systems_per_page),
+                                "--text-font-family", lyric_font_source_family,
+                                "--normalized-musicxml-out", str(musicxml_out),
+                                "--lyric-font-size-pt", str(target_lyric_size),
+                            ]
+                            if resolved_lyric_font_path is not None:
+                                cmd += ["--text-font-file", str(resolved_lyric_font_path)]
+                        else:
+                            cmd = [
+                                sys.executable, str(ENGINE), str(source_for_render),
+                                "--out", str(out_pdf), "--profile", profile, "--renderer", renderer,
+                                "--musicxml-out", str(musicxml_out), "--layout-json", str(layout_json),
+                                "--render-report", str(render_json),
+                            ]
+                        if not direct_verovio and resolved_lyric_font_path is not None and renderer in {"auto", "verovio", "python"}:
+                            cmd += ["--lyric-font-file", str(resolved_lyric_font_path)]
+                        if not direct_verovio and music_font.strip() and renderer == "python":
+                            cmd += ["--music-font-file", music_font.strip()]
+                        if not direct_verovio and profile == "standard":
+                            cmd += ["--systems-per-page", str(systems)]
+
+                        with st.spinner("Đang kiểm tra MusicXML và dựng PDF..."):
+                            try:
+                                proc = subprocess.run(
+                                    cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900
+                                )
+                            except subprocess.TimeoutExpired:
+                                st.error("Quá thời gian xử lý (15 phút). Hãy thử file ít trang hơn hoặc chạy trên máy local.")
+                                proc = None
+
+                        if proc is not None:
+                            log_text = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+                            if log_text:
+                                with st.expander("Process log", expanded=proc.returncode != 0):
+                                    st.text(log_text[-20000:])
+                            if proc.returncode != 0:
+                                st.error("Engraving thất bại. Xem Process log để biết nguyên nhân.")
+                            elif not out_pdf.is_file() or out_pdf.stat().st_size < 1000:
+                                st.error("Pipeline trả về thành công nhưng không tìm thấy PDF hợp lệ.")
+                            else:
+                                # Independent visual QA scans the rendered PDF itself, not only
+                                # the renderer's SVG/layout report.
+                                pdf_visual_report = None
+                                if spacing_report and spacing_report.get("status") == "PASS":
+                                    expected_system_count = spacing_report.get("system_count")
+                                    expected_distribution = spacing_report.get("systems_per_page_actual")
+                                elif layout_preserve_report and layout_preserve_report.get("status") == "PASS":
+                                    expected_system_count = layout_preserve_report.get("source_system_count")
+                                    page_count = max(1, (expected_system_count + target_systems_per_page - 1) // target_systems_per_page)
+                                    base = expected_system_count // page_count
+                                    extra = expected_system_count % page_count
+                                    expected_distribution = [base + (1 if index < extra else 0) for index in range(page_count)]
+                                elif source_system_count is not None:
+                                    expected_system_count = source_system_count
+                                    page_count = max(1, (source_system_count + target_systems_per_page - 1) // target_systems_per_page)
+                                    base = source_system_count // page_count
+                                    extra = source_system_count % page_count
+                                    expected_distribution = [base + (1 if index < extra else 0) for index in range(page_count)]
+                                else:
+                                    expected_system_count = None
+                                    expected_distribution = None
+                                # Always inspect the actual PDF, even for MusicXML-only
+                                # inputs. Missing source-system inventory suppresses only
+                                # the comparison, never text/page geometry QA.
+                                lyric_inventory = _musicxml_lyric_texts(source_for_render)
+                                pdf_visual_report = inspect_pdf_layout(
+                                    out_pdf,
+                                    expected_system_count=expected_system_count,
+                                    expected_systems_per_page=expected_distribution,
+                                    lyric_tokens=lyric_inventory,
+                                )
+                                st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
+                                st.json({
+                                    "status": pdf_visual_report.get("status"),
+                                    "expected_system_count": pdf_visual_report.get("expected_system_count"),
+                                    "actual_system_count": pdf_visual_report.get("actual_system_count"),
+                                    "expected_systems_per_page": pdf_visual_report.get("expected_systems_per_page"),
+                                    "actual_systems_per_page": pdf_visual_report.get("actual_systems_per_page"),
+                                    "lyric_tokens_checked": sum(
+                                        page.get("text_geometry", {}).get("lyric_tokens_checked", 0)
+                                        for page in pdf_visual_report.get("page_details", [])
+                                    ),
+                                    "warnings": pdf_visual_report.get("warnings"),
+                                    "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
+                                })
+                                pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
+                                pdf_visual_json.write_text(
+                                    json.dumps(pdf_visual_report, ensure_ascii=False, indent=2),
+                                    encoding="utf-8",
+                                )
+
+                                report_data = {}
+                                if render_json.is_file():
+                                    try:
+                                        report_data = json.loads(render_json.read_text(encoding="utf-8"))
+                                    except Exception:
+                                        report_data = {}
+
+                                release_blockers = []
+                                if report_data.get("status") != "PASS":
+                                    release_blockers.append("Renderer chưa PASS.")
+                                if direct_verovio:
+                                    if report_data.get("musicxml_counts_preserved") is not True:
+                                        release_blockers.append("Renderer chưa chứng minh bảo toàn số lượng sự kiện MusicXML.")
+                                    content_verification = report_data.get("pdf_content_verification") or {}
+                                    if content_verification.get("status") != "PASS" or content_verification.get("svg_lyrics_complete") is not True:
+                                        release_blockers.append("Đối chiếu nội dung lời ca giữa MusicXML và SVG chưa PASS.")
+                                elif report_data.get("music_content_hash_preserved") is False:
+                                    release_blockers.append("Renderer fallback báo nội dung âm nhạc đã thay đổi.")
+                                if section_number_report is not None and section_number_report.get("status") != "PASS":
+                                    release_blockers.append("Section-aware Lyrics Layout chưa PASS.")
+                                if not is_musicxml:
+                                    if source_meter is None:
+                                        release_blockers.append(
+                                            "Chưa xác nhận nhịp nguồn; Score Reader 0.2.5 mặc định 4/4."
+                                        )
+                                    if source_key_fifths is None:
+                                        release_blockers.append(
+                                            "Chưa xác nhận hóa biểu nguồn; Score Reader 0.2.5 mặc định 0 dấu."
+                                        )
+                                    if not lyrics_report or int(lyrics_report.get("lyric_words_inserted", 0)) == 0:
+                                        release_blockers.append("Chưa khôi phục được lời ca từ source.")
+                                    elif lyrics_report.get("status") != "PASS":
+                                        release_blockers.append("Lyrics OCR/Alignment còn từ hoặc dòng cần review.")
+                                if chords_report is not None and chords_report.get("status") != "PASS":
+                                    release_blockers.append("Chord OCR còn hợp âm chưa xác minh hoặc chưa gắn được.")
+                                if chord_display_report is not None and chord_display_report.get("status") != "PASS":
+                                    release_blockers.append("Unicode Chord Display chưa PASS.")
+                                if font_resolution_status != "PASS":
+                                    release_blockers.append("Không xác nhận được cùng một file font Unicode cho optimizer và renderer.")
+                                if direct_verovio:
+                                    if report_data.get("all_pages_match_target_size") is not True:
+                                        release_blockers.append("PDF vector chưa xác nhận đúng kích thước trang vật lý theo profile.")
+                                    if report_data.get("text_font_family_alias") != lyric_font_source_family:
+                                        release_blockers.append("Renderer chưa xác nhận đúng font Unicode đã cấu hình.")
+                                    if not report_data.get("registered_font_family"):
+                                        release_blockers.append("Font Unicode chưa được đăng ký trong Verovio.")
+                                if qa_report is None or qa_report.get("status") != "PASS":
+                                    release_blockers.append("MusicXML QA chưa PASS.")
+                                if global_rest_report is not None and global_rest_report.get("status") != "PASS":
+                                    release_blockers.append("Global OMR Rest Provenance Reconciliation chưa PASS.")
+                                if layout_strategy == "source" and (
+                                    typography_report is None or typography_report.get("status") != "PASS"
+                                ):
+                                    release_blockers.append("Unicode Typography Profile chưa PASS; cỡ chữ mẫu 2027 chưa được xác nhận.")
+                                if spacing_report is not None and spacing_report.get("status") != "PASS":
+                                    release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
+                                if spacing_report is not None and layout_strategy == "optimized" and not direct_verovio:
+                                    release_blockers.append("PDF chưa dùng Direct Verovio breaks=encoded; renderer fallback có thể tự bố trí lại hệ/trang.")
+                                if manual_merge_report is not None and manual_merge_report.get("status") != "PASS":
+                                    release_blockers.append("Manual Measure Merge còn cặp cần review.")
+                                if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
+                                    release_blockers.append("Source System Layout Preservation chưa PASS.")
+                                if pdf_visual_report is None or pdf_visual_report.get("status") != "PASS":
+                                    release_blockers.append("PDF Visual QA chưa PASS; không chấp nhận bỏ qua kiểm tra trang.")
+                                elif pdf_visual_report.get("text_geometry_status") not in {"PASS", None}:
+                                    release_blockers.append("PDF text geometry còn va chạm/khoảng cách chữ cần review.")
+                                if release_blockers:
+                                    st.warning(
+                                        "Đã tạo PDF preview, nhưng CHƯA ĐỦ ĐIỀU KIỆN phát hành chính thức:\n- "
+                                        + "\n- ".join(release_blockers)
+                                    )
+                                else:
+                                    st.success("PDF preview đã vượt qua các kiểm tra tự động; vẫn cần người dùng soát bản nhạc với source.")
+
+                                if report_data:
+                                    st.json({k: report_data.get(k) for k in [
+                                        "renderer", "verovio_version", "pages", "systems", "systems_per_page",
+                                        "noteheads", "lyrics", "all_pages_match_target_size", "music_content_hash_preserved", "warnings",
+                                    ] if k in report_data})
+                                # Save bytes before TemporaryDirectory is removed. The download
+                                # panel below is rendered on every rerun from Session State.
+                                download_files = []
+                                _store_download(download_files, "⬇️ Tải PDF", out_pdf, "application/pdf")
+                                final_musicxml_path = musicxml_out if musicxml_out.is_file() else (qa_xml if qa_report is not None and qa_xml.is_file() else source_for_render)
+                                _store_download(
+                                    download_files,
+                                    "Tải MusicXML đã QA",
+                                    final_musicxml_path,
+                                    "application/vnd.recordare.musicxml+xml",
+                                )
+                                if musicxml_out.is_file() and final_musicxml_path != musicxml_out:
+                                    _store_download(
+                                        download_files,
+                                        "Tải MusicXML OMR gốc",
+                                        musicxml_out,
+                                        "application/vnd.recordare.musicxml+xml",
+                                    )
+                                if not is_musicxml:
+                                    _store_download(
+                                        download_files,
+                                        "Tải OMR recognition JSON",
+                                        omr_json,
+                                        "application/json",
+                                    )
+                                if omr_report:
+                                    omr_report_path = work / f"{output_stem}.omr_report.json"
+                                    omr_report_path.write_text(
+                                        json.dumps(omr_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    _store_download(
+                                        download_files,
+                                        "Tải OMR report",
+                                        omr_report_path,
+                                        "application/json",
+                                    )
+                                _store_download(
+                                    download_files,
+                                    "Tải Layout report",
+                                    layout_json,
+                                    "application/json",
+                                )
+                                _store_download(
+                                    download_files,
+                                    "Tải Render report",
+                                    render_json,
+                                    "application/json",
+                                )
+                                _store_download(
+                                    download_files,
+                                    "Tải MusicXML QA report",
+                                    qa_json,
+                                    "application/json",
+                                )
+                                if chords_report is not None and chords_json.is_file():
+                                    _store_download(
+                                        download_files,
+                                        "Tải Chord OCR report",
+                                        chords_json,
+                                        "application/json",
+                                    )
+                                if chord_display_report is not None:
+                                    chord_display_json = work / f"{output_stem}.unicode_chords.json"
+                                    chord_display_json.write_text(
+                                        json.dumps(chord_display_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    _store_download(
+                                        download_files,
+                                        "Tải Unicode Chord Display report",
+                                        chord_display_json,
+                                        "application/json",
+                                    )
+                                if manual_merge_report is not None:
+                                    manual_merge_json = work / f"{output_stem}.manual_merge.json"
+                                    manual_merge_json.write_text(json.dumps(manual_merge_report, ensure_ascii=False, indent=2), encoding="utf-8")
+                                    _store_download(download_files, "Tải Manual Measure Merge report", manual_merge_json, "application/json")
+                                if typography_report is not None:
+                                    typography_json = work / f"{output_stem}.typography_profile.json"
+                                    typography_json.write_text(
+                                        json.dumps(typography_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    _store_download(
+                                        download_files,
+                                        "Tải Unicode Typography Profile report",
+                                        typography_json,
+                                        "application/json",
+                                    )
+                                if spacing_report is not None:
+                                    spacing_json = work / f"{output_stem}.spacing_optimizer.json"
+                                    spacing_json.write_text(json.dumps(spacing_report, ensure_ascii=False, indent=2), encoding="utf-8")
+                                    _store_download(download_files, "Tải Content-Aware Spacing report", spacing_json, "application/json")
+                                if layout_preserve_report is not None:
+                                    layout_preserve_json = work / f"{output_stem}.layout_preserve.json"
+                                    layout_preserve_json.write_text(
+                                        json.dumps(layout_preserve_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    _store_download(
+                                        download_files,
+                                        "Tải Source System Layout report",
+                                        layout_preserve_json,
+                                        "application/json",
+                                    )
+                                if global_rest_report is not None:
+                                    global_rest_json = work / f"{output_stem}.global_rest_reconcile.json"
+                                    global_rest_json.write_text(
+                                        json.dumps(global_rest_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    _store_download(
+                                        download_files,
+                                        "Tải Global OMR Rest Reconciliation report",
+                                        global_rest_json,
+                                        "application/json",
+                                    )
+                                if source_metadata_report:
+                                    if not source_metadata_json.is_file():
+                                        source_metadata_json.write_text(
+                                            json.dumps(source_metadata_report, ensure_ascii=False, indent=2),
+                                            encoding="utf-8",
+                                        )
+                                    _store_download(
+                                        download_files,
+                                        "Tải Source Metadata / Credits report",
+                                        source_metadata_json,
+                                        "application/json",
+                                    )
+                                if source_preprocess_report:
+                                    source_preprocess_json = work / f"{output_stem}.source_preprocess.json"
+                                    source_preprocess_json.write_text(
+                                        json.dumps(source_preprocess_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    _store_download(
+                                        download_files,
+                                        "Tải Source Analyzer report",
+                                        source_preprocess_json,
+                                        "application/json",
+                                    )
+                                if lyrics_report:
+                                    lyrics_json = work / f"{output_stem}.lyrics_ocr.json"
+                                    lyrics_json.write_text(
+                                        json.dumps(lyrics_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    _store_download(
+                                        download_files,
+                                        "Tải Lyrics OCR / Alignment report",
+                                        lyrics_json,
+                                        "application/json",
+                                    )
+                                _store_download(
+                                    download_files,
+                                    "Tải PDF Visual QA report",
+                                    pdf_visual_json,
+                                    "application/json",
+                                )
+                                st.session_state[DOWNLOADS_KEY] = download_files
+                                st.info(
+                                    f"Đã lưu {len(download_files)} file đầu ra trong phiên làm việc hiện tại. "
+                                    "Bạn có thể tải từng file mà không cần chạy OMR lại."
+                                )
+
+    except Exception as process_exc:
+        process_log.append(f"[FATAL] {type(process_exc).__name__}: {process_exc}")
+    st.session_state[PROCESS_LOG_KEY] = process_log
+
+stored_process_log = st.session_state.get(PROCESS_LOG_KEY, [])
+if stored_process_log:
+    with st.expander("Process log", expanded=True):
+        st.text("\n".join(stored_process_log)[-40000:])
 
 saved_downloads = st.session_state.get(DOWNLOADS_KEY, [])
 if saved_downloads:
