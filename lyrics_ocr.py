@@ -332,7 +332,7 @@ def _lyric_lanes_for_systems(
             for next_index in range(index + 1, len(systems))
             for band in grouped[next_index]
         ]
-        crop_top = int(round(staff_bottom + 2.75 * spacing))
+        crop_top = int(round(staff_bottom + 1.5 * spacing))
         if next_bands:
             next_staff_top = min(next_bands)
             crop_bottom = int(round(next_staff_top - 4.0 * spacing))
