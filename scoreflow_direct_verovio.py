@@ -48,8 +48,9 @@ def build_verovio_options(
     page_height_mm: float,
     margin_mm: float,
     systems_per_page: int,
+    text_font_family: str = "Noto Sans Condensed",
 ) -> dict[str, Any]:
-    """Build layout options. The MusicXML carries the registered lyric-font alias."""
+    """Build layout options using a registered Unicode-capable text-font alias."""
     if page_width_mm <= 0 or page_height_mm <= 0:
         raise ValueError("Page dimensions must be positive.")
     if margin_mm < 0 or 2 * margin_mm >= min(page_width_mm, page_height_mm):
@@ -59,6 +60,10 @@ def build_verovio_options(
     return {
         "inputFrom": "musicxml",
         "breaks": "encoded",
+        # Verovio defaults to a Times-like text font even when lyric-font is
+        # present in MusicXML. Use the exact alias registered from the Unicode
+        # TTF so accents render consistently in lyrics and directions.
+        "fontText": text_font_family,
         "pageWidth": int(round(page_width_mm * 10)),
         "pageHeight": int(round(page_height_mm * 10)),
         "pageMarginLeft": int(round(margin_mm * 10)),
@@ -209,6 +214,7 @@ def render_musicxml_to_pdf(
         page_height_mm=page_height_mm,
         margin_mm=margin_mm,
         systems_per_page=systems_per_page,
+        text_font_family=text_font_family,
     )
     toolkit = verovio.toolkit()
     toolkit.setOptions(options)
