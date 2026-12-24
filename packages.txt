@@ -1,6 +1,7 @@
 openjdk-21-jre-headless
 fontconfig
 fonts-noto-core
+fonts-noto-extra
 fonts-liberation
 libcairo2
 libgl1
