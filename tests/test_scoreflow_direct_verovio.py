@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file
+from scoreflow_direct_verovio import build_verovio_options, render_musicxml_to_pdf, _discover_text_font_file, _apply_musicxml_lyric_font_family
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -56,25 +56,37 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(projection["minLastJustification"], 0.62)
 
 
-    def test_font_registration_option_precedes_font_family_selection(self):
+    def test_renderer_options_leave_font_selection_to_musicxml(self):
+        options = build_verovio_options(
+            page_width_mm=406.4,
+            page_height_mm=228.6,
+            margin_mm=6.35,
+            systems_per_page=4,
+        )
+        self.assertEqual(options["breaks"], "encoded")
+        self.assertNotIn("fontText", options)
+        self.assertNotIn("fontAddTextAs", options)
+
+    def test_musicxml_lyric_family_is_normalized_to_registered_alias(self):
         with tempfile.TemporaryDirectory() as td:
-            font_file = Path(td) / "NotoSansCondensed-Bold.ttf"
-            font_file.write_bytes(b"placeholder-font")
-            options = build_verovio_options(
-                page_width_mm=406.4,
-                page_height_mm=228.6,
-                margin_mm=6.35,
-                systems_per_page=4,
-                text_font_family="Noto Sans Condensed",
-                text_font_file=str(font_file),
+            source = Path(td) / "in.musicxml"
+            output = Path(td) / "normalized.musicxml"
+            source.write_text(XML, encoding="utf-8")
+            _apply_musicxml_lyric_font_family(
+                source, output, "Noto Sans Condensed"
             )
-            keys = list(options)
+            from lxml import etree
+            tree = etree.parse(str(output))
             self.assertEqual(
-                options["fontAddTextAs"],
-                [f"Noto Sans Condensed={font_file.resolve()}"],
+                tree.xpath("string((//*[local-name()='lyric-font'])[1]/@font-family)"),
+                "Noto Sans Condensed",
             )
-            self.assertLess(keys.index("fontAddTextAs"), keys.index("fontText"))
-            self.assertEqual(options["fontText"], "Noto Sans Condensed")
+            self.assertTrue(all(
+                lyric.get("font-family") == "Noto Sans Condensed"
+                for lyric in tree.xpath("//*[local-name()='lyric']")
+            ))
+            self.assertEqual(len(tree.xpath("//*[local-name()='pitch']")), 3)
+            self.assertEqual(len(tree.xpath("//*[local-name()='rest']")), 1)
 
     def test_explicit_font_file_is_required_to_exist(self):
         with tempfile.TemporaryDirectory() as td:
@@ -113,8 +125,12 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertFalse(report["breaks_auto_recalculation"])
             self.assertEqual(report["page_count"], 2)
             self.assertTrue(report["musicxml_counts_preserved"])
-            self.assertEqual(report["font_registration_method"], "fontAddTextAs_option_array")
-            self.assertEqual(report["registered_font_family"], "Noto Sans Condensed")
+            self.assertIn(
+                report["font_registration_method"],
+                {"registerTextFontFile", "registerTextFont"},
+            )
+            self.assertEqual(report["text_font_family_alias"], "Noto Sans Condensed")
+            self.assertTrue(report["registered_font_family"])
             self.assertTrue(report_path.is_file())
 
 if __name__ == "__main__":
