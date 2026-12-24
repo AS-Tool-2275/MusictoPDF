@@ -56,15 +56,14 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(projection["minLastJustification"], 0.62)
 
 
-    def test_renderer_options_use_canonical_registered_font_family(self):
+    def test_renderer_options_leave_font_family_to_musicxml_metadata(self):
         options = build_verovio_options(
             page_width_mm=406.4,
             page_height_mm=228.6,
             margin_mm=6.35,
             systems_per_page=4,
-            text_font_family="Liberation Sans",
         )
-        self.assertEqual(options["fontText"], "Liberation Sans")
+        self.assertNotIn("fontText", options)
         self.assertNotIn("fontAddTextAs", options)
 
     def test_normalizer_rewrites_musicxml_font_hints_to_canonical_family(self):
