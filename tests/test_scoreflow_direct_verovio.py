@@ -58,7 +58,7 @@ class DirectVerovioTests(unittest.TestCase):
             )
             self.assertEqual(
                 options["fontAddTextAs"],
-                f"ScoreFlowLyrics={font_file.resolve()}",
+                [f"ScoreFlowLyrics={font_file.resolve()}"],
             )
             self.assertEqual(options["fontText"], "ScoreFlowLyrics")
 
