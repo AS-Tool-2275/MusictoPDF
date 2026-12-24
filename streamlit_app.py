@@ -15,6 +15,8 @@ from pathlib import Path
 
 import streamlit as st
 
+from runtime_imports import load_runtime_module
+
 ROOT = Path(__file__).resolve().parent
 UI_SOURCE = ROOT / "scoreflow_ui.py"
 QA_SOURCE = ROOT / "musicxml_qa.py"
@@ -84,6 +86,36 @@ try:
     shutil.copyfile(OMR_LAYOUT_PRESERVE, package_root / "omr_layout_preserve.py")
     sys.path.insert(0, str(package_root / "core"))
     sys.path.insert(0, str(package_root))
+
+    # Streamlit reruns this bootstrap in a persistent interpreter. Evict every
+    # copied ScoreFlow module so imports cannot resolve to an older cached
+    # module left over from a previous run/deployment.
+    runtime_module_names = (
+        "musicxml_qa",
+        "source_preprocessor",
+        "lyrics_ocr",
+        "pdf_visual_qa",
+        "chord_ocr",
+        "source_metadata",
+        "scoreflow_spacing_optimizer",
+        "scoreflow_manual_merge",
+        "scoreflow_direct_verovio",
+        "omr_rest_reconcile",
+        "omr_layout_preserve",
+    )
+    for module_name in runtime_module_names:
+        sys.modules.pop(module_name, None)
+
+    # Load the chord module from the exact just-copied file and validate the
+    # API imported by scoreflow_ui.py before rendering the application.
+    load_runtime_module(
+        "chord_ocr",
+        package_root / "chord_ocr.py",
+        required_symbols=(
+            "recover_chords_from_source",
+            "normalize_musicxml_chord_display",
+        ),
+    )
     runpy.run_path(str(runtime_ui), run_name="__main__")
 except Exception as exc:
     st.error("ScoreFlow could not start. Check the runtime bundle and installed dependencies.")
