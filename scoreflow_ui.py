@@ -315,7 +315,7 @@ with st.sidebar:
             "arranger": "Người đàn – ưu tiên chi tiết nốt",
             "projection": "Sân khấu – chữ lớn, ít hệ/trang",
         }[value],
-        help="Balanced: cỡ chữ đầu ra xấp xỉ 33 pt theo mẫu 2027, 4 hệ/trang. Arranger: khoảng 28 pt, 4 hệ/trang. Projection: khoảng 36 pt, 3 hệ/trang. Các lựa chọn này áp dụng cho cả PDF/ảnh lẫn MusicXML.",
+        help="Balanced: cỡ chữ đầu ra xấp xỉ 33 pt theo mẫu 2027, 4 hệ/trang. Arranger: khoảng 29 pt, 4 hệ/trang. Projection: khoảng 36 pt, 3 hệ/trang. Các lựa chọn này áp dụng cho cả PDF/ảnh lẫn MusicXML.",
     )
     layout_strategy = st.selectbox(
         "Dàn trang ngang",
@@ -822,9 +822,9 @@ if run and uploaded:
                 # These are MusicXML font-size units calibrated to the 2027
                 # reference (about 32.95 pt in the resulting 16:9 PDF).
                 target_lyric_size = {
-                    "balanced": 40.0,
-                    "arranger": 34.0,
-                    "projection": 44.0,
+                    "balanced": 46.0,
+                    "arranger": 40.0,
+                    "projection": 50.0,
                 }[presentation_mode]
                 if profile == "2026":
                     target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
