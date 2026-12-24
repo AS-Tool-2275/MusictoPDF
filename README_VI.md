@@ -27,7 +27,7 @@ Bản đóng gói Streamlit Community Cloud. Repository root chứa UI, Source A
 
 4. **MusicXML QA 2.1** (musicxml_qa.py)
    - lxml + Partitura + music21; kiểm tra XML, MusicXML 3.1 XSD được Partitura đóng gói, parser cross-check, note type/duration, dots, tuplet ratio, tie, accidental và bar duration.
-   - Safe repair bổ sung note type/dot còn thiếu hoặc thay note type không hợp lệ chỉ khi duration + divisions + tuplet ratio ánh xạ chính xác về một giá trị quy ước; giữ nguyên duration, pitch, voice, tie và lyric. Giá trị không thể suy ra chính xác được giữ nguyên và báo REVIEW.
+   - Safe repair bổ sung note type/dot còn thiếu hoặc thay note type không hợp lệ chỉ khi duration + divisions + tuplet ratio ánh xạ chính xác về một giá trị quy ước; áp dụng cả hidden timing rests nhưng vẫn giữ `print-object="no"`. Giữ nguyên duration, pitch, voice, tie và lyric. Giá trị không thể suy ra chính xác được giữ nguyên và báo REVIEW; renderer preflight không gửi duration không hợp lệ vào Verovio.
    - Dấu hóa lặp lại key signature và accidental glyph không khớp pitch alter được flag để review, không tự xóa/sửa.
 
 5. **Measure timing and section rules**
