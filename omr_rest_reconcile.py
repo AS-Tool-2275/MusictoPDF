@@ -50,6 +50,303 @@ def _build_omr_page_index(omr: dict[str, Any]) -> tuple[dict[int, list[dict[str,
     return notes_by_measure, rests_by_measure, offset
 
 
+
+def _pitched_event_signature(measures: list[etree._Element]) -> list[tuple[Any, ...]]:
+    """Signature of pitched events only; rest reconciliation may remove padding rests."""
+    records: list[tuple[Any, ...]] = []
+    for measure in measures:
+        for note in (x for x in measure if _local(x) == "note"):
+            if _child(note, "pitch") is None and _child(note, "unpitched") is None:
+                continue
+            pitch = _child(note, "pitch")
+            pitch_data = None
+            if pitch is not None:
+                pitch_data = (
+                    _text(_child(pitch, "step")),
+                    _text(_child(pitch, "alter"), "0"),
+                    _text(_child(pitch, "octave")),
+                )
+            lyrics = tuple(
+                (
+                    lyric.get("number", "1"),
+                    _text(_child(lyric, "text")),
+                    _text(_child(lyric, "syllabic")),
+                    tuple(
+                        (x.get("type", ""), x.get("number", "1"))
+                        for x in lyric if _local(x) == "extend"
+                    ),
+                )
+                for lyric in note if _local(lyric) == "lyric"
+            )
+            records.append((
+                pitch_data,
+                _text(_child(note, "duration")),
+                _text(_child(note, "voice"), "1"),
+                _child(note, "chord") is not None,
+                tuple(x.get("type", "") for x in note if _local(x) == "tie"),
+                lyrics,
+            ))
+    return records
+
+
+def reconcile_unbacked_omr_rests(
+    input_musicxml: str | Path,
+    omr_json_path: str | Path,
+    output_musicxml: str | Path,
+    *,
+    spatial_tolerance: float = 0.035,
+) -> dict[str, Any]:
+    """Remove only unsupported leading/trailing rest-padding across the whole OMR score.
+
+    This is the default OMR-output cleanup. It is deliberately conservative:
+    * OMR and MusicXML measure counts must agree.
+    * The OMR pitched-note count must match the MusicXML pitched-note count
+      measure by measure.
+    * Only leading/trailing rests are eligible; internal rests are never removed.
+    * A boundary rest is retained if an OMR rest candidate exists in that zone
+      or the first/last OMR note reports non-zero leading/following rest beats.
+    * All pitched events, ties, notation, durations and lyrics must remain
+      identical. No replacement note/rest is ever inserted.
+    """
+    source, target = Path(input_musicxml), Path(output_musicxml)
+    report: dict[str, Any] = {
+        "engine": "ScoreFlow Global OMR Rest Provenance Reconciliation",
+        "version": "1.0.0",
+        "status": "REVIEW",
+        "input_file": source.name,
+        "output_file": target.name,
+        "policy": (
+            "Do not pad incomplete measures with rests. Preserve only rest events "
+            "supported by OMR observations. Remove unsupported leading/trailing "
+            "padding only after exact per-measure pitched-note count reconciliation. "
+            "Never remove internal rests automatically."
+        ),
+        "measures_checked": [],
+        "removed_rests": [],
+        "preserved_rests": [],
+        "skipped_measures": [],
+        "summary": {
+            "parts": 0,
+            "musicxml_measures": 0,
+            "omr_measures": 0,
+            "pitched_events_before": 0,
+            "pitched_events_after": 0,
+            "rest_events_before": 0,
+            "rest_events_after": 0,
+            "unsupported_boundary_rests_removed": 0,
+            "source_backed_boundary_rests_preserved": 0,
+            "internal_rests_preserved": 0,
+            "skipped_measures": 0,
+        },
+    }
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    tree = etree.parse(str(source), parser)
+    root = tree.getroot()
+    parts = [x for x in root if _local(x) == "part"]
+    report["summary"]["parts"] = len(parts)
+    if len(parts) != 1:
+        report["error"] = "global_rest_reconciliation_requires_single_part"
+        report["skipped_measures"].append({"reason": "part_count_not_one"})
+        report["summary"]["skipped_measures"] = 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+        report["output_file"] = target.name
+        return report
+
+    omr = json.loads(Path(omr_json_path).read_text(encoding="utf-8"))
+    if not isinstance(omr.get("pages"), list) or not omr.get("pages"):
+        report["error"] = "omr_pages_missing_or_empty"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+        return report
+
+    omr_notes, omr_rests, omr_measure_count = _build_omr_page_index(omr)
+    measures = [x for x in parts[0] if _local(x) == "measure"]
+    report["summary"]["musicxml_measures"] = len(measures)
+    report["summary"]["omr_measures"] = omr_measure_count
+    report["summary"]["pitched_events_before"] = sum(
+        1 for m in measures for n in m
+        if _local(n) == "note" and (
+            _child(n, "pitch") is not None or _child(n, "unpitched") is not None
+        )
+    )
+    report["summary"]["rest_events_before"] = sum(
+        1 for m in measures for n in m
+        if _local(n) == "note" and _child(n, "rest") is not None
+    )
+
+    if len(measures) != omr_measure_count:
+        report["error"] = "musicxml_omr_measure_count_mismatch"
+        report["count_comparison"] = {
+            "musicxml": len(measures), "omr": omr_measure_count
+        }
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+        return report
+
+    before_signature = _pitched_event_signature(measures)
+    total_skipped = 0
+
+    for measure_index, measure in enumerate(measures):
+        measure_number = measure.get("number") or str(measure_index + 1)
+        notes = [x for x in measure if _local(x) == "note"]
+        pitched = [
+            x for x in notes
+            if _child(x, "pitch") is not None or _child(x, "unpitched") is not None
+        ]
+        rests = [x for x in notes if _child(x, "rest") is not None]
+        if not rests:
+            continue
+
+        source_notes = sorted(
+            omr_notes.get(measure_index, []),
+            key=lambda item: float(item.get("positionInMeasure", 0.0)),
+        )
+        source_rests = sorted(
+            omr_rests.get(measure_index, []),
+            key=lambda item: float(item.get("positionInMeasure", 0.0)),
+        )
+        record = {
+            "measure": measure_number,
+            "musicxml_pitched_events": len(pitched),
+            "omr_pitched_events": len(source_notes),
+            "musicxml_rest_events": len(rests),
+            "omr_rest_candidates": len(source_rests),
+        }
+
+        blocker = None
+        if len(source_notes) != len(pitched):
+            blocker = "per_measure_pitched_note_count_mismatch"
+        elif any(_local(x) in {"backup", "forward"} for x in measure):
+            blocker = "backup_or_forward_present"
+        elif len({
+            _text(_child(x, "voice"), "1") for x in notes
+            if _child(x, "grace") is None
+        }) > 1:
+            blocker = "multiple_voices_present"
+        elif any(_child(x, "chord") is not None for x in pitched):
+            blocker = "chord_tone_cursor_present"
+        elif not pitched or not source_notes:
+            blocker = "no_pitched_anchor"
+
+        if blocker:
+            report["skipped_measures"].append({**record, "reason": blocker})
+            total_skipped += 1
+            continue
+
+        first_pitch_i = next(i for i, node in enumerate(notes) if (
+            _child(node, "pitch") is not None or _child(node, "unpitched") is not None
+        ))
+        last_pitch_i = max(i for i, node in enumerate(notes) if (
+            _child(node, "pitch") is not None or _child(node, "unpitched") is not None
+        ))
+        leading = [x for x in notes[:first_pitch_i] if _child(x, "rest") is not None]
+        trailing = [x for x in notes[last_pitch_i + 1:] if _child(x, "rest") is not None]
+        internal = [
+            x for i, x in enumerate(notes)
+            if _child(x, "rest") is not None and first_pitch_i < i < last_pitch_i
+        ]
+
+        source_positions = [
+            float(item.get("positionInMeasure", 0.0)) for item in source_notes
+        ]
+        first_x, last_x = min(source_positions), max(source_positions)
+        first_omr = source_notes[0]
+        last_omr = source_notes[-1]
+        leading_beats = first_omr.get("leadingRestBeats")
+        following_beats = last_omr.get("followingRestBeats")
+        leading_beats_zero = leading_beats is not None and abs(float(leading_beats)) <= 1e-9
+        following_beats_zero = following_beats is not None and abs(float(following_beats)) <= 1e-9
+        leading_rest_observed = any(
+            float(item.get("positionInMeasure", 0.0)) < first_x - spatial_tolerance
+            for item in source_rests
+        )
+        trailing_rest_observed = any(
+            float(item.get("positionInMeasure", 0.0)) > last_x + spatial_tolerance
+            for item in source_rests
+        )
+
+        removed_here = []
+        for zone, candidates, observed, zero_beat_hint in (
+            ("leading", leading, leading_rest_observed, leading_beats_zero),
+            ("trailing", trailing, trailing_rest_observed, following_beats_zero),
+        ):
+            if not candidates:
+                continue
+            if observed or not zero_beat_hint:
+                report["preserved_rests"].append({
+                    "measure": measure_number,
+                    "zone": zone,
+                    "count": len(candidates),
+                    "reason": (
+                        "omr_rest_candidate_in_boundary_zone"
+                        if observed else "omr_note_reports_nonzero_or_unknown_boundary_rest_beats"
+                    ),
+                })
+                report["summary"]["source_backed_boundary_rests_preserved"] += len(candidates)
+                continue
+
+            for node in candidates:
+                rest_record = {
+                    "measure": measure_number,
+                    "zone": zone,
+                    "duration_divisions": _text(_child(node, "duration")),
+                    "reason": "no_omr_rest_candidate_and_boundary_rest_beats_zero",
+                }
+                measure.remove(node)
+                removed_here.append(rest_record)
+                report["removed_rests"].append(rest_record)
+                report["summary"]["unsupported_boundary_rests_removed"] += 1
+
+        if internal:
+            report["preserved_rests"].append({
+                "measure": measure_number,
+                "zone": "internal",
+                "count": len(internal),
+                "reason": "internal_rests_are_never_auto_removed",
+            })
+            report["summary"]["internal_rests_preserved"] += len(internal)
+
+        if removed_here:
+            # Explicitly identify a non-full bar instead of inventing silence.
+            measure.set("implicit", "yes")
+        report["measures_checked"].append({
+            **record,
+            "first_omr_note_x": round(first_x, 6),
+            "last_omr_note_x": round(last_x, 6),
+            "omr_leading_rest_beats": leading_beats,
+            "omr_following_rest_beats": following_beats,
+            "leading_rest_candidates": len(leading),
+            "trailing_rest_candidates": len(trailing),
+            "removed_count": len(removed_here),
+            "internal_rest_count": len(internal),
+        })
+
+    after_signature = _pitched_event_signature(measures)
+    if before_signature != after_signature:
+        raise RuntimeError("Pitched notes, durations, ties or lyrics changed during rest reconciliation.")
+
+    report["summary"]["pitched_events_after"] = len(after_signature)
+    report["summary"]["rest_events_after"] = sum(
+        1 for m in measures for n in m
+        if _local(n) == "note" and _child(n, "rest") is not None
+    )
+    report["summary"]["skipped_measures"] = total_skipped
+    report["pitched_event_signature_preserved"] = True
+    report["music_events_added"] = 0
+    report["music_events_deleted"] = report["summary"]["unsupported_boundary_rests_removed"]
+
+    if total_skipped:
+        report["status"] = "REVIEW"
+    else:
+        report["status"] = "PASS"
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    return report
+
+
 def reconcile_partial_boundary_rests(
     input_musicxml: str | Path,
     omr_json_path: str | Path,
