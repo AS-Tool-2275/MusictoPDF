@@ -6,7 +6,7 @@ import pymupdf as fitz
 
 from pdf_visual_qa import MIN_LYRIC_WORD_GAP_PT, MIN_LYRIC_STAFF_CLEARANCE_PT, MIN_LYRIC_CHORD_GAP_PT
 
-from pdf_visual_qa import inspect_pdf_layout
+from pdf_visual_qa import inspect_pdf_layout, _staff_system_count
 
 
 def _draw_system(page, top):
@@ -40,6 +40,24 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertEqual(report["actual_system_count"], 8)
             self.assertEqual(report["actual_systems_per_page"], [4, 4])
             self.assertEqual(report["status"], "PASS")
+
+    def test_short_horizontal_lyric_fragments_are_not_counted_as_staffs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "short_lyric_strokes.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            # Five short parallel strokes mimic horizontal glyph/text artifacts,
+            # but do not span enough of the page to be a notation staff.
+            for index in range(5):
+                y = 300 + index * 10
+                page.draw_line((100, y), (280, y), width=0.7)
+            document.save(path)
+            document.close()
+            with fitz.open(path) as rendered:
+                count, systems = _staff_system_count(rendered[0])
+            self.assertEqual(count, 1)
+            self.assertGreaterEqual(systems[0]["width_ratio"], 0.45)
 
     def test_detects_orphan_last_system(self):
         with tempfile.TemporaryDirectory() as tmp:
