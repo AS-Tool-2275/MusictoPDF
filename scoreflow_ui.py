@@ -1005,7 +1005,6 @@ if run and uploaded:
                                     page_height_mm=target_page_height_mm,
                                     margin_mm=target_margin_mm,
                                     systems_per_page=target_systems_per_page,
-                                    target_system_count=source_system_count if not is_musicxml else None,
                                     lyric_font_size_pt=target_lyric_size,
                                     lyric_font_family=lyric_font_source_family,
                                     lyric_font_path=str(resolved_lyric_font_path) if resolved_lyric_font_path else None,
