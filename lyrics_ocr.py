@@ -1439,7 +1439,7 @@ def recover_lyrics_from_source(
     status = "PASS" if total_inserted > 0 and not unresolved and page_reports and all(item.get("status") == "PASS" for item in page_reports if item.get("status") != "SKIPPED") else "REVIEW"
     return {
         "engine": "ScoreFlow Vietnamese Lyrics OCR",
-        "version": "2.3.0",
+        "version": "2.4.0",
         "status": status,
         "ocr_engine": "Tesseract",
         "ocr_language": language,
