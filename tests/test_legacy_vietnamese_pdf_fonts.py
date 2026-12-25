@@ -21,6 +21,10 @@ class LegacyVietnamesePdfFontTests(unittest.TestCase):
         self.assertTrue(_is_legacy_vietnamese_font_name(".VnTime"))
         self.assertTrue(_is_legacy_vietnamese_font_name("TCVN3-ABC"))
 
+    def test_detects_tte_embedded_vietnamese_subset_fonts(self):
+        self.assertEqual(_legacy_vietnamese_font_encoding("UBTAOI+TTE2549330t00"), "CUSTOM_EMBEDDED_VIETNAMESE_MAP")
+        self.assertTrue(_is_legacy_vietnamese_font_name("XGXWYM+TTE255A910t00"))
+
     def test_does_not_flag_unicode_fonts_or_music_font(self):
         self.assertFalse(_is_legacy_vietnamese_font_name("Noto Sans"))
         self.assertFalse(_is_legacy_vietnamese_font_name("Times New Roman"))
