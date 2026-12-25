@@ -193,6 +193,7 @@ def _add_visible_chord_direction(
     words = etree.SubElement(direction_type, tag("words"))
     words.set("font-family", "Noto Sans")
     words.set("font-size", "18")
+    words.set("default-y", "45")
     words.set("font-weight", "bold")
     words.text = symbol
     etree.SubElement(direction, tag("staff")).text = str(staff)
