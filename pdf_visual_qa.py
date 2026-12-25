@@ -97,6 +97,54 @@ def _lyric_token_inventory(values: list[str] | None) -> set[str] | None:
     return tokens
 
 
+def _extract_visual_word_boxes(page: fitz.Page) -> list[tuple[float, float, float, float, str]]:
+    """Extract words from character boxes without merging tight neighbours."""
+    result: list[tuple[float, float, float, float, str]] = []
+    raw = page.get_text("rawdict")
+    for block in raw.get("blocks", []):
+        if block.get("type", 0) != 0:
+            continue
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                chars = span.get("chars", [])
+                current_text: list[str] = []
+                current_boxes: list[tuple[float, float, float, float]] = []
+
+                def flush() -> None:
+                    if not current_text or not current_boxes:
+                        current_text.clear()
+                        current_boxes.clear()
+                        return
+                    result.append((
+                        min(box[0] for box in current_boxes),
+                        min(box[1] for box in current_boxes),
+                        max(box[2] for box in current_boxes),
+                        max(box[3] for box in current_boxes),
+                        "".join(current_text),
+                    ))
+                    current_text.clear()
+                    current_boxes.clear()
+
+                for char in chars:
+                    value = str(char.get("c", ""))
+                    if not value:
+                        continue
+                    if value.isspace():
+                        flush()
+                        continue
+                    bbox = char.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        current_text.append(value)
+                        current_boxes.append(tuple(float(item) for item in bbox))
+                flush()
+
+                if not chars and span.get("text"):
+                    bbox = span.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        result.append((*[float(item) for item in bbox], str(span["text"])))
+    return result
+
+
 def _text_geometry(
     page: fitz.Page, *, staff_systems: list[dict[str, Any]] | None = None,
     dpi: int = 144, minimum_staff_clearance_pt: float = MIN_LYRIC_STAFF_CLEARANCE_PT,
@@ -105,7 +153,7 @@ def _text_geometry(
 ) -> dict[str, Any]:
     lyric_inventory = _lyric_token_inventory(lyric_tokens)
     chord_inventory = _lyric_token_inventory(chord_tokens)
-    words = page.get_text("words")
+    words = _extract_visual_word_boxes(page)
     page_rect = page.rect
     normalized: list[dict[str, Any]] = []
     out_of_page = []
@@ -127,6 +175,32 @@ def _text_geometry(
         normalized.append(record)
         if x0 < 1.0 or y0 < 1.0 or x1 > page_rect.width - 1.0 or y1 > page_rect.height - 1.0:
             out_of_page.append({"text": text, "bbox": record["bbox"]})
+
+    lyric_inventory_match_mode = "exact" if lyric_inventory is not None else "not_supplied"
+    if lyric_inventory is not None and not any(word["is_lyric"] for word in normalized):
+        # Legacy/subset PDF fonts sometimes expose unusable ToUnicode glyphs.
+        # When no source token matches, recover the lyric lane spatially.
+        ordered_staff = sorted(staff_systems or [], key=lambda item: float(item.get("top_px", 0)))
+        for staff_index, staff in enumerate(ordered_staff):
+            staff_bottom_pt = float(staff.get("bottom_px", 0)) / scale
+            next_top_pt = (
+                float(ordered_staff[staff_index + 1].get("top_px", 0)) / scale
+                if staff_index + 1 < len(ordered_staff)
+                else page_rect.height - 24.0
+            )
+            staff_left_pt = float(staff.get("left_ratio", 0.0)) * page_rect.width
+            staff_right_pt = float(staff.get("right_ratio", 1.0)) * page_rect.width
+            for word in normalized:
+                x0, y0, x1, y1 = word["bbox"]
+                if word["is_chord"] or not word["token"]:
+                    continue
+                if (
+                    x1 > staff_left_pt and x0 < staff_right_pt
+                    and y0 >= staff_bottom_pt
+                    and y0 < next_top_pt
+                ):
+                    word["is_lyric"] = True
+        lyric_inventory_match_mode = "spatial_fallback_no_text_layer_matches"
 
     # Measure true 2D overlap. Stacked verses are allowed to be close, but
     # they must not occupy the same vertical glyph area. The previous
@@ -274,6 +348,7 @@ def _text_geometry(
         "staff_lyric_clearance_issues": staff_clearance_issues[:40],
         "minimum_staff_clearance_pt": minimum_staff_clearance_pt,
         "lyric_inventory_supplied": lyric_inventory is not None,
+        "lyric_inventory_match_mode": lyric_inventory_match_mode,
         "lyric_tokens_checked": sum(1 for word in normalized if word["is_lyric"]),
     }
 
