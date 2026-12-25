@@ -127,7 +127,7 @@ def build_verovio_options(
         "svgFormatRaw": True,
         "svgTextEmbedFont": True,
         "scale": 100,
-        "lyricWordSpace": 1.6,
+        "lyricWordSpace": 3.2,
         # Scale Verovio's internal lyric extents with the selected font size
         # and measured font line box. The 2027 default is a style reference,
         # not a score-specific calibration.
