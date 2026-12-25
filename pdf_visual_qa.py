@@ -221,6 +221,22 @@ def _text_geometry(
     }
 
 
+def _find_compressed_systems(
+    pages: list[dict[str, Any]], minimum_width_ratio: float = 0.30
+) -> list[dict[str, Any]]:
+    """Return systems that use too little horizontal page space."""
+    return [
+        {
+            "page": page["page"],
+            "system": system_index,
+            "width_ratio": float(system.get("width_ratio", 0.0)),
+        }
+        for page in pages
+        for system_index, system in enumerate(page.get("systems", []), 1)
+        if float(system.get("width_ratio", 0.0)) < minimum_width_ratio
+    ]
+
+
 def inspect_pdf_layout(
     pdf_path: str | Path,
     *,
@@ -264,16 +280,7 @@ def inspect_pdf_layout(
     staffless_pages = [index for index, count in enumerate(actual_counts, 1) if count == 0]
     # Flag extremely narrow systems. This is REVIEW rather than a hard failure,
     # because a deliberately short final phrase can be musically valid.
-    compressed_systems = [
-        {
-            "page": page["page"],
-            "system": system_index,
-            "width_ratio": system.get("width_ratio", 0.0),
-        }
-        for page in pages
-        for system_index, system in enumerate(page.get("systems", []), 1)
-        if float(system.get("width_ratio", 0.0)) < 0.30
-    ]
+    compressed_systems = _find_compressed_systems(pages)
     warnings = []
     if staffless_pages:
         warnings.append({
