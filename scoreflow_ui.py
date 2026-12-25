@@ -32,7 +32,7 @@ from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
 from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
 from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
 from chord_ocr import recover_chords_from_source, normalize_musicxml_chord_display  # noqa: E402
-from pdf_visual_qa import inspect_pdf_layout  # noqa: E402
+from pdf_visual_qa import inspect_pdf_layout, musicxml_chord_tokens  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_unbacked_omr_rests  # noqa: E402
 from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
@@ -1293,6 +1293,7 @@ if run and uploaded:
                                     expected_system_count=expected_system_count,
                                     expected_systems_per_page=expected_distribution,
                                     lyric_tokens=lyric_inventory,
+                                    chord_tokens=musicxml_chord_tokens(source_for_render),
                                 )
                                 st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
                                 st.json({
@@ -1306,6 +1307,7 @@ if run and uploaded:
                                         for page in pdf_visual_report.get("page_details", [])
                                     ),
                                     "warnings": pdf_visual_report.get("warnings"),
+                                    "lyric_chord_clearance_issue_count": pdf_visual_report.get("lyric_chord_clearance_issue_count"),
                                     "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
                                 })
                                 pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
