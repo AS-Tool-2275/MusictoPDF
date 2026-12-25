@@ -200,8 +200,8 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         self.assertAlmostEqual(measured - glyphs, 2 * MIN_LYRIC_WORD_GAP_MM, delta=0.02)
         self.assertEqual(MIN_LYRIC_WORD_GAP_MM, 3.0)
 
-    def test_next_system_chord_lane_has_fourteen_mm_clearance(self):
-        self.assertEqual(CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM, 20.0)
+    def test_next_system_chord_lane_has_thirty_mm_clearance(self):
+        self.assertEqual(CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM, 30.0)
 
     def test_vertical_distance_scales_with_lyric_verse_rows(self):
         one_verse = _system_distance_for_verses(1, 32.95)
