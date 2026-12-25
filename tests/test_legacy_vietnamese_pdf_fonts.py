@@ -1,12 +1,21 @@
 import unittest
 
-from source_metadata import _is_legacy_vietnamese_font_name
+from source_metadata import _is_legacy_vietnamese_font_name, _legacy_vietnamese_font_encoding
 
 
 class LegacyVietnamesePdfFontTests(unittest.TestCase):
     def test_detects_vni_font_families(self):
         self.assertTrue(_is_legacy_vietnamese_font_name("VNI-Helve-Condense"))
         self.assertTrue(_is_legacy_vietnamese_font_name("VNI-Helve-Condense-Bold-Italic"))
+        self.assertTrue(_is_legacy_vietnamese_font_name("VNI-Times"))
+        self.assertTrue(_is_legacy_vietnamese_font_name("VNI Times"))
+        self.assertTrue(_is_legacy_vietnamese_font_name("VNI-Book"))
+
+
+    def test_classifies_vni_windows_separately_from_tcvn3(self):
+        self.assertEqual(_legacy_vietnamese_font_encoding("VNI-Times"), "VNI_WINDOWS")
+        self.assertEqual(_legacy_vietnamese_font_encoding("VNI Times"), "VNI_WINDOWS")
+        self.assertEqual(_legacy_vietnamese_font_encoding(".VnTime"), "TCVN3_OR_ABC")
 
     def test_detects_tcvn3_and_vn_font_families(self):
         self.assertTrue(_is_legacy_vietnamese_font_name(".VnTime"))
