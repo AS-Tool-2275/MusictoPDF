@@ -34,6 +34,29 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertEqual(first["meter"], "4/4")
         self.assertEqual(second["key_signature_alterations"], {"F": 1, "C": 1})
 
+    def test_supports_staff_specific_keys_and_additive_meter(self):
+        xml = b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes>
+            <key number="1"><fifths>2</fifths></key>
+            <key number="2"><fifths>-1</fifths></key>
+            <time number="1"><beats>3+2</beats><beat-type>8</beat-type></time>
+            <time number="2"><beats>6</beats><beat-type>8</beat-type></time>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note><pitch><step>F</step><octave>5</octave></pitch><duration>1</duration><staff>1</staff></note>
+          <note><pitch><step>B</step><octave>2</octave></pitch><duration>1</duration><staff>2</staff></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "staff_keys.musicxml"
+            path.write_bytes(xml)
+            report = analyze_musicxml_theory(path)
+        first, second = report["staffs"]
+        self.assertEqual(first["key_signature_alterations"], {"F": 1, "C": 1})
+        self.assertEqual(second["key_signature_alterations"], {"B": -1})
+        self.assertEqual(first["meter"], "3+2/8")
+        self.assertEqual(second["meter"], "6/8")
+
     def test_flags_missing_clef_on_a_used_staff(self):
         xml = b"""<score-partwise><part-list/><part id="P1"><measure number="1">
           <attributes><clef number="1"><sign>G</sign><line>2</line></clef></attributes>
