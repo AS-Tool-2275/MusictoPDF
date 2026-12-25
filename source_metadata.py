@@ -46,6 +46,7 @@ def _is_placeholder_title(value: str | None) -> bool:
 
 
 _LEGACY_VIETNAMESE_FONT_MARKERS = ("TCVN3", "ABC-", ".VN", "VNTIME", "VN-TIME")
+_CUSTOM_VIETNAMESE_SUBSET_FONT_RE = re.compile(r"^TTE[0-9A-F]{6,}", re.I)
 _VNI_WINDOWS_FONT_RE = re.compile(r"(?:^|[^A-Z0-9])VNI(?:$|[^A-Z0-9])", re.I)
 
 
@@ -61,6 +62,10 @@ def _legacy_vietnamese_font_encoding(font_name: str) -> str | None:
     spaced = re.sub(r"[^A-Z0-9]+", " ", raw.upper()).strip()
     if _VNI_WINDOWS_FONT_RE.search(spaced):
         return "VNI_WINDOWS"
+    # Embedded TTE subset fonts may render Vietnamese correctly while their
+    # PDF ToUnicode map exposes legacy-looking text such as "Ngaøi".
+    if _CUSTOM_VIETNAMESE_SUBSET_FONT_RE.search(raw):
+        return "CUSTOM_EMBEDDED_VIETNAMESE_MAP"
     if any(marker in value for marker in _LEGACY_VIETNAMESE_FONT_MARKERS):
         return "TCVN3_OR_ABC"
     return None
@@ -340,9 +345,13 @@ def extract_source_metadata(
                                 "TCVN3_OR_ABC_SUSPECTED"
                                 if "TCVN3_OR_ABC" in legacy_font_encodings
                                 else (
-                                    "LEGACY_FONT_SUSPECTED"
-                                    if legacy_encoding_suspected
-                                    else "PDF_TEXT_LAYER_UNVERIFIED"
+                                    "CUSTOM_EMBEDDED_VIETNAMESE_MAP_SUSPECTED"
+                                    if "CUSTOM_EMBEDDED_VIETNAMESE_MAP" in legacy_font_encodings
+                                    else (
+                                        "LEGACY_FONT_SUSPECTED"
+                                        if legacy_encoding_suspected
+                                        else "PDF_TEXT_LAYER_UNVERIFIED"
+                                    )
                                 )
                             )
                         ),
