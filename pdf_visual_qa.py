@@ -96,8 +96,10 @@ def _text_geometry(
     page: fitz.Page, *, staff_systems: list[dict[str, Any]] | None = None,
     dpi: int = 144, minimum_staff_clearance_pt: float = 5.0,
     lyric_tokens: list[str] | None = None,
+    chord_tokens: list[str] | None = None,
 ) -> dict[str, Any]:
     lyric_inventory = _lyric_token_inventory(lyric_tokens)
+    chord_inventory = _lyric_token_inventory(chord_tokens)
     words = page.get_text("words")
     page_rect = page.rect
     normalized: list[dict[str, Any]] = []
@@ -112,6 +114,7 @@ def _text_geometry(
             "text": text,
             "token": token,
             "is_lyric": lyric_inventory is None or token in lyric_inventory,
+            "is_chord": chord_inventory is not None and token in chord_inventory,
             "bbox": [float(x0), float(y0), float(x1), float(y1)],
             "cy": (y0 + y1) / 2,
             "height": max(0.1, y1 - y0),
@@ -206,10 +209,57 @@ def _text_geometry(
                     "bbox": word["bbox"], "staff_bottom_pt": round(staff_bottom_pt, 2),
                 })
 
+    lyric_chord_clearance_issues = []
+    if chord_inventory and staff_systems and len(staff_systems) > 1:
+        ordered_staff = sorted(staff_systems, key=lambda item: float(item.get("top_px", 0)))
+        for previous_staff, next_staff in zip(ordered_staff, ordered_staff[1:]):
+            previous_bottom = float(previous_staff.get("bottom_px", 0)) / scale
+            next_top = float(next_staff.get("top_px", 0)) / scale
+            previous_right = float(previous_staff.get("right_ratio", 1.0)) * page_rect.width
+            previous_left = float(previous_staff.get("left_ratio", 0.0)) * page_rect.width
+            next_right = float(next_staff.get("right_ratio", 1.0)) * page_rect.width
+            next_left = float(next_staff.get("left_ratio", 0.0)) * page_rect.width
+            lyrics_between = [
+                word for word in normalized
+                if word["is_lyric"]
+                and word["bbox"][1] >= previous_bottom
+                and word["bbox"][1] < next_top
+                and word["bbox"][2] > previous_left
+                and word["bbox"][0] < previous_right
+            ]
+            chords_above_next = [
+                word for word in normalized
+                if word["is_chord"]
+                and word["bbox"][3] <= next_top + 8.0
+                and word["bbox"][3] >= next_top - 48.0
+                and word["bbox"][2] > next_left
+                and word["bbox"][0] < next_right
+            ]
+            for lyric in lyrics_between:
+                for chord in chords_above_next:
+                    overlap_x = min(lyric["bbox"][2], chord["bbox"][2]) - max(lyric["bbox"][0], chord["bbox"][0])
+                    if overlap_x <= 0.8:
+                        continue
+                    vertical_gap = chord["bbox"][1] - lyric["bbox"][3]
+                    if vertical_gap < 10.0:
+                        lyric_chord_clearance_issues.append({
+                            "previous_staff_bottom_pt": round(previous_bottom, 2),
+                            "next_staff_top_pt": round(next_top, 2),
+                            "lyric": lyric["text"],
+                            "chord": chord["text"],
+                            "vertical_gap_pt": round(vertical_gap, 2),
+                            "required_gap_pt": 10.0,
+                            "overlap_x_pt": round(overlap_x, 2),
+                            "lyric_bbox": lyric["bbox"],
+                            "chord_bbox": chord["bbox"],
+                        })
+
     return {
         "text_word_count": len(normalized),
         "text_collision_count": len(collisions),
         "text_collisions": collisions[:40],
+        "lyric_chord_clearance_issue_count": len(lyric_chord_clearance_issues),
+        "lyric_chord_clearance_issues": lyric_chord_clearance_issues[:40],
         "tight_word_gap_count": len(tight_gaps),
         "tight_word_gaps": tight_gaps[:40],
         "out_of_page_text_count": len(out_of_page),
@@ -227,6 +277,7 @@ def inspect_pdf_layout(
     expected_system_count: int | None = None,
     expected_systems_per_page: list[int] | None = None,
     lyric_tokens: list[str] | None = None,
+    chord_tokens: list[str] | None = None,
     dpi: int = 144,
 ) -> dict[str, Any]:
     path = Path(pdf_path)
@@ -236,17 +287,20 @@ def inspect_pdf_layout(
     tight_gap_total = 0
     out_of_page_total = 0
     staff_clearance_total = 0
+    lyric_chord_clearance_total = 0
     with fitz.open(path) as document:
         for page_index, page in enumerate(document, 1):
             count, systems = _staff_system_count(page, dpi=dpi)
             geometry = _text_geometry(
-                page, staff_systems=systems, dpi=dpi, lyric_tokens=lyric_tokens
+                page, staff_systems=systems, dpi=dpi, lyric_tokens=lyric_tokens,
+                chord_tokens=chord_tokens,
             )
             total_text_words += geometry["text_word_count"]
             collision_total += geometry["text_collision_count"]
             tight_gap_total += geometry["tight_word_gap_count"]
             out_of_page_total += geometry["out_of_page_text_count"]
             staff_clearance_total += geometry["staff_lyric_clearance_issue_count"]
+            lyric_chord_clearance_total += geometry["lyric_chord_clearance_issue_count"]
             pages.append({
                 "page": page_index,
                 "systems_detected": count,
@@ -301,6 +355,12 @@ def inspect_pdf_layout(
             "count": out_of_page_total,
             "message": "Có text vượt ra ngoài vùng trang PDF.",
         })
+    if lyric_chord_clearance_total:
+        warnings.append({
+            "code": "pdf_lyric_chord_cross_system_collision",
+            "count": lyric_chord_clearance_total,
+            "message": "Lời ca của hệ trước quá sát hoặc chồng lên hợp âm của hệ kế tiếp.",
+        })
     if staff_clearance_total:
         warnings.append({
             "code": "pdf_lyric_staff_clearance",
@@ -316,6 +376,7 @@ def inspect_pdf_layout(
 
     geometry_status = "PASS" if not (
         collision_total or out_of_page_total or tight_gap_total or staff_clearance_total
+        or lyric_chord_clearance_total
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
@@ -332,6 +393,7 @@ def inspect_pdf_layout(
         "tight_word_gap_count": tight_gap_total,
         "out_of_page_text_count": out_of_page_total,
         "staff_lyric_clearance_issue_count": staff_clearance_total,
+        "lyric_chord_clearance_issue_count": lyric_chord_clearance_total,
         "status": "PASS" if not warnings else "REVIEW",
         "warnings": warnings,
         "staffless_pages": staffless_pages,
