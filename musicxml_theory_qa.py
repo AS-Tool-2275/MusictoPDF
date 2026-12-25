@@ -119,6 +119,32 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                     item["explicit_accidental_count"] += 1
                     accidental_state[(step, int(octave_text), staff_no)] = alter
 
+    repeat_markings = []
+    ending_markings = []
+    measure_repeat_markings = []
+    for part_index, part in enumerate((x for x in root if _local(x) == "part"), 1):
+        part_id = part.get("id", str(part_index))
+        for measure_index, measure in enumerate((x for x in part if _local(x) == "measure"), 1):
+            for barline in (x for x in measure if _local(x) == "barline"):
+                repeat = _child(barline, "repeat")
+                if repeat is not None:
+                    repeat_markings.append({
+                        "part": part_id, "measure": measure.get("number", str(measure_index)),
+                        "location": barline.get("location", "right"),
+                        "direction": repeat.get("direction"), "times": repeat.get("times"),
+                    })
+                for ending in (x for x in barline if _local(x) == "ending"):
+                    ending_markings.append({
+                        "part": part_id, "measure": measure.get("number", str(measure_index)),
+                        "number": ending.get("number"), "type": ending.get("type"),
+                    })
+            for style in (x for x in measure if _local(x) == "measure-style"):
+                for repeat in (x for x in style if _local(x) == "measure-repeat"):
+                    measure_repeat_markings.append({
+                        "part": part_id, "measure": measure.get("number", str(measure_index)),
+                        "type": repeat.get("type"), "slashes": repeat.get("slashes"),
+                    })
+
     reports = []
     for key, item in sorted(staff_data.items(), key=lambda pair: (pair[0][0], int(pair[0][1]))):
         fifths = item["key_fifths"]
@@ -147,12 +173,18 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
         "status": status,
         "staff_count": len(reports),
         "staffs": reports,
+        "repeat_notation": {
+            "barline_repeat_count": len(repeat_markings), "barline_repeats": repeat_markings,
+            "ending_count": len(ending_markings), "endings": ending_markings,
+            "measure_repeat_count": len(measure_repeat_markings), "measure_repeats": measure_repeat_markings,
+        },
         "issues": issues,
         "principles": [
             "Staff 1 and staff 2 are analyzed independently.",
             "Clef, key signature, meter, note spelling and explicit accidentals are checked.",
             "Key signatures use the circle-of-fifths order; explicit accidentals are counted per measure.",
-            "This is a diagnostic layer and never auto-corrects source pitches.",
+            "Repeat barlines, alternate endings and measure-repeat signs are inventoried for OMR QA.",
+            "This is a diagnostic layer and never auto-corrects source pitches or invents repeat signs.",
         ],
         "music_content_modified": False,
     }
