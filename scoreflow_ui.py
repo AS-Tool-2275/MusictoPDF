@@ -682,7 +682,7 @@ if run and uploaded:
                                         musicxml_out,
                                         lyrics_musicxml,
                                         selected_pdf_pages=source_preprocess_report.get("lyric_source_pdf_pages"),
-                                        language="vie",
+                                        language="vie+eng",
                                         dpi=300,
                                     )
                                 if lyrics_musicxml.is_file():
