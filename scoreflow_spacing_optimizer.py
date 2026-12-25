@@ -44,6 +44,7 @@ DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
 # with the last verse row when the renderer places them above that staff.
 CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 30.0
 MIN_LYRIC_WORD_GAP_MM = 3.0
+MIN_LYRIC_STAFF_CLEARANCE_PT = 10.0
 
 
 def _verovio_lyric_size(font_size_pt: float) -> float:
@@ -567,7 +568,7 @@ def _assign_lyric_positions_for_system(
         key=lambda item: int(item[0]) if item[0].isdigit() else 999,
     ):
         lowest = _lowest_note_y_tenths(part_measures, start, end, staff_number=staff)
-        clearance_pt = 6.0 + max(0.0, -40.0 - lowest) * points_per_tenth
+        clearance_pt = MIN_LYRIC_STAFF_CLEARANCE_PT + max(0.0, -40.0 - lowest) * points_per_tenth
         first_baseline = (
             min(-40.0, lowest)
             - clearance_pt / points_per_tenth
@@ -619,7 +620,7 @@ def _lyric_vertical_metrics(
     )
     row_gap_pt = LYRIC_ROW_GAP_PT if rows else 0.0
     clearance_pt = (
-        6.0 + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
+        MIN_LYRIC_STAFF_CLEARANCE_PT + max(0.0, -40.0 - float(lowest_note_y_tenths)) * points_per_tenth
         if rows else 0.0
     )
     baseline_render_correction_pt = (
