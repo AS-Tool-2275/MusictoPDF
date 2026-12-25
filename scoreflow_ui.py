@@ -1365,6 +1365,10 @@ if run and uploaded:
                                     release_blockers.append("Music Theory Preflight chưa xác nhận được clef/key/meter cho các khuông.")
                                 if pdf_visual_report.get("lyric_chord_clearance_issue_count", 0):
                                     release_blockers.append("Lời ca và hợp âm giữa hai hệ nhạc chưa đạt khoảng cách an toàn.")
+                                if pdf_visual_report.get("staff_lyric_clearance_issue_count", 0):
+                                    release_blockers.append("Lời ca còn quá gần hoặc chạm khuông nhạc/nốt nhạc.")
+                                if pdf_visual_report.get("tight_word_gap_count", 0):
+                                    release_blockers.append("Khoảng cách giữa các từ lời ca chưa đạt tối thiểu 3 mm.")
                                 if report_data.get("status") != "PASS":
                                     release_blockers.append("Renderer chưa PASS.")
                                 if direct_verovio:
