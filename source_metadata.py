@@ -46,7 +46,7 @@ def _is_placeholder_title(value: str | None) -> bool:
 
 
 _LEGACY_VIETNAMESE_FONT_MARKERS = ("TCVN3", "ABC-", ".VN", "VNTIME", "VN-TIME")
-_CUSTOM_VIETNAMESE_SUBSET_FONT_RE = re.compile(r"^(?:[A-Z0-9]{6}\\+)?TTE[0-9A-F]{6,}", re.I)
+_CUSTOM_VIETNAMESE_SUBSET_FONT_RE = re.compile(r"^(?:[A-Z0-9]{6}\+)?TTE[0-9A-F]{6,}", re.I)
 _VNI_WINDOWS_FONT_RE = re.compile(r"(?:^|[^A-Z0-9])VNI(?:$|[^A-Z0-9])", re.I)
 
 
