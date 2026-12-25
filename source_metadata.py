@@ -44,6 +44,31 @@ def _is_placeholder_title(value: str | None) -> bool:
 
 
 
+
+_LEGACY_VIETNAMESE_FONT_MARKERS = ("VNI-", ".VN", "TCVN3", "ABC-", "VNTIME", "VN-TIME")
+
+
+def _is_legacy_vietnamese_font_name(font_name: str) -> bool:
+    """Detect common legacy Vietnamese font families in PDF text spans."""
+    value = re.sub(r"[^A-Z0-9.\\-]", "", str(font_name or "").upper())
+    return any(marker in value for marker in _LEGACY_VIETNAMESE_FONT_MARKERS)
+
+
+def _legacy_vietnamese_fonts_on_page(page: fitz.Page) -> list[str]:
+    """Return distinct legacy Vietnamese font families used by PDF text spans."""
+    found: set[str] = set()
+    try:
+        blocks = page.get_text("dict").get("blocks", [])
+    except Exception:
+        return []
+    for block in blocks:
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                family = str(span.get("font", "")).strip()
+                if family and _is_legacy_vietnamese_font_name(family):
+                    found.add(family)
+    return sorted(found)
+
 def _normalise_lines(value: str) -> list[str]:
     return [
         re.sub(r"\s+", " ", line).strip()
@@ -219,9 +244,11 @@ def extract_source_metadata(
                     if selected and page_number not in selected:
                         continue
                     text = page.get_text("text") or ""
+                    legacy_fonts = _legacy_vietnamese_fonts_on_page(page)
+                    legacy_encoding_suspected = bool(legacy_fonts)
                     method = "pdf_text_layer"
                     bands_info = []
-                    if len(re.sub(r"\s+", "", text)) < 12:
+                    if len(re.sub(r"\s+", "", text)) < 12 or legacy_encoding_suspected:
                         image = _render_pdf_page(page, dpi)
                         bands = detect_staff_bands(image)
                         if not bands:
@@ -237,7 +264,8 @@ def extract_source_metadata(
                             zones = []
                             if header_bottom > 30:
                                 zones.append(("header", image.crop((0, 0, image.width, header_bottom))))
-                            if image.height - footer_top > 30:
+                            # Legacy score footers often contain the final lyric row.
+                            if not legacy_encoding_suspected and image.height - footer_top > 30:
                                 zones.append(("footer", image.crop((0, footer_top, image.width, image.height))))
                             if not zones:
                                 zones = [("page_margins", image)]
@@ -268,7 +296,7 @@ def extract_source_metadata(
                                     f"{type(exc).__name__}: {exc}"
                                 )
                         text = "\n".join(ocr_texts)
-                        method = "tesseract_metadata_zones"
+                        method = ("tesseract_metadata_zones_legacy_font" if legacy_encoding_suspected else "tesseract_metadata_zones")
                     else:
                         for line in _normalise_lines(text):
                             all_lines.append({
@@ -282,6 +310,8 @@ def extract_source_metadata(
                         "page": page_number,
                         "has_staff": bool(bands_info) if method == "tesseract_metadata_zones" else None,
                         "method": method,
+                        "legacy_vietnamese_fonts": legacy_fonts,
+                        "text_encoding": "LEGACY_FONT_SUSPECTED" if legacy_encoding_suspected else "PDF_TEXT_LAYER_UNVERIFIED",
                         "staff_bands": bands_info,
                         "text_preview": _normalise_lines(text)[:30],
                     })
