@@ -169,7 +169,7 @@ def _text_geometry(
         row.sort(key=lambda item: item["bbox"][0])
         for first, second in zip(row, row[1:]):
             gap = second["bbox"][0] - first["bbox"][2]
-            min_gap = max(1.0, min(first["height"], second["height"]) * 0.09)
+            min_gap = max(2.0, min(first["height"], second["height"]) * 0.16)
             if gap < min_gap:
                 tight_gaps.append({
                     "left_word": first["text"], "right_word": second["text"],
