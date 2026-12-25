@@ -492,6 +492,73 @@ def _partition_exact(
     return sorted(starts[1:])
 
 
+def _choose_phrase_aware_system_breaks(
+    widths: list[float],
+    available: float,
+    *,
+    boundary_penalties: list[float] | None = None,
+    max_measures_per_system: int = 8,
+    system_penalty: float = 5.0,
+    short_line_penalty: float = 14.0,
+) -> list[int] | None:
+    """V1-style global DP: choose both break locations and the system count.
+
+    Unlike exact-N partitioning, this optimizes the whole score in one pass.
+    It preserves V1's 92% fill target, per-system penalty, short-single-bar
+    penalty and eight-measure cap, while adding V2 lyric/melisma/phrase evidence.
+    """
+    n = len(widths)
+    if n == 0:
+        return []
+    if available <= 0:
+        raise ValueError("available width must be positive.")
+    penalties = boundary_penalties or [0.0] * n
+    if len(penalties) != n:
+        raise ValueError("boundary_penalties must contain one value per measure.")
+    max_measures = max(1, int(max_measures_per_system))
+    prefix = [0.0]
+    for value in widths:
+        prefix.append(prefix[-1] + float(value))
+
+    inf = float("inf")
+    dp = [inf] * (n + 1)
+    previous = [-1] * (n + 1)
+    dp[0] = 0.0
+    for end in range(1, n + 1):
+        start_min = max(0, end - max_measures)
+        for start in range(end - 1, start_min - 1, -1):
+            width = prefix[end] - prefix[start]
+            measure_count = end - start
+            # V2 does not silently overflow a system, even for a single wide bar.
+            if width > available:
+                continue
+            fill_ratio = width / available
+            segment_cost = ((1.0 - fill_ratio) - 0.08) ** 2 * 55.0
+            segment_cost += float(system_penalty)
+            if measure_count == 1 and fill_ratio < 0.55:
+                segment_cost += (
+                    float(short_line_penalty) * (0.55 - fill_ratio) / 0.55
+                )
+            if end < n:
+                segment_cost += float(penalties[end - 1])
+            cost = dp[start] + segment_cost
+            if cost < dp[end]:
+                dp[end] = cost
+                previous[end] = start
+
+    if previous[n] < 0:
+        return None
+    starts: list[int] = []
+    cursor = n
+    while cursor > 0:
+        start = previous[cursor]
+        if start < 0:
+            return None
+        starts.append(start)
+        cursor = start
+    return sorted(starts)
+
+
 def _measure_start_print(measure: etree._Element) -> etree._Element | None:
     """Return a print directive before the first event, not a mid-measure one."""
     event_names = {"note", "backup", "forward", "direction", "harmony"}
@@ -1279,22 +1346,27 @@ def _optimize_musicxml_layout_once(
             or any(value < 1 or value > len(widths) for value in fixed_starts)
         ):
             raise ValueError("fixed_system_starts_1based must be sorted, unique, in-range, and start at measure 1.")
-        desired_systems = len(fixed_starts)
         starts = [value - 1 for value in fixed_starts]
+        desired_systems = len(starts)
         relaxed = False
         if any(sum(widths[start:end]) > available for start, end in zip(
             starts, starts[1:] + [len(widths)]
         )):
             starts = None
+    elif target_system_count is None:
+        # Default unified flow uses the original V1 global DP: the DP itself
+        # decides how many systems are needed; no preliminary system-count
+        # heuristic can force an unnatural distribution.
+        starts = _choose_phrase_aware_system_breaks(
+            widths,
+            available,
+            boundary_penalties=boundary_penalties,
+            max_measures_per_system=8,
+        )
+        desired_systems = len(starts) if starts is not None else 0
+        relaxed = False
     else:
-        if target_system_count is None:
-            desired_systems = min(
-                len(widths),
-                max(1, math.ceil(sum(widths) / (available * 0.82)), math.ceil(len(widths) / 8)),
-            )
-        else:
-            desired_systems = max(1, min(int(target_system_count), len(widths)))
-
+        desired_systems = max(1, min(int(target_system_count), len(widths)))
         starts = _partition_exact(
             widths, desired_systems, available,
             boundary_penalties=boundary_penalties,
