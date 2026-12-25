@@ -172,6 +172,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertGreater(options["lyricTopMinMargin"], 2.0)
         self.assertLessEqual(options["lyricTopMinMargin"], 8.0)
         self.assertEqual(options["measureMinWidth"], 18)
+        self.assertEqual(options["lyricWordSpace"], 3.2)
         projection = build_verovio_options(
             page_width_mm=406.4,
             page_height_mm=228.6,
