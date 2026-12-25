@@ -221,6 +221,22 @@ def _text_geometry(
     }
 
 
+def _find_compressed_systems(
+    pages: list[dict[str, Any]], minimum_width_ratio: float = 0.30
+) -> list[dict[str, Any]]:
+    """Return systems that use too little horizontal page space."""
+    return [
+        {
+            "page": page["page"],
+            "system": system_index,
+            "width_ratio": float(system.get("width_ratio", 0.0)),
+        }
+        for page in pages
+        for system_index, system in enumerate(page.get("systems", []), 1)
+        if float(system.get("width_ratio", 0.0)) < minimum_width_ratio
+    ]
+
+
 def inspect_pdf_layout(
     pdf_path: str | Path,
     *,
@@ -262,12 +278,21 @@ def inspect_pdf_layout(
     actual_counts = [page["systems_detected"] for page in pages]
     actual_total = sum(actual_counts)
     staffless_pages = [index for index, count in enumerate(actual_counts, 1) if count == 0]
+    # Flag extremely narrow systems. This is REVIEW rather than a hard failure,
+    # because a deliberately short final phrase can be musically valid.
+    compressed_systems = _find_compressed_systems(pages)
     warnings = []
     if staffless_pages:
         warnings.append({
             "code": "pdf_page_without_staff",
             "pages": staffless_pages,
             "message": "Có trang PDF không phát hiện được hệ khuông; kiểm tra trang trắng hoặc nội dung nhạc bị mất.",
+        })
+    if compressed_systems:
+        warnings.append({
+            "code": "pdf_compressed_staff_system",
+            "systems": compressed_systems[:30],
+            "message": "Có hệ khuông chiếm dưới 30% chiều rộng trang; kiểm tra lỗi dồn hệ cuối hoặc ngắt dòng không hợp lý.",
         })
     if expected_system_count is not None and actual_total != expected_system_count:
         warnings.append({
@@ -335,6 +360,8 @@ def inspect_pdf_layout(
         "status": "PASS" if not warnings else "REVIEW",
         "warnings": warnings,
         "staffless_pages": staffless_pages,
+        "compressed_system_count": len(compressed_systems),
+        "compressed_systems": compressed_systems[:30],
         "page_details": pages,
         "lyric_inventory_supplied": lyric_tokens is not None,
         "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, and page overflow at {dpi} DPI.",

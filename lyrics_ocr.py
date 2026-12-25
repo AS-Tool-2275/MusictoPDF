@@ -620,6 +620,8 @@ def _align_words_to_anchors(
     n, m = len(words), len(anchors)
     if not n or not m:
         return [], list(range(n))
+    if max_distance <= 0:
+        return [], list(range(n))
 
     infinity = float("inf")
     cost = [[infinity] * (m + 1) for _ in range(n + 1)]
@@ -652,7 +654,14 @@ def _align_words_to_anchors(
                         0.55 * distance / max(max_distance, 1e-6)
                         + 0.20 * (100.0 - confidence) / 100.0
                     )
-                    update(i + 1, j + 1, base + match_cost, (i, j, "match"))
+                    # A weak spatial/confidence match must not be cheaper than
+                    # skipping both the OCR syllable and this note anchor.
+                    # Otherwise the DP can force a plausible-looking but false
+                    # lyric-to-note assignment near the edge of the search band.
+                    skip_word_cost = 0.38 + 0.002 * max(0.0, confidence - 50.0)
+                    skip_anchor_cost = 0.20
+                    if match_cost < skip_word_cost + skip_anchor_cost:
+                        update(i + 1, j + 1, base + match_cost, (i, j, "match"))
 
     pairs: list[tuple[int, int]] = []
     i, j = n, m

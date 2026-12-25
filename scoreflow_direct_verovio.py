@@ -117,7 +117,8 @@ def build_verovio_options(
         # Do not vertically stretch sparse pages: the source break plan
         # and per-system system-distance values own vertical placement.
         "justifyVertically": False,
-        "minLastJustification": 0.48 if systems_per_page >= 4 else 0.62,
+        # Permit compact final systems to expand horizontally; the previous 0.48/0.62 threshold left short but dense final lines compressed.
+        "minLastJustification": 0.20,
         "spacingDurDetection": True,
         "measureMinWidth": 18,
         "header": "auto",
