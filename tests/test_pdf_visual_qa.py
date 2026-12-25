@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pymupdf as fitz
 
+from pdf_visual_qa import MIN_LYRIC_WORD_GAP_PT
+
 from pdf_visual_qa import inspect_pdf_layout
 
 
@@ -124,6 +126,19 @@ class PdfVisualQaTests(unittest.TestCase):
             report = inspect_pdf_layout(path)
             self.assertGreater(report["tight_word_gap_count"], 0)
             self.assertEqual(report["text_geometry_status"], "REVIEW")
+
+    def test_three_mm_word_gap_is_the_physical_minimum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "three_mm_word_gap.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((80, 250), "người", fontsize=12)
+            first = page.get_text("words")[0]
+            page.insert_text((first[2] + MIN_LYRIC_WORD_GAP_PT + 0.2, 250), "gieo", fontsize=12)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(path)
+            self.assertEqual(report["tight_word_gap_count"], 0)
 
     def test_stacked_verse_rows_are_not_mistaken_for_collisions(self):
         with tempfile.TemporaryDirectory() as tmp:
