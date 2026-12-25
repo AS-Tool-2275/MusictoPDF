@@ -64,18 +64,24 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                 if key is not None:
                     fifths_text = _text(_child(key, "fifths"))
                     mode = _text(_child(key, "mode"), "major")
+                    key_staff = key.get("number")
                     for (pid, staff_no), item in staff_data.items():
-                        if pid == part_id:
+                        if pid == part_id and (not key_staff or staff_no == key_staff):
                             item["key_fifths"] = int(fifths_text) if fifths_text.lstrip("-").isdigit() else None
                             item["key_mode"] = mode
                 time = _child(attributes, "time")
                 if time is not None:
                     beats = _text(_child(time, "beats"))
                     beat_type = _text(_child(time, "beat-type"))
-                    if beats.isdigit() and beat_type.isdigit():
+                    time_staff = time.get("number")
+                    meter = (
+                        f"{beats}/{beat_type}" if beats and beat_type
+                        else (_text(_child(time, "senza-misura")) or time.get("symbol") or None)
+                    )
+                    if meter:
                         for (pid, staff_no), item in staff_data.items():
-                            if pid == part_id:
-                                item["meter"] = f"{beats}/{beat_type}"
+                            if pid == part_id and (not time_staff or staff_no == time_staff):
+                                item["meter"] = meter
 
             active_staffs = {
                 (part_id, note.get("staff", "1"))
