@@ -111,6 +111,20 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertGreater(report["text_collision_count"], 0)
             self.assertEqual(report["text_geometry_status"], "REVIEW")
 
+    def test_flags_lyric_word_gap_below_large_print_readability_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tight_word_gap.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((80, 250), "người", fontsize=32)
+            first = page.get_text("words")[0]
+            page.insert_text((first[2] + 4.0, 250), "gieo", fontsize=32)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(path)
+            self.assertGreater(report["tight_word_gap_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+
     def test_stacked_verse_rows_are_not_mistaken_for_collisions(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "score.pdf"
