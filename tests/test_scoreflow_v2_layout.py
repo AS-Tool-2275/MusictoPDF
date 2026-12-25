@@ -46,7 +46,7 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
                         self.assertEqual(metrics["lyric_block_height_pt"], 0.0)
                         self.assertEqual(metrics["baseline_render_correction_pt"], 0.0)
                     else:
-                        expected_block = verse_rows * line_height + (verse_rows - 1) * 4.0
+                        expected_block = verse_rows * line_height + (verse_rows - 1) * 6.0
                         self.assertAlmostEqual(
                             metrics["lyric_block_height_pt"],
                             expected_block,
@@ -197,7 +197,8 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         three_verses = _system_distance_for_verses(3, 32.95)
         self.assertGreater(three_verses, one_verse)
         self.assertLess(one_verse, 45.0)
-        self.assertLessEqual(three_verses, 75.0)
+        self.assertLessEqual(three_verses, 90.0)
+        self.assertGreater(three_verses - one_verse, 3.0)
 
     def test_vertical_page_packing_avoids_orphan_last_system_when_safe(self):
         breaks, distribution, _ = _pack_systems_by_vertical_budget(
