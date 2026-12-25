@@ -50,7 +50,7 @@ _LEGACY_VIETNAMESE_FONT_MARKERS = ("VNI-", ".VN", "TCVN3", "ABC-", "VNTIME", "VN
 
 def _is_legacy_vietnamese_font_name(font_name: str) -> bool:
     """Detect common legacy Vietnamese font families in PDF text spans."""
-    value = re.sub(r"[^A-Z0-9.\\-]", "", str(font_name or "").upper())
+    value = re.sub(r"[^A-Z0-9.-]", "", str(font_name or "").upper())
     return any(marker in value for marker in _LEGACY_VIETNAMESE_FONT_MARKERS)
 
 
