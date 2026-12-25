@@ -60,17 +60,18 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                     octave_change = _text(_child(clef, "clef-octave-change"), "0")
                     item["clef"] = {"sign": sign, "line": int(line) if line.isdigit() else None,
                                     "octave_change": int(octave_change) if octave_change.lstrip("-").isdigit() else 0}
-                key = _child(attributes, "key")
-                if key is not None:
+                for key in (x for x in attributes if _local(x) == "key"):
                     fifths_text = _text(_child(key, "fifths"))
                     mode = _text(_child(key, "mode"), "major")
                     key_staff = key.get("number")
-                    for (pid, staff_no), item in staff_data.items():
-                        if pid == part_id and (not key_staff or staff_no == key_staff):
-                            item["key_fifths"] = int(fifths_text) if fifths_text.lstrip("-").isdigit() else None
-                            item["key_mode"] = mode
-                time = _child(attributes, "time")
-                if time is not None:
+                    targets = [
+                        item for (pid, staff_no), item in staff_data.items()
+                        if pid == part_id and (not key_staff or staff_no == key_staff)
+                    ]
+                    for item in targets:
+                        item["key_fifths"] = int(fifths_text) if fifths_text.lstrip("-").isdigit() else None
+                        item["key_mode"] = mode
+                for time in (x for x in attributes if _local(x) == "time"):
                     beats = _text(_child(time, "beats"))
                     beat_type = _text(_child(time, "beat-type"))
                     time_staff = time.get("number")
@@ -79,9 +80,12 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                         else (_text(_child(time, "senza-misura")) or time.get("symbol") or None)
                     )
                     if meter:
-                        for (pid, staff_no), item in staff_data.items():
-                            if pid == part_id and (not time_staff or staff_no == time_staff):
-                                item["meter"] = meter
+                        targets = [
+                            item for (pid, staff_no), item in staff_data.items()
+                            if pid == part_id and (not time_staff or staff_no == time_staff)
+                        ]
+                        for item in targets:
+                            item["meter"] = meter
 
             active_staffs = {
                 (part_id, note.get("staff", "1"))
@@ -97,7 +101,7 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
 
             accidental_state: dict[tuple[str, int, str], int] = {}
             for note in (x for x in measure if _local(x) == "note"):
-                staff_no = note.get("staff", "1")
+                staff_no = _text(_child(note, "staff"), "1")
                 item = staff_data[(part_id, staff_no)]
                 item["note_count"] += 1
                 pitch = _child(note, "pitch")
