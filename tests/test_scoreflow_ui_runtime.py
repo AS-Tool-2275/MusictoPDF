@@ -25,7 +25,14 @@ class StreamlitRuntimeImportTests(unittest.TestCase):
         source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
         source = source_path.read_text(encoding="utf-8")
         self.assertIn("load_runtime_module(", source)
+        self.assertIn('package_root / "source_preprocessor.py"', source)
+        self.assertIn('"detect_staff_bands"', source)
         self.assertIn('package_root / "chord_ocr.py"', source)
+        self.assertLess(
+            source.index('package_root / "source_preprocessor.py"'),
+            source.index('package_root / "chord_ocr.py"'),
+            "source_preprocessor must be registered before chord_ocr imports it.",
+        )
         self.assertIn('"recover_chords_from_source"', source)
         self.assertIn('"normalize_musicxml_chord_display"', source)
         self.assertIn('sys.modules.pop(module_name, None)', source)
