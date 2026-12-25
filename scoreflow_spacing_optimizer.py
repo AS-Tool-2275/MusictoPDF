@@ -346,15 +346,106 @@ def _measure_width(
     }
 
 
-def _partition_exact(widths: list[float], groups: int, available: float) -> list[int] | None:
-    """Choose exactly N contiguous systems without allowing horizontal overflow."""
+def _measure_boundary_profile(measure: etree._Element) -> dict[str, Any]:
+    """Summarize musical evidence that should influence a natural system break."""
+    tie_out = False
+    lyric_continues = False
+    phrase_end = False
+    lyric_rows = 0
+    for note in _children(measure, "note"):
+        if any(x.get("type") == "start" for x in _children(note, "tie")):
+            tie_out = True
+        notations = _child(note, "notations")
+        if notations is not None and any(
+            _local(item) == "tied" and item.get("type") == "start"
+            for item in notations.iter()
+        ):
+            tie_out = True
+        for lyric in _children(note, "lyric"):
+            text = _text(_child(lyric, "text"))
+            if not text:
+                continue
+            lyric_rows += 1
+            syllabic = _text(_child(lyric, "syllabic"), "single")
+            extender = any(
+                _local(item) == "extend" and item.get("type") in {"start", "continue"}
+                for item in lyric
+            )
+            lyric_continues = lyric_continues or syllabic in {"begin", "middle"} or extender
+            if text.rstrip().endswith((".", "!", "?", ";", ":", "…")):
+                phrase_end = True
+    repeat_end = False
+    for barline in _children(measure, "barline"):
+        repeat = _child(barline, "repeat")
+        ending = _child(barline, "ending")
+        if repeat is not None and repeat.get("direction") == "backward":
+            repeat_end = True
+        if ending is not None and ending.get("type") in {"stop", "discontinue"}:
+            repeat_end = True
+
+    # Positive values discourage a break; negative values reward a natural phrase edge.
+    penalty = (6.0 if tie_out else 0.0)
+    penalty += (4.0 if lyric_continues else 0.0)
+    penalty -= (4.0 if phrase_end else 0.0)
+    penalty -= (1.5 if repeat_end else 0.0)
+    return {
+        "tie_out": tie_out,
+        "lyric_continues": lyric_continues,
+        "phrase_end": phrase_end,
+        "repeat_end": repeat_end,
+        "lyric_items": lyric_rows,
+        "break_penalty": round(penalty, 2),
+    }
+
+
+def _aggregate_boundary_profiles(measures_by_part: list[list[etree._Element]]) -> list[dict[str, Any]]:
+    """Merge boundary evidence across synchronized parts/staves."""
+    if not measures_by_part:
+        return []
+    measure_count = min((len(items) for items in measures_by_part), default=0)
+    profiles = []
+    for index in range(measure_count):
+        items = [_measure_boundary_profile(part[index]) for part in measures_by_part]
+        tie_out = any(item["tie_out"] for item in items)
+        lyric_continues = any(item["lyric_continues"] for item in items)
+        phrase_end_count = sum(1 for item in items if item["phrase_end"])
+        repeat_end = any(item["repeat_end"] for item in items)
+        # A phrase edge in one lyric row should not override a tied continuation
+        # or a melisma in another part. Use a bounded reward for aligned text rows.
+        penalty = (6.0 if tie_out else 0.0) + (4.0 if lyric_continues else 0.0)
+        penalty -= min(6.0, phrase_end_count * 2.0)
+        penalty -= 1.5 if repeat_end else 0.0
+        profiles.append({
+            "after_measure_index_1based": index + 1,
+            "tie_out": tie_out,
+            "lyric_continues": lyric_continues,
+            "phrase_end_count": phrase_end_count,
+            "repeat_end": repeat_end,
+            "break_penalty": round(penalty, 2),
+        })
+    return profiles
+
+
+def _partition_exact(
+    widths: list[float],
+    groups: int,
+    available: float,
+    *,
+    boundary_penalties: list[float] | None = None,
+    max_measures_per_system: int = 8,
+) -> list[int] | None:
+    """V1-style phrase-aware DP using V2 measured widths and content constraints."""
     n = len(widths)
     if groups < 1 or groups > n:
         return None
     prefix = [0.0]
     for value in widths:
         prefix.append(prefix[-1] + value)
-    target_width = min(available * 0.91, prefix[-1] / groups)
+    target_width = min(available * 0.92, prefix[-1] / groups)
+    penalties = boundary_penalties or [0.0] * n
+    if len(penalties) != n:
+        raise ValueError("boundary_penalties must contain one value per measure.")
+    max_measures = max(1, int(max_measures_per_system))
     inf = float("inf")
     dp = [[inf] * (n + 1) for _ in range(groups + 1)]
     prev = [[-1] * (n + 1) for _ in range(groups + 1)]
@@ -363,20 +454,29 @@ def _partition_exact(widths: list[float], groups: int, available: float) -> list
         min_end = g
         max_end = n - (groups - g)
         for end in range(min_end, max_end + 1):
-            for start in range(g - 1, end):
+            min_start = max(g - 1, end - max_measures)
+            for start in range(min_start, end):
                 if not math.isfinite(dp[g - 1][start]):
                     continue
                 width = prefix[end] - prefix[start]
                 if width > available:
                     continue
                 measure_count = end - start
-                balance_cost = ((width - target_width) / max(1.0, available)) ** 2
+                fill_ratio = width / max(1.0, available)
+                # Keep V1's 92% target fill, short-line penalty and tie/phrase awareness.
+                segment_cost = ((fill_ratio - min(0.92, target_width / max(1.0, available))) ** 2) * 55.0
+                segment_cost += 5.0
+                if measure_count == 1 and fill_ratio < 0.55:
+                    segment_cost += 14.0 * (0.55 - fill_ratio) / 0.55
+                if end < n:
+                    segment_cost += float(penalties[end - 1])
+                # Retain a light count-balance term so equally filled candidates
+                # do not create an unnecessarily uneven number of measures per line.
                 count_target = n / groups
-                count_cost = 0.035 * (
+                segment_cost += 0.035 * (
                     (measure_count - count_target) / max(1.0, count_target)
                 ) ** 2
-                ragged_cost = 0.02 * (1.0 - width / max(1.0, available)) ** 2
-                cost = dp[g - 1][start] + balance_cost + count_cost + ragged_cost
+                cost = dp[g - 1][start] + segment_cost
                 if cost < dp[g][end]:
                     dp[g][end], prev[g][end] = cost, start
     if not math.isfinite(dp[groups][n]):
@@ -1121,6 +1221,7 @@ def _optimize_musicxml_layout_once(
     output_musicxml: str | Path,
     *,
     omr_json_path: str | None = None,
+    fixed_system_starts_1based: list[int] | None = None,
     page_width_mm: float = 406.4,
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
@@ -1166,23 +1267,51 @@ def _optimize_musicxml_layout_once(
     if available <= 0:
         raise ValueError("Page margins leave no printable width.")
 
-    if target_system_count is None:
-        desired_systems = min(
-            len(widths),
-            max(1, math.ceil(sum(widths) / (available * 0.82)), math.ceil(len(widths) / 8)),
-        )
+    boundary_profiles = _aggregate_boundary_profiles(measures_by_part)
+    boundary_penalties = [float(item["break_penalty"]) for item in boundary_profiles]
+    fixed_starts = None
+    if fixed_system_starts_1based is not None:
+        fixed_starts = [int(value) for value in fixed_system_starts_1based]
+        if (
+            not fixed_starts
+            or fixed_starts[0] != 1
+            or fixed_starts != sorted(set(fixed_starts))
+            or any(value < 1 or value > len(widths) for value in fixed_starts)
+        ):
+            raise ValueError("fixed_system_starts_1based must be sorted, unique, in-range, and start at measure 1.")
+        desired_systems = len(fixed_starts)
+        starts = [value - 1 for value in fixed_starts]
+        relaxed = False
+        if any(sum(widths[start:end]) > available for start, end in zip(
+            starts, starts[1:] + [len(widths)]
+        )):
+            starts = None
     else:
-        desired_systems = max(1, min(int(target_system_count), len(widths)))
+        if target_system_count is None:
+            desired_systems = min(
+                len(widths),
+                max(1, math.ceil(sum(widths) / (available * 0.82)), math.ceil(len(widths) / 8)),
+            )
+        else:
+            desired_systems = max(1, min(int(target_system_count), len(widths)))
 
-    starts = _partition_exact(widths, desired_systems, available)
-    relaxed = False
-    if starts is None:
-        for candidate in range(desired_systems + 1, len(widths) + 1):
-            starts = _partition_exact(widths, candidate, available)
-            if starts is not None:
-                desired_systems = candidate
-                relaxed = True
-                break
+        starts = _partition_exact(
+            widths, desired_systems, available,
+            boundary_penalties=boundary_penalties,
+            max_measures_per_system=8,
+        )
+        relaxed = False
+        if starts is None:
+            for candidate in range(desired_systems + 1, len(widths) + 1):
+                starts = _partition_exact(
+                    widths, candidate, available,
+                    boundary_penalties=boundary_penalties,
+                    max_measures_per_system=8,
+                )
+                if starts is not None:
+                    desired_systems = candidate
+                    relaxed = True
+                    break
     if starts is None:
         too_wide = [records[i] for i, width in enumerate(widths) if width > available]
         return {
@@ -1351,7 +1480,7 @@ def _optimize_musicxml_layout_once(
         })
     return {
         "engine": "ScoreFlow Content-Aware Spacing Optimizer",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "status": "PASS" if content_preserved else "REVIEW",
         "input_file": source.name,
         "output_file": target_path.name,
@@ -1381,7 +1510,24 @@ def _optimize_musicxml_layout_once(
         "music_content_hash_after": after_hash,
         "music_content_changed": not content_preserved,
         "measure_widths": records,
+        "layout_algorithm": (
+            "source_system_breaks_locked_with_v2_measured_width_and_vertical_metrics"
+            if fixed_starts is not None else
+            "v1_phrase_aware_dynamic_programming_with_v2_measured_width_and_vertical_metrics"
+        ),
+        "system_break_rationales": [
+            {
+                "before_measure_1based": int(start + 1),
+                "boundary_after_measure_1based": int(start),
+                "boundary_profile": boundary_profiles[start - 1] if start > 0 and start - 1 < len(boundary_profiles) else None,
+            }
+            for start in starts if start > 0
+        ],
         "principles": [
+            "V1-style dynamic programming selects phrase-aware measure groups using tie, syllable continuation and phrase-end evidence.",
+            "V2 measures lyric width with the selected font and includes all lyric verses, note density and chord demand.",
+            "A source layout is retained only when OMR maps every source system to contiguous MusicXML measures; those breaks are then locked.",
+            "One selected layout authority writes all <print> system/page breaks; the renderer never reflows them.",
             "No note or rest is inserted, removed, or changed by the spacing optimizer.",
             "Vertical order is staff, all lyric verse rows for that staff, then the next staff.",
             "Every lyric row is placed below the lowest notehead in its system.",
@@ -1399,6 +1545,7 @@ def optimize_musicxml_layout(
     output_musicxml: str | Path,
     *,
     omr_json_path: str | None = None,
+    fixed_system_starts_1based: list[int] | None = None,
     page_width_mm: float = 406.4,
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
@@ -1445,6 +1592,7 @@ def optimize_musicxml_layout(
             report = _optimize_musicxml_layout_once(
                 input_musicxml, candidate_path,
                 omr_json_path=omr_json_path,
+                fixed_system_starts_1based=fixed_system_starts_1based,
                 page_width_mm=page_width_mm,
                 page_height_mm=page_height_mm,
                 margin_mm=margin_mm,
