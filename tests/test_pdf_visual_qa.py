@@ -164,8 +164,8 @@ class PdfVisualQaTests(unittest.TestCase):
             path = Path(tmp) / "lyric_chord_collision.pdf"
             document = self._make_pdf([2])
             page = document[0]
-            page.insert_text((120, 220), "lời cuối khổ một", fontsize=18)
-            page.insert_text((120, 248), "Am", fontsize=18)
+            page.insert_text((120, 120), "lời cuối khổ một", fontsize=18)
+            page.insert_text((120, 130), "Am", fontsize=18)
             document.save(path)
             document.close()
             report = inspect_pdf_layout(
@@ -185,8 +185,8 @@ class PdfVisualQaTests(unittest.TestCase):
             path = Path(tmp) / "lyric_chord_safe.pdf"
             document = self._make_pdf([2])
             page = document[0]
-            page.insert_text((120, 200), "lời cuối khổ một", fontsize=18)
-            page.insert_text((120, 248), "Am", fontsize=18)
+            page.insert_text((120, 95), "lời cuối khổ một", fontsize=18)
+            page.insert_text((120, 130), "Am", fontsize=18)
             document.save(path)
             document.close()
             report = inspect_pdf_layout(
