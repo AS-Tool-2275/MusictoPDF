@@ -30,6 +30,13 @@ class StreamlitRuntimeImportTests(unittest.TestCase):
         self.assertIn('"normalize_musicxml_chord_display"', source)
         self.assertIn('sys.modules.pop(module_name, None)', source)
 
+    def test_streamlit_bootstrap_bundles_unified_layout_controller(self):
+        source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
+        source = source_path.read_text(encoding="utf-8")
+        self.assertIn('SCORE_LAYOUT_CONTROLLER = ROOT / "scoreflow_layout_controller.py"', source)
+        self.assertIn('package_root / "scoreflow_layout_controller.py"', source)
+        self.assertIn('"scoreflow_layout_controller"', source)
+
     def test_runtime_loader_replaces_a_stale_cached_module(self):
         import sys
         import tempfile
