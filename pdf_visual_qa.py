@@ -14,6 +14,8 @@ import numpy as np
 
 MIN_LYRIC_WORD_GAP_MM = 3.0
 MIN_LYRIC_WORD_GAP_PT = MIN_LYRIC_WORD_GAP_MM * 72.0 / 25.4
+MIN_LYRIC_STAFF_CLEARANCE_PT = 10.0
+MIN_LYRIC_CHORD_GAP_PT = 14.0
 
 
 def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict[str, Any]]]:
@@ -97,7 +99,7 @@ def _lyric_token_inventory(values: list[str] | None) -> set[str] | None:
 
 def _text_geometry(
     page: fitz.Page, *, staff_systems: list[dict[str, Any]] | None = None,
-    dpi: int = 144, minimum_staff_clearance_pt: float = 5.0,
+    dpi: int = 144, minimum_staff_clearance_pt: float = MIN_LYRIC_STAFF_CLEARANCE_PT,
     lyric_tokens: list[str] | None = None,
     chord_tokens: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -245,14 +247,14 @@ def _text_geometry(
                     if overlap_x <= 0.8:
                         continue
                     vertical_gap = chord["bbox"][1] - lyric["bbox"][3]
-                    if vertical_gap < 10.0:
+                    if vertical_gap < MIN_LYRIC_CHORD_GAP_PT:
                         lyric_chord_clearance_issues.append({
                             "previous_staff_bottom_pt": round(previous_bottom, 2),
                             "next_staff_top_pt": round(next_top, 2),
                             "lyric": lyric["text"],
                             "chord": chord["text"],
                             "vertical_gap_pt": round(vertical_gap, 2),
-                            "required_gap_pt": 10.0,
+                            "required_gap_pt": MIN_LYRIC_CHORD_GAP_PT,
                             "overlap_x_pt": round(overlap_x, 2),
                             "lyric_bbox": lyric["bbox"],
                             "chord_bbox": chord["bbox"],
@@ -270,6 +272,7 @@ def _text_geometry(
         "out_of_page_text": out_of_page[:20],
         "staff_lyric_clearance_issue_count": len(staff_clearance_issues),
         "staff_lyric_clearance_issues": staff_clearance_issues[:40],
+        "minimum_staff_clearance_pt": minimum_staff_clearance_pt,
         "lyric_inventory_supplied": lyric_inventory is not None,
         "lyric_tokens_checked": sum(1 for word in normalized if word["is_lyric"]),
     }
