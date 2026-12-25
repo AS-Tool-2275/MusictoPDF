@@ -308,7 +308,7 @@ def extract_source_metadata(
                     page_records.append({
                         "source_file": source.name,
                         "page": page_number,
-                        "has_staff": bool(bands_info) if method == "tesseract_metadata_zones" else None,
+                        "has_staff": bool(bands_info) if bands_info else None,
                         "method": method,
                         "legacy_vietnamese_fonts": legacy_fonts,
                         "text_encoding": "LEGACY_FONT_SUSPECTED" if legacy_encoding_suspected else "PDF_TEXT_LAYER_UNVERIFIED",
