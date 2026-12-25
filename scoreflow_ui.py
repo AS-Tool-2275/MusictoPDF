@@ -35,8 +35,8 @@ from chord_ocr import recover_chords_from_source, normalize_musicxml_chord_displ
 from pdf_visual_qa import inspect_pdf_layout, musicxml_chord_tokens  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_unbacked_omr_rests  # noqa: E402
-from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers  # noqa: E402
+from scoreflow_layout_controller import apply_unified_score_layout  # noqa: E402
+from scoreflow_spacing_optimizer import normalize_section_lyric_numbers  # noqa: E402
 from musicxml_theory_qa import analyze_musicxml_theory  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
@@ -419,12 +419,11 @@ with st.sidebar:
         }[value],
         help="Balanced: khoảng 33 pt theo mẫu 2027, 4 hệ/trang. Arranger: khoảng 29,5 pt, 4 hệ/trang. Projection: khoảng 36,8 pt, 3 hệ/trang. Các lựa chọn này áp dụng cho cả PDF/ảnh lẫn MusicXML.",
     )
-    layout_strategy = st.selectbox(
-        "Dàn trang ngang",
-        ["optimized", "source"],
-        index=0,
-        format_func=lambda value: "Tự tối ưu nốt + lời + hợp âm" if value == "optimized" else "Giữ ngắt hệ theo bản nguồn",
-        help="Tối ưu dùng dynamic programming để tính độ rộng từng ô từ nốt, nhịp, lời của từng phiên khúc và hợp âm; tự phân trang theo cả độ rộng và số hàng lời; không thay đổi nội dung âm nhạc.",
+    layout_strategy = "unified"
+    st.caption(
+        "Dàn trang hợp nhất tự chọn đúng một nguồn quyết định ngắt hệ: "
+        "giữ break nguồn khi OMR ánh xạ 1:1; nếu không, dùng DP theo câu nhạc. "
+        "Cả hai trường hợp dùng cùng phép đo font, lời nhiều khổ, hợp âm và kiểm tra bất biến nội dung."
     )
 
     st.header("5. Tuỳ chọn engraving")
@@ -995,145 +994,81 @@ if run and uploaded:
                                 else (42.0 if target_lyric_size >= 13.5 else 38.0)
                             )
 
-                        if layout_strategy == "optimized":
-                            optimized_xml = work / f"{output_stem}.spacing_optimized.musicxml"
-                            try:
-                                with st.spinner("Đang tối ưu nốt – lời – hợp âm, cỡ chữ Unicode và ngắt hệ..."):
-                                    spacing_report = optimize_musicxml_layout(
-                                        source_for_render,
-                                        optimized_xml,
-                                        omr_json_path=str(omr_json) if (not is_musicxml and omr_json.is_file()) else None,
-                                        page_width_mm=target_page_width_mm,
-                                        page_height_mm=target_page_height_mm,
-                                        margin_mm=target_margin_mm,
-                                        systems_per_page=target_systems_per_page,
-                                        target_system_count=source_system_count if not is_musicxml else None,
-                                        lyric_font_size_pt=target_lyric_size,
-                                        lyric_font_family=lyric_font_source_family,
-                                        lyric_font_path=str(resolved_lyric_font_path) if resolved_lyric_font_path else None,
-                                        auto_fit_lyric_size=(profile == "2027" and layout_strategy == "optimized"),
-                                        minimum_lyric_font_size_pt=(base_lyric_size * 0.85),
-                                    )
-                                # Never accept a spacing plan that silently lost the lyric rows.
-                                # Lyrics OCR may have inserted text successfully while a later
-                                # transform accidentally strips or renumbers lyric elements.
-                                inserted_lyric_words = int((lyrics_report or {}).get("lyric_words_inserted", 0) or 0)
-                                planned_systems = spacing_report.get("system_distance_mm_by_system", []) or []
-                                planned_verse_rows = max(
-                                    (int(item.get("lyric_verse_rows", 0) or 0) for item in planned_systems),
-                                    default=0,
-                                )
-                                positioned_lyrics = spacing_report.get("lyric_vertical_positioning", []) or []
-                                if inserted_lyric_words > 0 and (planned_verse_rows == 0 or not positioned_lyrics):
-                                    spacing_report["status"] = "REVIEW"
-                                    spacing_report["lyric_geometry_status"] = "MISSING"
-                                    spacing_report["lyric_geometry_error"] = (
-                                        "Lyrics OCR inserted words, but the layout optimizer did not produce "
-                                        "per-system lyric rows/positions. Do not render as release-ready."
-                                    )
-                                else:
-                                    spacing_report["lyric_geometry_status"] = (
-                                        "PASS" if inserted_lyric_words > 0 and planned_verse_rows > 0
-                                        else "NOT_APPLICABLE"
-                                    )
-
-                                if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
-                                    source_for_render = optimized_xml
-                                    target_lyric_size = float(spacing_report.get("lyric_font_size_pt", target_lyric_size))
-                                st.write("**Content-Aware Spacing Optimizer**")
-                                st.json({
-                                    "status": spacing_report.get("status"),
-                                    "system_starts_1based": spacing_report.get("system_starts_1based"),
-                                    "measures_per_system": spacing_report.get("measures_per_system"),
-                                    "systems_per_page_actual": spacing_report.get("systems_per_page_actual"),
-                                    "lyric_font_family": lyric_font_source_family,
-                                    "lyric_font_size_musicxml": spacing_report.get("lyric_font_size_pt"),
-                                    "target_systems_per_page": target_systems_per_page,
-                                    "page_break_before_systems_1based": spacing_report.get("page_break_before_systems_1based"),
-                                    "system_distance_mm": spacing_report.get("system_distance_mm"),
-                                    "system_distance_mm_by_system": spacing_report.get("system_distance_mm_by_system"),
-                                    "vertical_spacing_mode": spacing_report.get("vertical_spacing_mode"),
-                                    "music_content_changed": spacing_report.get("music_content_changed"),
-                                })
-                                if spacing_report.get("status") != "PASS":
-                                    st.warning("Optimizer chưa hoàn tất; PDF sẽ không được đánh dấu release-ready.")
-                            except Exception as spacing_exc:
-                                spacing_report = {
-                                    "engine": "ScoreFlow Content-Aware Spacing Optimizer",
-                                    "status": "REVIEW",
-                                    "error": f"{type(spacing_exc).__name__}: {spacing_exc}",
-                                }
-                                st.warning(f"Tối ưu khoảng cách chưa hoàn tất: {type(spacing_exc).__name__}: {spacing_exc}")
-                                # Preserve the source breaks, but do not let a failed
-                                # optimizer silently drop the requested larger Unicode font.
-                                typography_fallback_xml = work / f"{output_stem}.typography_fallback.musicxml"
-                                try:
-                                    typography_report = apply_lyric_typography(
-                                        source_for_render,
-                                        typography_fallback_xml,
-                                        page_width_mm=target_page_width_mm,
-                                        page_height_mm=target_page_height_mm,
-                                        margin_mm=target_margin_mm,
-                                        system_distance_mm=target_system_distance_mm,
-                                        lyric_font_size_pt=target_lyric_size,
-                                        lyric_font_family=lyric_font_source_family,
-                                    )
-                                    if typography_report.get("status") == "PASS":
-                                        source_for_render = typography_fallback_xml
-                                except Exception as typography_exc:
-                                    typography_report = {
-                                        "engine": "ScoreFlow Lyric Typography Profile",
-                                        "status": "REVIEW",
-                                        "error": f"{type(typography_exc).__name__}: {typography_exc}",
-                                    }
-                        else:
-                            # Source strategy preserves source measure/system order and
-                            # uses typography-only processing; it does not silently
-                            # skip the user's font-size selection.
-                            if not is_musicxml and omr_json.is_file():
-                                layout_xml = work / f"{output_stem}.source_layout.musicxml"
-                                try:
-                                    layout_preserve_report = preserve_source_system_layout(
-                                        source_for_render,
-                                        omr_json,
-                                        layout_xml,
-                                        systems_per_page=target_systems_per_page,
-                                    )
-                                    if layout_preserve_report.get("status") == "PASS" and layout_xml.is_file():
-                                        source_for_render = layout_xml
-                                    st.write("**Source System Layout Preservation**")
-                                    st.json(layout_preserve_report)
-                                except Exception as layout_exc:
-                                    layout_preserve_report = {
-                                        "engine": "ScoreFlow Source System Layout Preservation",
-                                        "status": "REVIEW",
-                                        "error": f"{type(layout_exc).__name__}: {layout_exc}",
-                                    }
-                                    st.warning(f"Giữ layout nguồn chưa hoàn tất: {type(layout_exc).__name__}: {layout_exc}")
-
-                            typography_xml = work / f"{output_stem}.typography.musicxml"
-                            try:
-                                typography_report = apply_lyric_typography(
+                        optimized_xml = work / f"{output_stem}.unified_layout.musicxml"
+                        try:
+                            with st.spinner("Đang chạy Unified Layout: V1 phrase flow + V2 full content geometry..."):
+                                spacing_report = apply_unified_score_layout(
                                     source_for_render,
-                                    typography_xml,
+                                    optimized_xml,
+                                    omr_json_path=str(omr_json) if (not is_musicxml and omr_json.is_file()) else None,
                                     page_width_mm=target_page_width_mm,
                                     page_height_mm=target_page_height_mm,
                                     margin_mm=target_margin_mm,
-                                    system_distance_mm=target_system_distance_mm,
+                                    systems_per_page=target_systems_per_page,
+                                    target_system_count=source_system_count if not is_musicxml else None,
                                     lyric_font_size_pt=target_lyric_size,
                                     lyric_font_family=lyric_font_source_family,
+                                    lyric_font_path=str(resolved_lyric_font_path) if resolved_lyric_font_path else None,
+                                    auto_fit_lyric_size=(profile == "2027"),
+                                    minimum_lyric_font_size_pt=(base_lyric_size * 0.85),
+                                    preserve_source_breaks=True,
                                 )
-                                if typography_report.get("status") == "PASS" and typography_xml.is_file():
-                                    source_for_render = typography_xml
-                                st.write("**2027 Unicode Typography Profile**")
-                                st.json(typography_report)
-                            except Exception as typography_exc:
-                                typography_report = {
-                                    "engine": "ScoreFlow Lyric Typography Profile",
-                                    "status": "REVIEW",
-                                    "error": f"{type(typography_exc).__name__}: {typography_exc}",
-                                }
-                                st.warning(f"Áp dụng font/cỡ chữ chưa hoàn tất: {type(typography_exc).__name__}: {typography_exc}")
+                            layout_preserve_report = spacing_report.get("source_layout_report")
+                            inserted_lyric_words = int((lyrics_report or {}).get("lyric_words_inserted", 0) or 0)
+                            planned_systems = spacing_report.get("system_distance_mm_by_system", []) or []
+                            planned_verse_rows = max(
+                                (int(item.get("lyric_verse_rows", 0) or 0) for item in planned_systems),
+                                default=0,
+                            )
+                            positioned_lyrics = spacing_report.get("lyric_vertical_positioning", []) or []
+                            if inserted_lyric_words > 0 and (planned_verse_rows == 0 or not positioned_lyrics):
+                                spacing_report["status"] = "REVIEW"
+                                spacing_report["lyric_geometry_status"] = "MISSING"
+                                spacing_report["lyric_geometry_error"] = (
+                                    "Lyrics OCR inserted words, but unified layout did not create per-system "
+                                    "lyric rows and vertical positions."
+                                )
+                            else:
+                                spacing_report["lyric_geometry_status"] = (
+                                    "PASS" if inserted_lyric_words > 0 and planned_verse_rows > 0
+                                    else "NOT_APPLICABLE"
+                                )
+
+                            if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
+                                source_for_render = optimized_xml
+                                target_lyric_size = float(
+                                    spacing_report.get("lyric_font_size_pt", target_lyric_size)
+                                )
+                            st.write("**Unified V1/V2 Layout – one layout authority**")
+                            st.json({
+                                "status": spacing_report.get("status"),
+                                "layout_authority": spacing_report.get("layout_authority"),
+                                "source_layout_status": spacing_report.get("source_layout_status"),
+                                "source_layout_fallback_reason": spacing_report.get("source_layout_fallback_reason"),
+                                "system_starts_1based": spacing_report.get("system_starts_1based"),
+                                "measures_per_system": spacing_report.get("measures_per_system"),
+                                "systems_per_page_actual": spacing_report.get("systems_per_page_actual"),
+                                "lyric_font_family": lyric_font_source_family,
+                                "lyric_font_size_pt": spacing_report.get("lyric_font_size_pt"),
+                                "lyric_scale_percent": spacing_report.get("lyric_scale_percent"),
+                                "phrase_aware_break_count": len(spacing_report.get("system_break_rationales", [])),
+                                "lyric_rows_max": planned_verse_rows,
+                                "vertical_spacing_mode": spacing_report.get("vertical_spacing_mode"),
+                                "music_content_changed": spacing_report.get("music_content_changed"),
+                            })
+                            if spacing_report.get("status") != "PASS":
+                                st.warning("Unified Layout chưa PASS; PDF preview không đủ điều kiện phát hành.")
+                        except Exception as layout_exc:
+                            spacing_report = {
+                                "engine": "ScoreFlow Unified V1/V2 Layout Controller",
+                                "status": "REVIEW",
+                                "error": f"{type(layout_exc).__name__}: {layout_exc}",
+                                "music_content_changed": False,
+                            }
+                            layout_preserve_report = None
+                            st.warning(
+                                f"Unified Layout chưa hoàn tất: {type(layout_exc).__name__}: {layout_exc}"
+                            )
 
                     theory_report = None
                     if source_for_render is not None and source_for_render.is_file():
@@ -1411,18 +1346,12 @@ if run and uploaded:
                                     release_blockers.append("MusicXML QA chưa PASS.")
                                 if global_rest_report is not None and global_rest_report.get("status") != "PASS":
                                     release_blockers.append("Global OMR Rest Provenance Reconciliation chưa PASS.")
-                                if layout_strategy == "source" and (
-                                    typography_report is None or typography_report.get("status") != "PASS"
-                                ):
-                                    release_blockers.append("Unicode Typography Profile chưa PASS; cỡ chữ mẫu 2027 chưa được xác nhận.")
                                 if spacing_report is not None and spacing_report.get("status") != "PASS":
                                     release_blockers.append("Content-Aware Spacing Optimizer chưa PASS.")
-                                if spacing_report is not None and layout_strategy == "optimized" and not direct_verovio:
+                                if spacing_report is not None and layout_strategy == "unified" and spacing_report.get("status") == "PASS" and not direct_verovio:
                                     release_blockers.append("PDF chưa dùng Direct Verovio breaks=encoded; renderer fallback có thể tự bố trí lại hệ/trang.")
                                 if manual_merge_report is not None and manual_merge_report.get("status") != "PASS":
                                     release_blockers.append("Manual Measure Merge còn cặp cần review.")
-                                if layout_preserve_report is not None and layout_preserve_report.get("status") != "PASS":
-                                    release_blockers.append("Source System Layout Preservation chưa PASS.")
                                 if pdf_visual_report is None or pdf_visual_report.get("status") != "PASS":
                                     release_blockers.append("PDF Visual QA chưa PASS; không chấp nhận bỏ qua kiểm tra trang.")
                                 elif pdf_visual_report.get("text_geometry_status") not in {"PASS", None}:
