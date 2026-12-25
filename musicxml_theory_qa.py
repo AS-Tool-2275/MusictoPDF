@@ -125,7 +125,7 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
         clef = item["clef"]
         if item["pitched_note_count"] and not clef:
             issues.append({"code": "missing_staff_clef", "part": item["part"], "staff": item["staff"]})
-        elif item["pitched_note_count"] and not item.get("clef_aware", False):
+        elif item["pitched_note_count"] and not (clef and clef.get("sign") in {"G", "F", "C"} and clef.get("line")):
             issues.append({"code": "unsupported_staff_clef", "part": item["part"], "staff": item["staff"],
                            "clef": clef})
         reports.append({
