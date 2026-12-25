@@ -1206,7 +1206,10 @@ def recover_lyrics_from_source(
                 # source page by _ocr_lines().
             measure_numbers = [offset + index + 1 for index in system["measure_indices"]]
             if track_resolution.get("status") != "PASS":
-                page_unresolved += 1
+                unresolved_line_count = sum(
+                    max(1, len(line.get("words", []))) for line in lyric_lines
+                )
+                page_unresolved += unresolved_line_count
                 page_systems.append({
                     "system": system_index + 1,
                     "status": "REVIEW",
@@ -1219,12 +1222,12 @@ def recover_lyrics_from_source(
                     "lines": [],
                 })
                 continue
-            selected_part = next(
-                (
-                    part for part in eligible_parts
-                    if part.get("id") == track_resolution.get("selected_part_id")
-                ),
-                None,
+            selected_part_index = track_resolution.get("selected_part_index")
+            selected_part = (
+                eligible_parts[selected_part_index]
+                if isinstance(selected_part_index, int)
+                and 0 <= selected_part_index < len(eligible_parts)
+                else None
             )
             if selected_part is not None and all(selected_part is not item for item in selected_parts):
                 selected_parts.append(selected_part)
