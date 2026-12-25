@@ -37,6 +37,7 @@ from source_metadata import extract_source_metadata, apply_source_metadata_to_mu
 from omr_rest_reconcile import reconcile_unbacked_omr_rests  # noqa: E402
 from omr_layout_preserve import preserve_source_system_layout  # noqa: E402
 from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers  # noqa: E402
+from musicxml_theory_qa import analyze_musicxml_theory  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
 
@@ -1111,6 +1112,19 @@ if run and uploaded:
                                 }
                                 st.warning(f"Áp dụng font/cỡ chữ chưa hoàn tất: {type(typography_exc).__name__}: {typography_exc}")
 
+                    theory_report = None
+                    if source_for_render is not None and source_for_render.is_file():
+                        try:
+                            theory_report = analyze_musicxml_theory(source_for_render)
+                            st.write("**Music Theory Preflight – Clef / Key / Meter cho từng khuông (Staff 1 & 2)**")
+                            st.json(theory_report)
+                        except Exception as theory_exc:
+                            theory_report = {
+                                "status": "REVIEW",
+                                "error": f"{type(theory_exc).__name__}: {theory_exc}",
+                            }
+                            st.warning(f"Music theory preflight chưa hoàn tất: {type(theory_exc).__name__}: {theory_exc}")
+
                     qa_report = None
                     qa_json = work / f"{output_stem}.musicxml_qa.json"
                     if source_for_render is not None:
@@ -1324,6 +1338,10 @@ if run and uploaded:
                                         report_data = {}
 
                                 release_blockers = []
+                                if theory_report is None or theory_report.get("status") != "PASS":
+                                    release_blockers.append("Music Theory Preflight chưa xác nhận được clef/key/meter cho các khuông.")
+                                if pdf_visual_report.get("lyric_chord_clearance_issue_count", 0):
+                                    release_blockers.append("Lời ca và hợp âm giữa hai hệ nhạc chưa đạt khoảng cách an toàn.")
                                 if report_data.get("status") != "PASS":
                                     release_blockers.append("Renderer chưa PASS.")
                                 if direct_verovio:
