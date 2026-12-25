@@ -1,7 +1,7 @@
 # ScoreFlow Unified Pipeline — V1 Engraving + V2 Recognition and QA
 
-Status: architecture contract for the next implementation pass.
-This document defines one authoritative flow. It does not claim that every stage is already wired to this contract.
+Status: unified V1/V2 layout authority integrated on main; full end-to-end release validation remains in progress.
+This document distinguishes implemented behavior from remaining integration and visual-backtest work.
 
 ## Goals
 
@@ -69,11 +69,14 @@ Required invariants:
    - Measure actual text extents with the selected font, not character-count estimates.
    - Keep original lyric size whenever possible. If horizontal packing cannot achieve the 3 mm word-gap target, try 5%, 10%, then 15% reductions; never shrink below 85% of the chosen baseline without user approval.
 
-9. **Choose exactly one layout authority**
-   - **Source-preserving mode:** use only when source system-to-measure mapping is high-confidence and one-to-one. Preserve source system breaks; apply typography and vertical spacing only. Do not also run dynamic-programming reflow.
-   - **V1 optimized mode:** otherwise use V1's measure-width estimator + phrase-aware dynamic programming + vertical page packing. Respect measure boundaries, ties, section boundaries, repeats/endings, and common breaks across all staves/parts.
-   - The chosen mode is recorded once in a layout manifest. No later stage may change system/page breaks except a controlled QA correction pass that re-enters this same authority.
-   - If neither mode can produce a safe layout, stop at REVIEW; do not invoke a second renderer/layout fallback that silently changes it.
+9. **Choose exactly one layout authority — IMPLEMENTED**
+   - scoreflow_layout_controller.apply_unified_score_layout is the only production entry point for layout selection in Streamlit.
+   - When OMR supplies a high-confidence one-to-one map from source systems to contiguous MusicXML measures, source measure starts are locked. The V2 optimizer still calculates actual font widths, lyric verse rows, chord demand, lowest-note clearance and vertical page packing; it writes the only system/page directives.
+   - If the source map is missing, ambiguous, or cannot fit the target page width, V1-style global dynamic programming chooses both the number of systems and measure breakpoints. Its objective retains V1's 92% fill target, per-system cost, short-single-measure penalty and tie-aware boundary cost; V2 adds measured lyric/chord width plus lyric continuation, melisma, phrase-end and repeat-boundary evidence.
+   - The default DP does not pre-compute an exact system count. An explicit target_system_count is retained only for callers/tests that deliberately request a fixed count.
+   - Both paths use the same optimizer for vertical geometry and event-signature preservation. The selected authority and its fallback reason are written into the returned layout report.
+   - The Direct Verovio production path receives the encoded breaks. The UI blocks release if an optimized layout is rendered by a fallback that could silently reflow it.
+   - If no safe width allocation exists, the stage returns REVIEW; it does not pad, split, or alter musical events.
 
 10. **Render**
     - Render the layout-locked MusicXML with Verovio using encoded system/page breaks.
@@ -88,12 +91,11 @@ Required invariants:
     - Check the last lyric row of system N against the chord lane and top staff region of system N+1. If x-ranges overlap, enforce the measured vertical clearance; do not rely only on a fixed global system distance.
     - Verify all expected lyric and chord tokens are represented; report OCR uncertainty separately from rendering omissions.
 
-12. **Bounded correction loop**
-    - Maximum two automatic layout correction attempts.
-    - Horizontal word-gap failure: remeasure text, then try font scale 0.95, 0.90, 0.85 in that order, or reflow with the same selected layout authority.
-    - Vertical lyric/staff or lyric/chord collision: increase the affected system distance/chord lane using measured bounding boxes, then re-render.
-    - Never change pitches, durations, rests, ties, lyrics, chord identity, or repeat semantics in this loop.
-    - If still failing, produce a REVIEW preview and exact collision coordinates; do not claim PASS.
+12. **Bounded correction loop — DESIGN TARGET, NOT YET FULLY IMPLEMENTED**
+    - The V2 optimizer already supports font auto-fit candidates at 100%, 95%, 90%, and 85%, and plans per-system vertical distance using lyric rows and chord-lane demand.
+    - PDF Visual QA measures actual rendered word/staff/chord bounding boxes and blocks release on detected collisions, insufficient 3 mm word gaps, or lyric/staff/chord clearance failures.
+    - A fully automatic render → inspect → adjust only the failing system → re-render loop (maximum two attempts) is not yet wired end-to-end. Until it is, geometry failures produce REVIEW/block release rather than claiming that the PDF was automatically repaired.
+    - No layout correction may alter pitches, durations, rests, ties, lyric text, chord identity, or repeat semantics.
 
 13. **Release gate and outputs**
     - PASS requires semantic MusicXML QA, source/OCR confidence gates, font registration, renderer PASS, event-signature preservation, complete SVG/PDF text checks, and PDF geometry PASS.
@@ -114,10 +116,17 @@ Required invariants:
 - PDF Visual QA: measure output geometry and return diagnostics; it does not mutate MusicXML.
 - Orchestrator: stage order, canonical artifact promotion, invariant checks, bounded retry, and final release decision.
 
-## Current integration risks to resolve before claiming this architecture is implemented
+## Implementation status and remaining validation
 
-- The current Streamlit orchestration is monolithic and must be moved behind a single pipeline controller with explicit stage results.
-- Source-preserving and optimized layout paths must be mutually exclusive, selected once, and recorded in a manifest.
-- The direct Verovio path must be the only production renderer for layout-locked output; a fallback must not silently reflow.
-- Current CI run 51767125091 failed three tests: TTE font-name detection and two PDF geometry fixtures. These must be fixed before the unified flow is treated as green.
-- The latest PDF from representative inputs must be visually inspected after rendering; unit tests alone do not prove that lyric/chord overlap is fixed.
+Implemented on main:
+- scoreflow_layout_controller.py selects one layout authority: validated source system starts, or V1-style global phrase-aware DP.
+- scoreflow_spacing_optimizer.py supplies V2 font-measured width/vertical geometry and MusicXML event-signature invariants to both layout choices.
+- scoreflow_ui.py routes output through the unified controller; the previous separate source/optimized UI branches are no longer competing authorities.
+- streamlit_app.py bundles and cache-evicts the unified controller.
+- pdf_visual_qa.py reconstructs word boxes from PDF character boxes and has a spatial fallback for legacy font text layers whose ToUnicode mapping is unusable.
+
+Still requiring validation:
+- The Streamlit stage orchestrator remains a monolithic function; layout authority is unified, but the entire OMR/OCR/QA pipeline has not yet been extracted into a general stage-controller class.
+- The bounded post-render automatic correction loop is a design target; current behavior is to block release and report coordinates when PDF geometry QA fails.
+- Current CI run 51815577463 is the latest full package test for this work and has not yet been confirmed green. Check its conclusion before treating the code as release-ready.
+- The representative ChoTinhToiNguyenVen_nd(1).pdf still needs an end-to-end V2 run with the final PDF inspected visually. Unit tests and an independent OMR preview do not prove that this project's own rendered output is correct.
