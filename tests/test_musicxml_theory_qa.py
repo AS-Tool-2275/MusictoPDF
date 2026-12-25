@@ -70,5 +70,22 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertIn("missing_staff_clef", [item["code"] for item in report["issues"]])
 
 
+    def test_repeat_barline_and_alternate_endings_are_reported(self):
+        xml = """<score-partwise><part-list/><part id="P1">
+          <measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+            <barline location="left"><repeat direction="forward"/></barline>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+          </measure>
+          <measure number="2"><barline location="right"><ending number="1" type="start"/><repeat direction="backward" times="2"/></barline></measure>
+          <measure number="3"><barline location="left"><ending number="1" type="stop"/></barline></measure>
+        </part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "repeat.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["repeat_notation"]["barline_repeat_count"], 2)
+        self.assertEqual(report["repeat_notation"]["ending_count"], 2)
+        self.assertEqual(report["repeat_notation"]["barline_repeats"][0]["direction"], "forward")
+
 if __name__ == "__main__":
     unittest.main()
