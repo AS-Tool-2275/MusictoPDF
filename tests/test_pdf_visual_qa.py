@@ -159,6 +159,44 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertEqual(issue["text"], "Hong")
             self.assertTrue(report["page_details"][0]["text_geometry"]["lyric_inventory_supplied"])
 
+    def test_detects_lyric_row_too_close_to_next_system_chord(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lyric_chord_collision.pdf"
+            document = self._make_pdf([2])
+            page = document[0]
+            page.insert_text((120, 220), "lời cuối khổ một", fontsize=18)
+            page.insert_text((120, 248), "Am", fontsize=18)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=2,
+                lyric_tokens=["lời", "cuối", "khổ", "một"],
+                chord_tokens=["Am"],
+            )
+            self.assertGreater(report["lyric_chord_clearance_issue_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+            issue = report["page_details"][0]["text_geometry"]["lyric_chord_clearance_issues"][0]
+            self.assertEqual(issue["chord"], "Am")
+            self.assertLess(issue["vertical_gap_pt"], 10.0)
+
+    def test_accepts_lyric_and_chord_with_safe_cross_system_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lyric_chord_safe.pdf"
+            document = self._make_pdf([2])
+            page = document[0]
+            page.insert_text((120, 200), "lời cuối khổ một", fontsize=18)
+            page.insert_text((120, 248), "Am", fontsize=18)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=2,
+                lyric_tokens=["lời", "cuối", "khổ", "một"],
+                chord_tokens=["Am"],
+            )
+            self.assertEqual(report["lyric_chord_clearance_issue_count"], 0)
+
     def test_staffless_page_is_a_visual_integrity_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "blank_page.pdf"
