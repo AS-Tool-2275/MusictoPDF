@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pymupdf as fitz
 
-from pdf_visual_qa import MIN_LYRIC_WORD_GAP_PT
+from pdf_visual_qa import MIN_LYRIC_WORD_GAP_PT, MIN_LYRIC_STAFF_CLEARANCE_PT, MIN_LYRIC_CHORD_GAP_PT
 
 from pdf_visual_qa import inspect_pdf_layout
 
@@ -193,7 +193,8 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertEqual(report["text_geometry_status"], "REVIEW")
             issue = report["page_details"][0]["text_geometry"]["lyric_chord_clearance_issues"][0]
             self.assertEqual(issue["chord"], "Am")
-            self.assertLess(issue["vertical_gap_pt"], 10.0)
+            self.assertLess(issue["vertical_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
+            self.assertEqual(issue["required_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
 
     def test_accepts_lyric_and_chord_with_safe_cross_system_gap(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,6 +212,10 @@ class PdfVisualQaTests(unittest.TestCase):
                 chord_tokens=["Am"],
             )
             self.assertEqual(report["lyric_chord_clearance_issue_count"], 0)
+
+    def test_staff_clearance_requires_ten_points(self):
+        self.assertEqual(MIN_LYRIC_STAFF_CLEARANCE_PT, 10.0)
+        self.assertEqual(MIN_LYRIC_CHORD_GAP_PT, 14.0)
 
     def test_staffless_page_is_a_visual_integrity_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
