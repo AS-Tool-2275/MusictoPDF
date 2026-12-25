@@ -42,7 +42,7 @@ DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
 # Harmony symbols occupy the area immediately above the next staff. Reserve
 # explicit room after the previous lyric block so chord labels cannot collide
 # with the last verse row when the renderer places them above that staff.
-CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 20.0
+CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 30.0
 MIN_LYRIC_WORD_GAP_MM = 3.0
 
 
@@ -1234,6 +1234,7 @@ def _optimize_musicxml_layout_once(
             "lowest_note_y_tenths": round(lowest_note, 2),
             "system_chord_labels": system_chord_labels,
             "chord_clearance_before_next_system_mm": 0.0,
+            "vertical_flow_order": "staff_then_all_verse_rows_then_next_staff",
             **{key: round(value, 2) for key, value in metrics.items()},
         })
 
@@ -1381,7 +1382,9 @@ def _optimize_musicxml_layout_once(
         "measure_widths": records,
         "principles": [
             "No note or rest is inserted, removed, or changed by the spacing optimizer.",
+            "Vertical order is staff, all lyric verse rows for that staff, then the next staff.",
             "Every lyric row is placed below the lowest notehead in its system.",
+            "The next system starts only after the complete previous lyric block and a reserved chord-label lane.",
             "Rows use estimated glyph height plus inter-row clearance.",
             "Multi-verse lyric blocks retain an 8 mm paragraph gap; one-row blocks use 6 mm.",
             "Pages are packed using staff height, lyric block height and the gap after each block.",
