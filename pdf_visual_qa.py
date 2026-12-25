@@ -134,8 +134,19 @@ def _extract_visual_word_boxes(page: fitz.Page) -> list[tuple[float, float, floa
                         continue
                     bbox = char.get("bbox")
                     if bbox and len(bbox) == 4:
+                        box = tuple(float(item) for item in bbox)
+                        if current_boxes:
+                            previous = current_boxes[-1]
+                            horizontal_gap = box[0] - previous[2]
+                            glyph_height = max(
+                                box[3] - box[1], previous[3] - previous[1], 1.0
+                            )
+                            # Split visually separate words even when the PDF
+                            # extractor omitted whitespace between positioned runs.
+                            if horizontal_gap > max(1.0, glyph_height * 0.08):
+                                flush()
                         current_text.append(value)
-                        current_boxes.append(tuple(float(item) for item in bbox))
+                        current_boxes.append(box)
                 flush()
 
                 if not chars and span.get("text"):
