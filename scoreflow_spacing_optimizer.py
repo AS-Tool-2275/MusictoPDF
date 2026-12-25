@@ -43,6 +43,7 @@ DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
 # explicit room after the previous lyric block so chord labels cannot collide
 # with the last verse row when the renderer places them above that staff.
 CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 20.0
+MIN_LYRIC_WORD_GAP_MM = 3.0
 
 
 def _verovio_lyric_size(font_size_pt: float) -> float:
@@ -250,7 +251,7 @@ def _lyric_row_width(words: list[tuple[str, str]], size_pt: float, font: Any) ->
         if syllabic in {"begin", "middle"}:
             width += 2.4
         if index < len(words) - 1:
-            width += 5.0
+            width += MIN_LYRIC_WORD_GAP_MM
     return width
 
 
@@ -1413,9 +1414,12 @@ def optimize_musicxml_layout(
         if minimum_lyric_font_size_pt is not None else base_size * 0.85
     )
     if auto_fit_lyric_size:
+        # Try the original size first, then reduce in explicit 5% steps.
+        scales = [1.0, 0.95, 0.90, 0.85]
         candidates = [
-            round(base_size - 0.5 * index, 2)
-            for index in range(int(math.floor((base_size - minimum_size) / 0.5)) + 1)
+            round(base_size * scale, 2)
+            for scale in scales
+            if base_size * scale >= minimum_size - 1e-6
         ]
         if not candidates or candidates[-1] > minimum_size + 1e-6:
             candidates.append(round(minimum_size, 2))
