@@ -1,0 +1,51 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from musicxml_theory_qa import analyze_musicxml_theory
+
+
+class MusicXmlTheoryQaTests(unittest.TestCase):
+    def test_analyzes_treble_and_bass_staff_independently(self):
+        xml = b"""<score-partwise>
+          <part-list/><part id="P1">
+            <measure number="1">
+              <attributes>
+                <divisions>1</divisions>
+                <key><fifths>2</fifths><mode>major</mode></key>
+                <time><beats>4</beats><beat-type>4</beat-type></time>
+                <clef number="1"><sign>G</sign><line>2</line></clef>
+                <clef number="2"><sign>F</sign><line>4</line></clef>
+              </attributes>
+              <note><pitch><step>F</step><octave>5</octave></pitch><duration>1</duration><staff>1</staff></note>
+              <note><pitch><step>G</step><octave>2</octave></pitch><duration>1</duration><staff>2</staff></note>
+            </measure>
+          </part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "two_staff.musicxml"
+            path.write_bytes(xml)
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["staff_count"], 2)
+        first, second = report["staffs"]
+        self.assertEqual(first["clef"], {"sign": "G", "line": 2, "octave_change": 0})
+        self.assertEqual(second["clef"], {"sign": "F", "line": 4, "octave_change": 0})
+        self.assertEqual(first["meter"], "4/4")
+        self.assertEqual(second["key_signature_alterations"], {"F": 1, "C": 1})
+
+    def test_flags_missing_clef_on_a_used_staff(self):
+        xml = b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><clef number="1"><sign>G</sign><line>2</line></clef></attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><staff>2</staff></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "missing_clef.musicxml"
+            path.write_bytes(xml)
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["status"], "REVIEW")
+        self.assertIn("missing_staff_clef", [item["code"] for item in report["issues"]])
+
+
+if __name__ == "__main__":
+    unittest.main()
