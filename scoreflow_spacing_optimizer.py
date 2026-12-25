@@ -42,7 +42,7 @@ DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
 # Harmony symbols occupy the area immediately above the next staff. Reserve
 # explicit room after the previous lyric block so chord labels cannot collide
 # with the last verse row when the renderer places them above that staff.
-CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 14.0
+CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 20.0
 
 
 def _verovio_lyric_size(font_size_pt: float) -> float:
