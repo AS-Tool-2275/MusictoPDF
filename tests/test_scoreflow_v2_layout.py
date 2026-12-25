@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths, _font_vertical_metrics, _lyric_vertical_metrics, _lyric_row_width, CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM, MIN_LYRIC_WORD_GAP_MM
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths, _font_vertical_metrics, _lyric_vertical_metrics, _lyric_row_width, CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM, MIN_LYRIC_WORD_GAP_MM, MIN_LYRIC_STAFF_CLEARANCE_PT
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -544,6 +544,9 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         self.assertGreater(budget, 200.0)
         self.assertEqual(distribution, [2, 2, 2, 2])
         self.assertEqual(breaks, [2, 4, 6])
+
+    def test_lyrics_are_anchored_at_least_ten_points_below_lowest_note(self):
+        self.assertEqual(MIN_LYRIC_STAFF_CLEARANCE_PT, 10.0)
 
     def test_optimizer_reserves_vertical_lane_before_next_system_chords(self):
         with tempfile.TemporaryDirectory() as td:
