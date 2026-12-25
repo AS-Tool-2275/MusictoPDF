@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scoreflow_spacing_optimizer import _choose_phrase_aware_system_breaks
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
@@ -31,6 +32,21 @@ XML = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class ScoreFlowV2LayoutTests(unittest.TestCase):
+    def test_v1_global_dp_selects_system_count_without_precomputed_group_count(self):
+        starts = _choose_phrase_aware_system_breaks([90.0] * 5, 200.0)
+        self.assertEqual(starts, [0, 2, 3])
+        self.assertEqual(len(starts), 3)
+
+    def test_v1_global_dp_respects_phrase_boundary_penalties(self):
+        neutral = _choose_phrase_aware_system_breaks(
+            [80.0] * 5, 200.0, boundary_penalties=[0.0] * 5
+        )
+        avoid_break_after_second = _choose_phrase_aware_system_breaks(
+            [80.0] * 5, 200.0, boundary_penalties=[0.0, 10.0, 0.0, 0.0, 0.0]
+        )
+        self.assertEqual(neutral, [0, 2, 4])
+        self.assertNotEqual(avoid_break_after_second, neutral)
+
     def test_vertical_page_packing_uses_actual_font_metrics_for_one_to_four_verses(self):
         for font_size in (14.0, 16.0, 20.0, 32.95):
             font_metrics = _font_vertical_metrics(None, font_size)
