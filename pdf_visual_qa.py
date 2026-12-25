@@ -155,6 +155,7 @@ def _text_geometry(
     chord_inventory = _lyric_token_inventory(chord_tokens)
     words = _extract_visual_word_boxes(page)
     page_rect = page.rect
+    scale = float(dpi) / 72.0
     normalized: list[dict[str, Any]] = []
     out_of_page = []
     for item in words:
