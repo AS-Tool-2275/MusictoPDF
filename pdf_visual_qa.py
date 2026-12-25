@@ -60,14 +60,27 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
         if x_ranges:
             left = min(x[0] for x in x_ranges)
             right = max(x[1] for x in x_ranges)
+            common_left = max(x[0] for x in x_ranges)
+            common_right = min(x[1] for x in x_ranges)
+            common_overlap_ratio = max(0, common_right - common_left) / max(1, right - left)
+            line_widths = np.asarray([x[1] - x[0] for x in x_ranges], dtype=float)
+            mean_line_width = float(line_widths.mean()) if len(line_widths) else 0.0
+            line_width_cv = (
+                float(line_widths.std() / mean_line_width)
+                if mean_line_width > 0 else 1.0
+            )
         else:
             left, right = 0, binary.shape[1] - 1
+            common_overlap_ratio, line_width_cv = 0.0, 1.0
         width_ratio = (right - left) / max(1, binary.shape[1])
-        # Lyrics, underlines and other text can contain several short parallel
-        # strokes. They may accidentally cluster into five horizontal bands,
-        # but a staff normally spans a substantial part of the printable page.
-        # Reject short text fragments instead of counting them as a second staff.
-        if width_ratio < 0.45:
+        # True staff lines normally share almost the same horizontal extent.
+        # Lyric glyph strokes can form five short horizontal bands, but their
+        # left/right edges vary from row to row. Use cross-line alignment
+        # instead of an absolute width threshold so genuinely short final
+        # systems remain detectable.
+        if width_ratio < 0.45 and (
+            common_overlap_ratio < 0.55 or line_width_cv > 0.40
+        ):
             continue
         systems.append({
             "top_px": group[0],
@@ -78,6 +91,8 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
             "left_ratio": round(left / binary.shape[1], 4),
             "right_ratio": round(right / binary.shape[1], 4),
             "width_ratio": round(width_ratio, 4),
+            "line_extent_overlap_ratio": round(common_overlap_ratio, 4),
+            "line_extent_width_cv": round(line_width_cv, 4),
         })
     return len(systems), systems
 
