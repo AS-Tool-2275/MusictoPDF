@@ -511,26 +511,49 @@ def _lyric_lanes_for_systems(
     return lanes
 
 
+def _note_track_key(note: etree._Element) -> tuple[str, str]:
+    """Return the MusicXML staff/voice lane for a note (implicit values are 1)."""
+    staff = _text(_child(note, "staff")) or "1"
+    voice = _text(_child(note, "voice")) or "1"
+    return staff, voice
+
+
 def _match_notes(
     score: dict[str, Any],
     offset: int,
     measures: list[etree._Element],
+    *,
+    track_key: tuple[str, str] | None = None,
+    staff_index: int | None = None,
 ) -> tuple[dict[int, list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Match one MusicXML staff/voice lane to the OMR note sequence.
+
+    MusicXML voices are serialized in document order, not necessarily in
+    sounding-time order: backup/forward can interleave voices. Filter to one
+    staff/voice before sequence matching, and allow a sparse track to match a
+    subset of OMR notes instead of rejecting every measure with a count delta.
+    """
     by_measure: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for item in score.get("notes", []):
         try:
+            item_staff = int(item.get("staffIndex", 0))
+            if staff_index is not None and item_staff != staff_index:
+                continue
             by_measure[int(item["measureIndex"])].append(item)
         except (KeyError, TypeError, ValueError):
             continue
+
     anchors: dict[int, list[dict[str, Any]]] = {}
-    issues = []
+    issues: list[dict[str, Any]] = []
     for local_index, region in enumerate(score.get("measures", [])):
         global_index = offset + local_index
         if global_index >= len(measures):
             continue
         xml_notes = [
             node for node in measures[global_index]
-            if _local(node) == "note" and _child(node, "pitch") is not None
+            if _local(node) == "note"
+            and _child(node, "pitch") is not None
+            and (track_key is None or _note_track_key(node) == track_key)
         ]
         omr_notes = sorted(
             by_measure.get(local_index, []),
@@ -539,72 +562,267 @@ def _match_notes(
         if not xml_notes or not omr_notes:
             anchors[global_index] = []
             continue
-        if abs(len(xml_notes) - len(omr_notes)) > 2:
-            issues.append({
-                "code": "note_count_disagreement",
-                "measure": global_index + 1,
-                "omr_notes": len(omr_notes),
-                "musicxml_notes": len(xml_notes),
-            })
-            anchors[global_index] = []
-            continue
 
         n, m = len(omr_notes), len(xml_notes)
-        if n == m:
-            # Score Reader writes the recognized pitch events in source order.
-            # Preserve this one-to-one sequence; pitch is a validation signal,
-            # not a reason to shift a repeated-note passage sideways.
-            pairs = [(index, index) for index in range(n)]
+
+        def pitch_delta(omr_note: dict[str, Any], xml_note: etree._Element) -> int | None:
+            expected = int(omr_note.get("clefBottomDiatonic", 0)) + int(omr_note.get("staffStep", 0))
+            actual = _pitch_index(xml_note)
+            return abs(expected - actual) if actual is not None else None
+
+        # Preserve the OMR's source order when every paired pitch agrees.
+        direct_pairs = [(index, index) for index in range(min(n, m))]
+        if n == m and all(pitch_delta(omr_notes[i], xml_notes[j]) is not None and pitch_delta(omr_notes[i], xml_notes[j]) <= 1 for i, j in direct_pairs):
+            pairs = direct_pairs
         else:
-            inf = 1e9
-            dp = [[inf] * (m + 1) for _ in range(n + 1)]
-            back: list[list[tuple[int, int, str] | None]] = [[None] * (m + 1) for _ in range(n + 1)]
+            # Monotonic subsequence matching supports extra OMR events, extra
+            # MusicXML events, and voice-specific note streams. A pitch match
+            # is permitted only within one diatonic staff step; larger
+            # disagreements are skipped rather than coerced into false anchors.
+            infinity = float("inf")
+            dp = [[infinity] * (m + 1) for _ in range(n + 1)]
+            back: list[list[tuple[int, int, str] | None]] = [
+                [None] * (m + 1) for _ in range(n + 1)
+            ]
             dp[0][0] = 0.0
+            skip_cost = 1.0
             for i in range(n + 1):
                 for j in range(m + 1):
                     base = dp[i][j]
-                    if base >= inf:
+                    if base == infinity:
                         continue
-                    if i < n and base + 1.4 < dp[i + 1][j]:
-                        dp[i + 1][j], back[i + 1][j] = base + 1.4, (i, j, "skip_omr")
-                    if j < m and base + 1.4 < dp[i][j + 1]:
-                        dp[i][j + 1], back[i][j + 1] = base + 1.4, (i, j, "skip_xml")
+                    if i < n and base + skip_cost < dp[i + 1][j]:
+                        dp[i + 1][j], back[i + 1][j] = base + skip_cost, (i, j, "skip_omr")
+                    if j < m and base + skip_cost < dp[i][j + 1]:
+                        dp[i][j + 1], back[i][j + 1] = base + skip_cost, (i, j, "skip_xml")
                     if i < n and j < m:
-                        expected = int(omr_notes[i].get("clefBottomDiatonic", 0)) + int(omr_notes[i].get("staffStep", 0))
-                        actual = _pitch_index(xml_notes[j])
-                        if actual is not None:
-                            pitch_cost = min(3.5, abs(expected - actual))
-                            if base + pitch_cost < dp[i + 1][j + 1]:
-                                dp[i + 1][j + 1], back[i + 1][j + 1] = base + pitch_cost, (i, j, "match")
+                        delta = pitch_delta(omr_notes[i], xml_notes[j])
+                        if delta is not None and delta <= 1:
+                            candidate = base + 0.10 * delta
+                            if candidate < dp[i + 1][j + 1]:
+                                dp[i + 1][j + 1], back[i + 1][j + 1] = candidate, (i, j, "match")
             pairs = []
             i, j = n, m
             while i or j:
                 step = back[i][j]
                 if step is None:
                     break
-                pi, pj, op = step
-                if op == "match":
+                pi, pj, operation = step
+                if operation == "match":
                     pairs.append((pi, pj))
                 i, j = pi, pj
             pairs.reverse()
+
         region_left = float(region.get("left", 0))
         region_width = float(region.get("right", 1)) - region_left
         mapped = []
         for oi, xi in pairs:
             omr_note, xml_note = omr_notes[oi], xml_notes[xi]
-            expected = int(omr_note.get("clefBottomDiatonic", 0)) + int(omr_note.get("staffStep", 0))
-            actual = _pitch_index(xml_note)
-            if actual is None or abs(expected - actual) > 1:
+            delta = pitch_delta(omr_note, xml_note)
+            if delta is None or delta > 1:
                 continue
             x = region_left + max(0.0, min(1.0, float(omr_note.get("positionInMeasure", 0)))) * region_width
             tie = any(
                 _local(child) == "tie" and child.get("type") == "stop"
                 for child in xml_note
             )
-            mapped.append({"x": x, "note": xml_note, "measure": global_index + 1, "tie_continuation": tie})
+            mapped.append({
+                "x": x,
+                "note": xml_note,
+                "measure": global_index + 1,
+                "tie_continuation": tie,
+                "pitch_error_steps": delta,
+            })
         anchors[global_index] = sorted(mapped, key=lambda item: item["x"])
+        if not mapped:
+            issues.append({
+                "code": "no_pitch_consistent_anchors",
+                "measure": global_index + 1,
+                "omr_notes": n,
+                "musicxml_track_notes": m,
+                "track": list(track_key) if track_key else None,
+            })
     return anchors, issues
 
+
+def _resolve_lyric_track_for_system(
+    parts: list[etree._Element],
+    score: dict[str, Any],
+    offset: int,
+    total_measure_count: int,
+    system: dict[str, Any],
+) -> dict[str, Any]:
+    """Select the source melody lane using OMR pitch sequence evidence.
+
+    Candidate lanes are (part, staff, voice). Each candidate is aligned
+    independently to the OMR notes on the corresponding staff. Selection is
+    automatic only when one candidate has strong coverage and a clear margin;
+    ambiguous polyphony remains REVIEW rather than receiving guessed lyrics.
+    """
+    system_measure_indices = set(int(value) for value in system.get("measure_indices", []))
+    page_measure_indices = set(range(len(score.get("measures", []))))
+    omr_notes = score.get("notes", [])
+
+    candidate_tracks: list[tuple[int, etree._Element, list[etree._Element], tuple[str, str]]] = []
+    for part_index, candidate_part in enumerate(parts):
+        candidate_measures = [
+            node for node in candidate_part if _local(node) == "measure"
+        ]
+        if len(candidate_measures) != total_measure_count:
+            continue
+        tracks = {
+            _note_track_key(note)
+            for note in candidate_part.iter()
+            if _local(note) == "note" and _child(note, "pitch") is not None
+        }
+        for track_key in sorted(tracks):
+            candidate_tracks.append((part_index, candidate_part, candidate_measures, track_key))
+
+    if not candidate_tracks:
+        return {
+            "status": "REVIEW",
+            "error": "no_part_with_matching_measure_count",
+            "anchors_by_measure": {},
+            "candidate_scores": [],
+        }
+
+    # Prefer system-local evidence. Very short systems fall back to all notes
+    # on the page so a single isolated note cannot decide between two voices.
+    system_omr_count = sum(
+        1 for item in omr_notes
+        if int(item.get("measureIndex", -1)) in system_measure_indices
+    )
+    scope = system_measure_indices if system_omr_count >= 3 else page_measure_indices
+
+    ranked: list[dict[str, Any]] = []
+    for part_index, candidate_part, candidate_measures, track_key in candidate_tracks:
+        staff_number = int(track_key[0]) if str(track_key[0]).isdigit() else 1
+        target_staff_index = max(0, staff_number - 1)
+        expected_by_measure: dict[int, int] = defaultdict(int)
+        for item in omr_notes:
+            try:
+                if int(item.get("staffIndex", 0)) == target_staff_index and int(item.get("measureIndex", -1)) in scope:
+                    expected_by_measure[int(item["measureIndex"])] += 1
+            except (TypeError, ValueError):
+                continue
+        expected_count = sum(expected_by_measure.values())
+        if expected_count == 0:
+            continue
+
+        candidate_anchors, candidate_issues = _match_notes(
+            score,
+            offset,
+            candidate_measures,
+            track_key=track_key,
+            staff_index=target_staff_index,
+        )
+        scoped_measures = {
+            offset + local_index for local_index in scope
+            if offset + local_index < total_measure_count
+        }
+        matched_by_measure = {
+            measure_index: len(candidate_anchors.get(measure_index, []))
+            for measure_index in scoped_measures
+        }
+        matched_count = sum(matched_by_measure.values())
+        measures_with_notes = sum(1 for count in expected_by_measure.values() if count > 0)
+        measures_covered = sum(
+            1 for local_index, expected in expected_by_measure.items()
+            if expected > 0 and matched_by_measure.get(offset + local_index, 0) > 0
+        )
+        match_ratio = matched_count / max(1, expected_count)
+        coverage_ratio = measures_covered / max(1, measures_with_notes)
+        confidence_score = 0.85 * match_ratio + 0.15 * coverage_ratio
+        ranked.append({
+            "part_index": part_index,
+            "part": candidate_part,
+            "measures": candidate_measures,
+            "track_key": track_key,
+            "staff_index": target_staff_index,
+            "expected_omr_notes": expected_count,
+            "matched_notes": matched_count,
+            "match_ratio": match_ratio,
+            "measure_coverage": coverage_ratio,
+            "confidence_score": confidence_score,
+            "anchors_by_measure": candidate_anchors,
+            "issues": candidate_issues,
+        })
+
+    ranked.sort(
+        key=lambda item: (
+            item["confidence_score"],
+            item["matched_notes"],
+            item["measure_coverage"],
+        ),
+        reverse=True,
+    )
+    if not ranked:
+        return {
+            "status": "REVIEW",
+            "error": "no_omr_staff_track_candidate",
+            "anchors_by_measure": {},
+            "candidate_scores": [],
+        }
+
+    best = ranked[0]
+    runner_up = ranked[1] if len(ranked) > 1 else None
+    margin = (
+        best["confidence_score"] - runner_up["confidence_score"]
+        if runner_up else 1.0
+    )
+    enough_evidence = best["expected_omr_notes"] >= (3 if runner_up else 1)
+    strong_match = best["match_ratio"] >= (0.68 if runner_up else 0.60)
+    decisive = runner_up is None or margin >= 0.15
+    selected = enough_evidence and strong_match and decisive
+
+    candidate_scores = [
+        {
+            "part_index": item["part_index"],
+            "part_id": item["part"].get("id"),
+            "staff": item["track_key"][0],
+            "voice": item["track_key"][1],
+            "expected_omr_notes": item["expected_omr_notes"],
+            "matched_notes": item["matched_notes"],
+            "match_ratio": round(item["match_ratio"], 4),
+            "measure_coverage": round(item["measure_coverage"], 4),
+            "confidence_score": round(item["confidence_score"], 4),
+        }
+        for item in ranked[:8]
+    ]
+    if not selected:
+        return {
+            "status": "REVIEW",
+            "error": "ambiguous_or_weak_lyric_track_match",
+            "margin": round(margin, 4),
+            "anchors_by_measure": {},
+            "candidate_scores": candidate_scores,
+            "scope": "system" if scope == system_measure_indices else "page_fallback",
+        }
+
+    selected_anchors: dict[int, list[dict[str, Any]]] = {}
+    for local_index in system_measure_indices:
+        global_index = offset + local_index
+        anchors = best["anchors_by_measure"].get(global_index, [])
+        for anchor in anchors:
+            anchor["part"] = best["part"]
+            anchor["part_id"] = best["part"].get("id")
+            anchor["track_key"] = list(best["track_key"])
+        selected_anchors[global_index] = anchors
+
+    return {
+        "status": "PASS",
+        "selected_part_index": best["part_index"],
+        "selected_part_id": best["part"].get("id"),
+        "selected_staff": best["track_key"][0],
+        "selected_voice": best["track_key"][1],
+        "match_ratio": round(best["match_ratio"], 4),
+        "measure_coverage": round(best["measure_coverage"], 4),
+        "margin": round(margin, 4),
+        "anchors_by_measure": selected_anchors,
+        "candidate_scores": candidate_scores,
+        "issues": best["issues"],
+        "scope": "system" if scope == system_measure_indices else "page_fallback",
+    }
 
 def _align_words_to_anchors(
     words: list[dict[str, Any]],
@@ -765,13 +983,13 @@ def _has_rest_between(
         return True
     if end_index <= start_index:
         return True
-    voice = _text(_child(start_note, "voice")) or "1"
+    track_key = _note_track_key(start_note)
     for node in sequence[start_index + 1:end_index]:
-        node_voice = _text(_child(node, "voice")) or "1"
-        if node_voice == voice and _child(node, "rest") is not None:
-            return True
-        if node_voice != voice:
-            # Multi-voice overlap is ambiguous for syllable-to-note extension.
+        # Other voices may be serialized between two events of the selected
+        # melody lane. They do not interrupt a melisma on this lane.
+        if _note_track_key(node) != track_key:
+            continue
+        if _child(node, "rest") is not None:
             return True
     return False
 
@@ -893,29 +1111,27 @@ def recover_lyrics_from_source(
     title, composer = _source_metadata(sources)
     _add_identification(root, title, composer)
     parts = [node for node in root if _local(node) == "part"]
-    if len(parts) != 1:
-        return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "multi_part_alignment_requires_review", "lyrics_inserted": 0}
-    part = parts[0]
-    measures = [node for node in part if _local(node) == "measure"]
-    voices = {
-        _text(_child(note, "voice")) or "1"
-        for note in part.iter()
-        if _local(note) == "note" and _child(note, "rest") is None
-    }
-    if len(voices) > 1:
-        return {
-            "engine": "ScoreFlow Vietnamese Lyrics OCR",
-            "version": "2.4.2",
-            "status": "REVIEW",
-            "error": "multi_voice_alignment_requires_review",
-            "voices_detected": sorted(voices),
-            "lyrics_inserted": 0,
-            "note": "Lyrics OCR note alignment is restricted to one voice per part until a voice-aware alignment model is available.",
-        }
+    if not parts:
+        return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "musicxml_has_no_parts", "lyrics_inserted": 0}
     total_regions = sum(len(page.get("score", {}).get("measures", [])) for page in pages)
-    if total_regions != len(measures):
-        return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "omr_musicxml_measure_count_mismatch", "omr_regions": total_regions, "musicxml_measures": len(measures), "lyrics_inserted": 0}
+    eligible_parts = [
+        part for part in parts
+        if sum(1 for node in part if _local(node) == "measure") == total_regions
+    ]
+    if not eligible_parts:
+        return {
+            "engine": "ScoreFlow Lyrics OCR",
+            "status": "REVIEW",
+            "error": "omr_musicxml_measure_count_mismatch",
+            "omr_regions": total_regions,
+            "musicxml_part_measure_counts": [
+                {"part_id": part.get("id"), "measures": sum(1 for node in part if _local(node) == "measure")}
+                for part in parts
+            ],
+            "lyrics_inserted": 0,
+        }
 
+    selected_parts: list[etree._Element] = []
     insertions, unresolved, page_reports = [], [], []
     section_measures: dict[int, set[int]] = defaultdict(set)
     extenders = 0
@@ -941,10 +1157,18 @@ def recover_lyrics_from_source(
         # these page-coordinate boxes into its own lyric lane. Never OCR a
         # short crop that can cut Vietnamese accents or letter tops.
         page_ocr_lines = _ocr_lines(image, language)
-        anchors_by_measure, anchor_issues = _match_notes(score, offset, measures)
         page_systems = []
         page_unresolved = 0
+        page_alignment_issues: list[dict[str, Any]] = []
         for system_index, system in enumerate(systems):
+            track_resolution = _resolve_lyric_track_for_system(
+                eligible_parts,
+                score,
+                offset,
+                total_regions,
+                system,
+            )
+            page_alignment_issues.extend(track_resolution.get("issues", []))
             lane = lyric_lanes[system_index] if system_index < len(lyric_lanes) else {}
             if not lane or lane.get("bottom", 0) <= lane.get("top", 0) + 10:
                 page_systems.append({
@@ -980,15 +1204,46 @@ def recover_lyrics_from_source(
                 ) / max(1.0, lane["spacing"])
                 # Word x/y coordinates are already normalized to the complete
                 # source page by _ocr_lines().
-            anchors = [];
             measure_numbers = [offset + index + 1 for index in system["measure_indices"]]
+            if track_resolution.get("status") != "PASS":
+                page_unresolved += 1
+                page_systems.append({
+                    "system": system_index + 1,
+                    "status": "REVIEW",
+                    "reason": track_resolution.get("error", "lyric_track_not_resolved"),
+                    "measures": measure_numbers,
+                    "voice_selection": {
+                        key: value for key, value in track_resolution.items()
+                        if key not in {"anchors_by_measure", "issues"}
+                    },
+                    "lines": [],
+                })
+                continue
+            selected_part = next(
+                (
+                    part for part in eligible_parts
+                    if part.get("id") == track_resolution.get("selected_part_id")
+                ),
+                None,
+            )
+            if selected_part is not None and all(selected_part is not item for item in selected_parts):
+                selected_parts.append(selected_part)
+            anchors = []
             for local_index in system["measure_indices"]:
                 anchors.extend(
-                    item for item in anchors_by_measure.get(offset + local_index, [])
+                    item for item in track_resolution.get("anchors_by_measure", {}).get(offset + local_index, [])
                     if not item["tie_continuation"]
                 )
             anchors.sort(key=lambda item: item["x"])
-            system_result = {"system": system_index + 1, "measures": measure_numbers, "lines": []}
+            system_result = {
+                "system": system_index + 1,
+                "measures": measure_numbers,
+                "voice_selection": {
+                    key: value for key, value in track_resolution.items()
+                    if key not in {"anchors_by_measure", "issues"}
+                },
+                "lines": [],
+            }
             for line_index, line in enumerate(lyric_lines):
                 raw = line["text"].strip()
                 chorus_marker = bool(_SECTION_MARKER.match(raw))
@@ -1117,7 +1372,7 @@ def recover_lyrics_from_source(
                     if right_index > left_index + 1:
                         start_note = left_match["anchor"]["note"]
                         end_note = right_match["anchor"]["note"]
-                        if _has_rest_between(part, start_note, end_note):
+                        if _has_rest_between(left_match["anchor"]["part"], start_note, end_note):
                             continue
                         continuation_notes = [
                             item["note"]
@@ -1144,15 +1399,20 @@ def recover_lyrics_from_source(
             "page": page_number,
             "status": "PASS" if page_systems and page_unresolved == 0 else "REVIEW",
             "systems": page_systems,
-            "note_alignment_issues": anchor_issues,
+            "note_alignment_issues": page_alignment_issues,
             "words_unaligned": page_unresolved,
         })
         offset += len(regions)
 
     for verse in sorted(section_measures):
-        for note in list(part.iter()):
-            if _local(note) == "note" and any(_local(child) == "lyric" and (child.get("number") or "1") == str(verse) for child in note):
-                extenders += _add_tie_extenders(part, note, verse)
+        for selected_part in selected_parts:
+            for note in list(selected_part.iter()):
+                if _local(note) == "note" and any(
+                    _local(child) == "lyric"
+                    and (child.get("number") or "1") == str(verse)
+                    for child in note
+                ):
+                    extenders += _add_tie_extenders(selected_part, note, verse)
     sections = []
     allowed = set()
     for verse, numbers in sorted(section_measures.items()):
@@ -1195,7 +1455,7 @@ def recover_lyrics_from_source(
         "allowed_incomplete_measures": sorted(allowed),
         "pages": page_reports,
         "review_required": status != "PASS",
-        "alignment_method": "monotonic_word_note_sequence_with_horizontal_geometry",
+        "alignment_method": "omr_pitch_validated_part_staff_voice_selection_then_monotonic_word_note_geometry",
         "lyric_lane_policy": "staff-relative lyric band; next-system chord lane excluded",
-        "note": "Mỗi hàng lời được căn độc lập theo thứ tự chữ/nốt và tọa độ ngang; số phiên khúc được giữ theo số in trên dòng hoặc vị trí hàng lời. Không sinh lyric nếu không đủ bằng chứng.",
+        "note": "Mỗi hệ nhạc chọn tuyến part/staff/voice bằng độ khớp chuỗi cao độ OMR; các hàng lời được căn độc lập lên cùng tuyến nốt melody. Track không đủ bằng chứng hoặc không có ưu thế rõ ràng sẽ REVIEW, không đoán bè.",
     }
