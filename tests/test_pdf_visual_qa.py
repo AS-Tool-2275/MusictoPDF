@@ -49,9 +49,10 @@ class PdfVisualQaTests(unittest.TestCase):
             _draw_system(page, 100)
             # Five short parallel strokes mimic horizontal glyph/text artifacts,
             # but do not span enough of the page to be a notation staff.
-            for index in range(5):
+            x_ranges = [(100, 215), (145, 280), (115, 245), (175, 285), (95, 230)]
+            for index, (left, right) in enumerate(x_ranges):
                 y = 300 + index * 10
-                page.draw_line((100, y), (280, y), width=0.7)
+                page.draw_line((left, y), (right, y), width=0.7)
             document.save(path)
             document.close()
             with fitz.open(path) as rendered:
