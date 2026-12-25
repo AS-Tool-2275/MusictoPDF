@@ -19,6 +19,7 @@ from lyrics_ocr import (
     _append_lyric,
     _merge_ocr_candidate_lines,
     _has_unmatched_lyric_between,
+    _resolve_lyric_track_for_system,
 )
 
 
@@ -217,7 +218,7 @@ class LyricsOcrTests(unittest.TestCase):
         notes = part.xpath(".//*[local-name()='note']")
         self.assertTrue(_has_rest_between(part, notes[0], notes[2]))
 
-    def test_melisma_does_not_cross_a_voice_change(self):
+    def test_melisma_ignores_interleaved_other_voice_events(self):
         root = etree.fromstring(
             b"""<score-partwise>
               <part-list/>
@@ -235,7 +236,101 @@ class LyricsOcrTests(unittest.TestCase):
         )
         part = root.xpath("//*[local-name()='part']")[0]
         notes = part.xpath(".//*[local-name()='note']")
-        self.assertTrue(_has_rest_between(part, notes[0], notes[2]))
+        self.assertFalse(_has_rest_between(part, notes[0], notes[2]))
+
+    def test_omr_pitch_sequence_selects_melody_voice_from_polyphonic_part(self):
+        root = etree.fromstring(
+            b"""<score-partwise>
+              <part-list/>
+              <part id="P1"><measure number="1">
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <backup><duration>4</duration></backup>
+                <note><pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice></note>
+                <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice></note>
+                <note><pitch><step>B</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice></note>
+                <note><pitch><step>C</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice></note>
+              </measure></part>
+            </score-partwise>"""
+        )
+        omr_notes = [
+            {"measureIndex": 0, "positionInMeasure": x, "clefBottomDiatonic": 28, "staffStep": step, "staffIndex": 0}
+            for x, step in zip((0.10, 0.32, 0.58, 0.86), (0, 1, 2, 3))
+        ]
+        result = _resolve_lyric_track_for_system(
+            root.xpath("//*[local-name()='part']"),
+            {
+                "measures": [{"left": 0.1, "right": 0.9}],
+                "notes": omr_notes,
+            },
+            0,
+            1,
+            {"measure_indices": [0]},
+        )
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["selected_voice"], "1")
+        self.assertEqual(len(result["anchors_by_measure"][0]), 4)
+        self.assertEqual(result["candidate_scores"][0]["voice"], "1")
+
+    def test_ambiguous_polyphonic_tracks_remain_review(self):
+        part = etree.fromstring(
+            b"""<part id="P1"><measure number="1">
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+              <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+              <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+              <note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+              <backup><duration>4</duration></backup>
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+              <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+              <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+              <note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+            </measure></part>"""
+        )
+        omr_notes = [
+            {"measureIndex": 0, "positionInMeasure": x, "clefBottomDiatonic": 28, "staffStep": step, "staffIndex": 0}
+            for x, step in zip((0.10, 0.32, 0.58, 0.86), (0, 1, 2, 3))
+        ]
+        result = _resolve_lyric_track_for_system(
+            [part],
+            {"measures": [{"left": 0.1, "right": 0.9}], "notes": omr_notes},
+            0,
+            1,
+            {"measure_indices": [0]},
+        )
+        self.assertEqual(result["status"], "REVIEW")
+        self.assertEqual(result["error"], "ambiguous_or_weak_lyric_track_match")
+        self.assertEqual(result["candidate_scores"][0]["match_ratio"], 1.0)
+
+    def test_omr_selects_matching_part_when_musicxml_has_multiple_parts(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/>
+              <part id="P1"><measure number="1">
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+              </measure></part>
+              <part id="P2"><measure number="1">
+                <note><pitch><step>G</step><octave>2</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>A</step><octave>2</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>B</step><octave>2</octave></pitch><duration>1</duration><voice>1</voice></note>
+              </measure></part>
+            </score-partwise>"""
+        )
+        omr_notes = [
+            {"measureIndex": 0, "positionInMeasure": x, "clefBottomDiatonic": 28, "staffStep": step, "staffIndex": 0}
+            for x, step in zip((0.1, 0.5, 0.9), (0, 1, 2))
+        ]
+        result = _resolve_lyric_track_for_system(
+            root.xpath("//*[local-name()='part']"),
+            {"measures": [{"left": 0.0, "right": 1.0}], "notes": omr_notes},
+            0,
+            1,
+            {"measure_indices": [0]},
+        )
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["selected_part_id"], "P1")
 
     def test_embedded_pdf_metadata_restores_title_and_composer(self):
         with tempfile.TemporaryDirectory() as tmp:
