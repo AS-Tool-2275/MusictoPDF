@@ -45,13 +45,30 @@ def _is_placeholder_title(value: str | None) -> bool:
 
 
 
-_LEGACY_VIETNAMESE_FONT_MARKERS = ("VNI-", ".VN", "TCVN3", "ABC-", "VNTIME", "VN-TIME")
+_LEGACY_VIETNAMESE_FONT_MARKERS = ("TCVN3", "ABC-", ".VN", "VNTIME", "VN-TIME")
+_VNI_WINDOWS_FONT_RE = re.compile(r"(?:^|[^A-Z0-9])VNI(?:$|[^A-Z0-9])", re.I)
+
+
+def _legacy_vietnamese_font_encoding(font_name: str) -> str | None:
+    """Classify legacy Vietnamese font families without guessing text conversion.
+
+    VNI Windows fonts are a family, not a single VNI-Times face. Match the
+    VNI family token (including names such as 'VNI Times', 'VNI-Helve' and
+    'VNI-Book') while keeping TCVN3/ABC detection separate.
+    """
+    raw = str(font_name or "").strip()
+    value = re.sub(r"[^A-Z0-9.-]", "", raw.upper())
+    spaced = re.sub(r"[^A-Z0-9]+", " ", raw.upper()).strip()
+    if _VNI_WINDOWS_FONT_RE.search(spaced):
+        return "VNI_WINDOWS"
+    if any(marker in value for marker in _LEGACY_VIETNAMESE_FONT_MARKERS):
+        return "TCVN3_OR_ABC"
+    return None
 
 
 def _is_legacy_vietnamese_font_name(font_name: str) -> bool:
     """Detect common legacy Vietnamese font families in PDF text spans."""
-    value = re.sub(r"[^A-Z0-9.-]", "", str(font_name or "").upper())
-    return any(marker in value for marker in _LEGACY_VIETNAMESE_FONT_MARKERS)
+    return _legacy_vietnamese_font_encoding(font_name) is not None
 
 
 def _legacy_vietnamese_fonts_on_page(page: fitz.Page) -> list[str]:
@@ -245,6 +262,11 @@ def extract_source_metadata(
                         continue
                     text = page.get_text("text") or ""
                     legacy_fonts = _legacy_vietnamese_fonts_on_page(page)
+                    legacy_font_encodings = sorted({
+                        encoding
+                        for font_name in legacy_fonts
+                        if (encoding := _legacy_vietnamese_font_encoding(font_name))
+                    })
                     legacy_encoding_suspected = bool(legacy_fonts)
                     method = "pdf_text_layer"
                     bands_info = []
@@ -311,7 +333,20 @@ def extract_source_metadata(
                         "has_staff": bool(bands_info) if bands_info else None,
                         "method": method,
                         "legacy_vietnamese_fonts": legacy_fonts,
-                        "text_encoding": "LEGACY_FONT_SUSPECTED" if legacy_encoding_suspected else "PDF_TEXT_LAYER_UNVERIFIED",
+                        "text_encoding": (
+                            "VNI_WINDOWS_SUSPECTED"
+                            if "VNI_WINDOWS" in legacy_font_encodings
+                            else (
+                                "TCVN3_OR_ABC_SUSPECTED"
+                                if "TCVN3_OR_ABC" in legacy_font_encodings
+                                else (
+                                    "LEGACY_FONT_SUSPECTED"
+                                    if legacy_encoding_suspected
+                                    else "PDF_TEXT_LAYER_UNVERIFIED"
+                                )
+                            )
+                        ),
+                        "legacy_font_encodings": legacy_font_encodings,
                         "staff_bands": bands_info,
                         "text_preview": _normalise_lines(text)[:30],
                     })
