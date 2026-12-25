@@ -46,6 +46,23 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
         measures = [x for x in part if _local(x) == "measure"]
         for measure_index, measure in enumerate(measures):
             attributes = _child(measure, "attributes")
+            declared_staffs = {
+                _text(_child(note, "staff"), "1")
+                for note in measure if _local(note) == "note"
+            }
+            if attributes is not None:
+                declared_staffs.update(
+                    node.get("number", "1")
+                    for node in attributes
+                    if _local(node) in {"clef", "key", "time"}
+                )
+            for staff_no in declared_staffs:
+                staff_data.setdefault((part_id, staff_no), {
+                    "part": part_id, "staff": int(staff_no), "clef": None,
+                    "key_fifths": None, "key_mode": None, "meter": None,
+                    "note_count": 0, "pitched_note_count": 0,
+                    "explicit_accidental_count": 0, "measure_count": len(measures),
+                })
             if attributes is not None:
                 for clef in (x for x in attributes if _local(x) == "clef"):
                     staff_no = clef.get("number", "1")
