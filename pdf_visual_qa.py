@@ -62,6 +62,13 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
             right = max(x[1] for x in x_ranges)
         else:
             left, right = 0, binary.shape[1] - 1
+        width_ratio = (right - left) / max(1, binary.shape[1])
+        # Lyrics, underlines and other text can contain several short parallel
+        # strokes. They may accidentally cluster into five horizontal bands,
+        # but a staff normally spans a substantial part of the printable page.
+        # Reject short text fragments instead of counting them as a second staff.
+        if width_ratio < 0.45:
+            continue
         systems.append({
             "top_px": group[0],
             "bottom_px": group[-1],
@@ -70,7 +77,7 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
             "bottom_ratio": round(group[-1] / binary.shape[0], 4),
             "left_ratio": round(left / binary.shape[1], 4),
             "right_ratio": round(right / binary.shape[1], 4),
-            "width_ratio": round((right - left) / max(1, binary.shape[1]), 4),
+            "width_ratio": round(width_ratio, 4),
         })
     return len(systems), systems
 
