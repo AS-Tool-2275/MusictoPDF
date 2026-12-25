@@ -37,12 +37,12 @@ VEROVIO_REFERENCE_LYRIC_FONT_SIZE_PT = 32.95
 VEROVIO_REFERENCE_FONT_LINE_HEIGHT_EM = 1.36
 VEROVIO_MUSICXML_ROW_PITCH_CORRECTION = 1.30
 LYRIC_BASELINE_CLEARANCE_LINE_HEIGHT_RATIO = 0.36
-LYRIC_ROW_GAP_PT = 4.0
+LYRIC_ROW_GAP_PT = 6.0
 DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
 # Harmony symbols occupy the area immediately above the next staff. Reserve
 # explicit room after the previous lyric block so chord labels cannot collide
 # with the last verse row when the renderer places them above that staff.
-CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 8.0
+CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 14.0
 
 
 def _verovio_lyric_size(font_size_pt: float) -> float:
@@ -248,9 +248,9 @@ def _lyric_row_width(words: list[tuple[str, str]], size_pt: float, font: Any) ->
     for index, (text, syllabic) in enumerate(words):
         width += _text_width_mm(text, size_pt, font)
         if syllabic in {"begin", "middle"}:
-            width += 1.8
+            width += 2.4
         if index < len(words) - 1:
-            width += 2.1
+            width += 5.0
     return width
 
 
