@@ -271,6 +271,32 @@ def _text_geometry(
     }
 
 
+
+def musicxml_chord_tokens(musicxml_path: str | Path | None) -> list[str]:
+    """Return visible chord symbols from MusicXML for PDF geometry classification."""
+    if not musicxml_path:
+        return []
+    try:
+        from lxml import etree
+        from chord_ocr import _visible_harmony_symbol
+        root = etree.parse(
+            str(musicxml_path),
+            etree.XMLParser(resolve_entities=False, no_network=True, recover=False),
+        ).getroot()
+    except Exception:
+        return []
+    values: list[str] = []
+    for harmony in (node for node in root.iter() if etree.QName(node).localname == "harmony"):
+        symbol = _visible_harmony_symbol(harmony)
+        if symbol:
+            values.append(symbol)
+    for words in (node for node in root.iter() if etree.QName(node).localname == "words"):
+        value = (words.text or "").strip()
+        if value and value not in values and len(value) <= 16:
+            values.append(value)
+    return values
+
+
 def inspect_pdf_layout(
     pdf_path: str | Path,
     *,
