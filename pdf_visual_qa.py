@@ -278,7 +278,7 @@ def musicxml_chord_tokens(musicxml_path: str | Path | None) -> list[str]:
         return []
     try:
         from lxml import etree
-        from chord_ocr import _visible_harmony_symbol
+        from chord_ocr import _visible_harmony_symbol, parse_chord_symbol
         root = etree.parse(
             str(musicxml_path),
             etree.XMLParser(resolve_entities=False, no_network=True, recover=False),
@@ -292,8 +292,9 @@ def musicxml_chord_tokens(musicxml_path: str | Path | None) -> list[str]:
             values.append(symbol)
     for words in (node for node in root.iter() if etree.QName(node).localname == "words"):
         value = (words.text or "").strip()
-        if value and value not in values and len(value) <= 16:
-            values.append(value)
+        parsed = parse_chord_symbol(value) if value else None
+        if parsed and parsed["symbol"] not in values:
+            values.append(parsed["symbol"])
     return values
 
 
