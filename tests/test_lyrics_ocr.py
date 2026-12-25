@@ -332,6 +332,53 @@ class LyricsOcrTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(result["selected_part_id"], "P1")
 
+    def test_melody_voice_can_change_between_systems(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1">
+              <measure number="1">
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <backup><duration>3</duration></backup>
+                <note><pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice></note>
+                <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice></note>
+                <note><pitch><step>B</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice></note>
+              </measure>
+              <measure number="2">
+                <note><pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <note><pitch><step>B</step><octave>3</octave></pitch><duration>1</duration><voice>1</voice></note>
+                <backup><duration>3</duration></backup>
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+                <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+                <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+              </measure>
+            </part></score-partwise>"""
+        )
+        omr_notes = [
+            {"measureIndex": measure, "positionInMeasure": x, "clefBottomDiatonic": 28, "staffStep": step, "staffIndex": 0}
+            for measure in (0, 1)
+            for x, step in zip((0.1, 0.5, 0.9), (0, 1, 2))
+        ]
+        score = {
+            "measures": [
+                {"left": 0.0, "right": 0.5},
+                {"left": 0.5, "right": 1.0},
+            ],
+            "notes": omr_notes,
+        }
+        parts = root.xpath("//*[local-name()='part']")
+        first = _resolve_lyric_track_for_system(
+            parts, score, 0, 2, {"measure_indices": [0]}
+        )
+        second = _resolve_lyric_track_for_system(
+            parts, score, 0, 2, {"measure_indices": [1]}
+        )
+        self.assertEqual(first["status"], "PASS")
+        self.assertEqual(second["status"], "PASS")
+        self.assertEqual(first["selected_voice"], "1")
+        self.assertEqual(second["selected_voice"], "2")
+
     def test_embedded_pdf_metadata_restores_title_and_composer(self):
         with tempfile.TemporaryDirectory() as tmp:
             pdf_path = Path(tmp) / "source.pdf"
