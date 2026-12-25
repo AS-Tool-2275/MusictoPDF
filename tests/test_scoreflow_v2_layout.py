@@ -5,7 +5,7 @@ from pathlib import Path
 from lxml import etree
 
 from scoreflow_manual_merge import apply_manual_measure_merges
-from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths, _font_vertical_metrics, _lyric_vertical_metrics
+from scoreflow_spacing_optimizer import optimize_musicxml_layout, apply_lyric_typography, normalize_section_lyric_numbers, _harmony_text, _font, _text_width_mm, _system_distance_for_verses, _pack_systems_by_vertical_budget, _lowest_note_y_tenths, _font_vertical_metrics, _lyric_vertical_metrics, _lyric_row_width, CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM
 
 
 XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -191,6 +191,16 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(len(second_print), 1)
             self.assertEqual(second_print[0].get("new-system"), "yes")
             self.assertEqual(second_print[0].get("new-page"), "yes")
+
+    def test_lyric_row_width_reserves_readable_space_between_words(self):
+        font = _font(None, 32.95)
+        words = [("người", "single"), ("gieo", "single"), ("rắc", "single")]
+        measured = _lyric_row_width(words, 32.95, font)
+        glyphs = sum(_text_width_mm(word, 32.95, font) for word, _ in words)
+        self.assertAlmostEqual(measured - glyphs, 2 * 5.0, delta=0.02)
+
+    def test_next_system_chord_lane_has_fourteen_mm_clearance(self):
+        self.assertEqual(CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM, 14.0)
 
     def test_vertical_distance_scales_with_lyric_verse_rows(self):
         one_verse = _system_distance_for_verses(1, 32.95)
