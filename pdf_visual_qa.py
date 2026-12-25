@@ -12,6 +12,9 @@ import cv2
 import pymupdf as fitz
 import numpy as np
 
+MIN_LYRIC_WORD_GAP_MM = 3.0
+MIN_LYRIC_WORD_GAP_PT = MIN_LYRIC_WORD_GAP_MM * 72.0 / 25.4
+
 
 def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict[str, Any]]]:
     scale = dpi / 72.0
@@ -172,7 +175,8 @@ def _text_geometry(
         row.sort(key=lambda item: item["bbox"][0])
         for first, second in zip(row, row[1:]):
             gap = second["bbox"][0] - first["bbox"][2]
-            min_gap = max(2.0, min(first["height"], second["height"]) * 0.16)
+            # Physical minimum: 3 mm between adjacent lyric word bounding boxes.
+            min_gap = MIN_LYRIC_WORD_GAP_PT
             if gap < min_gap:
                 tight_gaps.append({
                     "left_word": first["text"], "right_word": second["text"],
