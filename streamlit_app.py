@@ -115,6 +115,16 @@ try:
     for module_name in runtime_module_names:
         sys.modules.pop(module_name, None)
 
+    # Preload source_preprocessor explicitly before chord_ocr imports it.
+    # Dataclasses evaluates postponed annotations by looking up the defining
+    # module in sys.modules; this guarantees the module is registered before
+    # its @dataclass classes execute in the extracted runtime bundle.
+    load_runtime_module(
+        "source_preprocessor",
+        package_root / "source_preprocessor.py",
+        required_symbols=("detect_staff_bands", "preprocess_inputs_for_omr"),
+    )
+
     # Load the chord module from the exact just-copied file and validate the
     # API imported by scoreflow_ui.py before rendering the application.
     load_runtime_module(
