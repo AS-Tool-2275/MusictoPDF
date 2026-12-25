@@ -174,7 +174,8 @@ def apply_unified_score_layout(
         "layout_contract": {
             "single_layout_authority": True,
             "measure_boundary_only": True,
-            "phrase_and_tie_aware": authority == "v1_phrase_aware_dp_with_v2_content_geometry",
+            "phrase_and_tie_aware": True,
+            "phrase_and_tie_policy": "lock validated source phrasing or use V1 tie/phrase-aware DP",
             "font_measured_lyric_widths": True,
             "all_verse_rows_in_width_and_vertical_metrics": True,
             "chord_demand_in_width_and_next_system_clearance": True,
