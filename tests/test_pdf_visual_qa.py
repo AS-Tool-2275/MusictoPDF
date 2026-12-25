@@ -233,7 +233,7 @@ class PdfVisualQaTests(unittest.TestCase):
             path = Path(tmp) / "lyric_chord_safe.pdf"
             document = self._make_pdf([2])
             page = document[0]
-            page.insert_text((120, 95), "lời cuối khổ một", fontsize=18)
+            page.insert_text((120, 70), "lời cuối khổ một", fontsize=18)
             page.insert_text((120, 130), "Am", fontsize=18)
             document.save(path)
             document.close()
