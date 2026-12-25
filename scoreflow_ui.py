@@ -1014,6 +1014,29 @@ if run and uploaded:
                                         auto_fit_lyric_size=(profile == "2027" and layout_strategy == "optimized"),
                                         minimum_lyric_font_size_pt=(base_lyric_size * 0.85),
                                     )
+                                # Never accept a spacing plan that silently lost the lyric rows.
+                                # Lyrics OCR may have inserted text successfully while a later
+                                # transform accidentally strips or renumbers lyric elements.
+                                inserted_lyric_words = int((lyrics_report or {}).get("lyric_words_inserted", 0) or 0)
+                                planned_systems = spacing_report.get("system_distance_mm_by_system", []) or []
+                                planned_verse_rows = max(
+                                    (int(item.get("lyric_verse_rows", 0) or 0) for item in planned_systems),
+                                    default=0,
+                                )
+                                positioned_lyrics = spacing_report.get("lyric_vertical_positioning", []) or []
+                                if inserted_lyric_words > 0 and (planned_verse_rows == 0 or not positioned_lyrics):
+                                    spacing_report["status"] = "REVIEW"
+                                    spacing_report["lyric_geometry_status"] = "MISSING"
+                                    spacing_report["lyric_geometry_error"] = (
+                                        "Lyrics OCR inserted words, but the layout optimizer did not produce "
+                                        "per-system lyric rows/positions. Do not render as release-ready."
+                                    )
+                                else:
+                                    spacing_report["lyric_geometry_status"] = (
+                                        "PASS" if inserted_lyric_words > 0 and planned_verse_rows > 0
+                                        else "NOT_APPLICABLE"
+                                    )
+
                                 if optimized_xml.is_file() and spacing_report.get("status") == "PASS":
                                     source_for_render = optimized_xml
                                     target_lyric_size = float(spacing_report.get("lyric_font_size_pt", target_lyric_size))
