@@ -127,6 +127,20 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertGreater(report["tight_word_gap_count"], 0)
             self.assertEqual(report["text_geometry_status"], "REVIEW")
 
+    def test_splits_positioned_words_when_pdf_omits_interword_whitespace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "positioned_words.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            page.insert_text((80, 250), "người", fontsize=32)
+            first = page.get_text("words")[0]
+            page.insert_text((first[2] + 4.0, 250), "gieo", fontsize=32)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(path)
+            self.assertGreater(report["tight_word_gap_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+
     def test_three_mm_word_gap_is_the_physical_minimum(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "three_mm_word_gap.pdf"
