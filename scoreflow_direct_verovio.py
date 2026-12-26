@@ -1113,21 +1113,32 @@ def _apply_mei_system_spacing(
                 )
                 spacing_system_units = 48
 
-        mei_measure = mei_measures[measure_index]
-        parent = mei_measure.getparent()
-        if parent is None:
-            warnings.append(f"MEI measure {measure_index + 1} has no parent for local scoreDef.")
-            continue
-        namespace = etree.QName(mei_root).namespace
-        qname = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
-        local_score_def = etree.Element(qname)
-        local_score_def.set("type", "scoreflow-system-spacing")
-        local_score_def.set("spacing.system", str(spacing_system_units))
-        parent.insert(parent.index(mei_measure), local_score_def)
-        inserted += 1
+        # MEI scoreDef@spacing.system controls the gap AFTER the score
+        # definition, i.e. from that system to the next one. The MusicXML
+        # system-distance is stored on the RECEIVING system but describes the
+        # gap after the PREVIOUS system. Therefore put the MEI scoreDef at the
+        # previous system's start, not at the receiving system's start.
+        spacing_owner_start = previous_system_start
+        if not is_page_start:
+            spacing_owner_measure = mei_measures[spacing_owner_start]
+            parent = spacing_owner_measure.getparent()
+            if parent is None:
+                warnings.append(
+                    f"MEI measure {spacing_owner_start + 1} has no parent for local scoreDef."
+                )
+            else:
+                namespace = etree.QName(mei_root).namespace
+                qname = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
+                local_score_def = etree.Element(qname)
+                local_score_def.set("type", "scoreflow-system-spacing")
+                local_score_def.set("spacing.system", str(spacing_system_units))
+                parent.insert(parent.index(spacing_owner_measure), local_score_def)
+                inserted += 1
+
         per_system_spacing.append({
-            "system_start_measure_1based": measure_index + 1,
-            "previous_system_start_measure_1based": previous_system_start + 1,
+            "spacing_owner_system_start_measure_1based": spacing_owner_start + 1,
+            "next_system_start_measure_1based": measure_index + 1,
+            "previous_system_start_measure_1based": spacing_owner_start + 1,
             "page_start": is_page_start,
             "encoded_system_distance_mm": (
                 round(distance_mm, 2) if distance_mm is not None else None
@@ -1136,6 +1147,7 @@ def _apply_mei_system_spacing(
             "required_gap_after_lyrics_mm": round(gap_after_mm, 2),
             "spacing_staff_mei_units": 12,
             "spacing_system_minimum_mei_units": spacing_system_units,
+            "spacing_owner_semantics": "scoreDef_before_previous_system_controls_gap_to_next_system",
         })
         previous_system_start = measure_index
 
