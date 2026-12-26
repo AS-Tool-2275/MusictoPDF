@@ -436,7 +436,7 @@ class DirectVerovioTests(unittest.TestCase):
         expected_gap_mm = distance_tenths * 7.0 / 40.0 - terminal_below_staff_mm
         expected_spacing_system = max(
             0,
-            int(__import__("math").ceil(expected_gap_mm / 0.875 - 12.0 - 1e-6)),
+            int(__import__("math").ceil(expected_gap_mm / 0.875 - 1e-6)),
         )
         musicxml = f"""<?xml version="1.0"?>
         <score-partwise version="4.0">
@@ -488,15 +488,14 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(report["score_defs_inserted"], 1, report)
         self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
         actual_system = report["per_system_spacing"][0]
-        expected_spacing_system_from_report = max(
-            0,
-            int(__import__("math").ceil(
-                actual_system["required_gap_after_lyrics_mm"] / 0.875 - 1e-6
-            )),
+        self.assertAlmostEqual(
+            actual_system["required_gap_after_lyrics_mm"],
+            expected_gap_mm,
+            delta=0.15,
         )
         self.assertEqual(
             report["spacing_system_minimum_mei_units"],
-            expected_spacing_system_from_report,
+            expected_spacing_system,
             report,
         )
         self.assertEqual(
@@ -510,7 +509,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
         self.assertEqual(
             local_1.get("spacing.system"),
-            str(expected_spacing_system_from_report),
+            str(expected_spacing_system),
         )
         self.assertFalse(
             any(
