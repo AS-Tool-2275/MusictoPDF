@@ -506,6 +506,7 @@ class DirectVerovioTests(unittest.TestCase):
             actual_system["encoded_system_distance_mm"],
             round(distance_tenths * 7.0 / 40.0, 2),
         )
+        self.assertEqual(actual_system["system_distance_source"], "print_system_layout")
         mei_measure_1 = mei.xpath("//*[local-name()='measure' and @n='1']")[0]
         mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
         mei_measure_3 = mei.xpath("//*[local-name()='measure' and @n='3']")[0]
@@ -530,6 +531,53 @@ class DirectVerovioTests(unittest.TestCase):
             and node is not local_1
             for node in mei.iter() if etree.QName(node).localname == "scoreDef"
         ))
+
+    def test_mei_system_spacing_falls_back_to_musicxml_default_distance(self):
+        from lxml import etree
+        from scoreflow_direct_verovio import _apply_mei_system_spacing
+
+        musicxml = XML.replace(
+            '<defaults><lyric-font font-family="Noto Sans Condensed" font-size="54" font-weight="bold"/></defaults>',
+            '<defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling>'
+            '<system-layout><system-distance>240</system-distance></system-layout>'
+            '<lyric-font font-family="Noto Sans Condensed" font-size="54" font-weight="bold"/></defaults>',
+            1,
+        ).replace(
+            '<measure number="2">',
+            '<measure number="2"><print new-system="yes"/>',
+            1,
+        )
+        mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
+          <music><body><mdiv><score><scoreDef/>
+            <section>
+              <measure n="1"/>
+              <measure n="2"/>
+              <measure n="3"/>
+              <measure n="4"/>
+            </section>
+          </score></mdiv></body></music>
+        </mei>""")
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "default_distance.musicxml"
+            source.write_text(musicxml, encoding="utf-8")
+            report = _apply_mei_system_spacing(
+                mei, source, lyric_font_size_pt=16.0
+            )
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["system_spacing_mode"], "encoded_musicxml_system_distance_mm")
+        receiving = next(
+            item for item in report["per_system_spacing"]
+            if item["next_system_start_measure_1based"] == 2
+        )
+        self.assertEqual(receiving["system_distance_source"], "defaults_system_layout")
+        self.assertAlmostEqual(receiving["encoded_system_distance_mm"], 42.0, delta=0.01)
+        mei_measure_1 = mei.xpath("//*[local-name()='measure' and @n='1']")[0]
+        local_1 = mei_measure_1.getprevious()
+        self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
+        self.assertEqual(local_1.get("spacing.system"), "42.00mm")
+        self.assertEqual(report["spacing_system_maximum_value_mm"], 42.0)
 
     def test_font_vertical_metrics_are_relative_to_selected_size(self):
         from scoreflow_spacing_optimizer import _font_vertical_metrics
