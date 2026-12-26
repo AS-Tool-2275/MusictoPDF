@@ -983,7 +983,7 @@ class DirectVerovioTests(unittest.TestCase):
                              for value in word[:5]]
                             for word in page.get_text("words")
                         ]
-                        self.assertEqual(count, 1, {
+                        self.assertGreaterEqual(count, 1, {
                             "staff_candidates": systems,
                             "text_words": diagnostic_words,
                         })
@@ -1028,6 +1028,19 @@ class DirectVerovioTests(unittest.TestCase):
                                 "mei_lyric_row_report": report.get("mei_lyric_row_report"),
                             },
                         )
+                        if len(systems) > 1:
+                            next_staff_top_pt = systems[1]["top_px"] / 2.0
+                            final_lyric_bottom_pt = float(by_text["Đường"][3])
+                            self.assertGreaterEqual(
+                                next_staff_top_pt - final_lyric_bottom_pt,
+                                10.0,
+                                {
+                                    "font_size_pt": font_size,
+                                    "final_lyric_bottom_pt": final_lyric_bottom_pt,
+                                    "next_staff_top_pt": next_staff_top_pt,
+                                    "staff_candidates": systems,
+                                },
+                            )
 
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
