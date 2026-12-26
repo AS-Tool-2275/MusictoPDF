@@ -34,6 +34,19 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertEqual(first["meter"], "4/4")
         self.assertEqual(second["key_signature_alterations"], {"F": 1, "C": 1})
 
+    def test_does_not_create_phantom_staff_one_when_notes_use_staff_two(self):
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+          <note><pitch><step>C</step><octave>3</octave></pitch><duration>1</duration><staff>2</staff></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "staff_two_only.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["staff_count"], 1)
+        self.assertEqual(report["staffs"][0]["staff"], 2)
+        self.assertEqual(report["status"], "PASS")
+
     def test_supports_staff_specific_keys_and_additive_meter(self):
         xml = b"""<score-partwise><part-list/><part id="P1"><measure number="1">
           <attributes>
