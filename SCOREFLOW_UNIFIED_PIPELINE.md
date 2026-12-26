@@ -149,7 +149,7 @@ This profile does not infer missing notes, pad incomplete measures, invent chord
 
 ## Encore Vocal · Content-aware measure spacing (2026-12-26)
 
-The unified V2 spacing optimizer now exports its measured per-measure content demand into MusicXML `print/measure-layout/measure-distance` hints through `scoreflow_engraving_geometry.py`.
+The unified V2 spacing optimizer now exports its measured per-measure content demand into MusicXML `print/measure-layout/measure width` hints through `scoreflow_engraving_geometry.py`.
 
 - The same measure-width records used by phrase-aware system-break DP provide the target width and rhythmic baseline.
 - Only the additive content demand is emitted as a MusicXML spacing hint; synchronized parts receive the same value.
