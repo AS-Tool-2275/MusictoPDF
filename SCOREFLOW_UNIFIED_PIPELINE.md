@@ -131,3 +131,17 @@ Still requiring validation:
 - The bounded post-render automatic correction loop is a design target; current behavior is to block release and report coordinates when PDF geometry QA fails.
 - Current CI run 51815577463 is the latest full package test for this work and has not yet been confirmed green. Check its conclusion before treating the code as release-ready.
 - The representative ChoTinhToiNguyenVen_nd(1).pdf still needs an end-to-end V2 run with the final PDF inspected visually. Unit tests and an independent OMR preview do not prove that this project's own rendered output is correct.
+
+
+## Encore Vocal · Automatic engraving profile (2026-12-26)
+
+The production Streamlit path now selects the explicit `encore_vocal` engraving profile with `automatic` automation through the existing unified layout controller. This is a profile/policy layer, not a second layout engine.
+
+- Vocal presentation: one melody staff with numbered lyric verses attached to notes; chord symbols occupy their own lane above the staff. Multiple lyric rows are not converted into separate musical voices.
+- Horizontal spacing: the existing V2 optimizer measures lyric/chord text, rhythmic attacks and accidental demand; it preserves the minimum lyric word gap and can choose a smaller safe lyric size.
+- Automatic typography: the profile enables the existing auto-fit search and does not shrink below 85% of the configured baseline. The UI's 2027 landscape preset remains the default page geometry and presentation size policy.
+- System flow: the existing controller keeps a validated source break map or chooses one phrase-aware DP plan. There is still exactly one layout authority.
+- Safety: source note/rest/pitch/duration/beam/tie/lyric/chord/repeat semantics remain protected by the optimizer's event signature. Ambiguous content stays REVIEW.
+- Explicit limitation: the post-render bounded correction loop is not implemented yet. PDF Visual QA continues to block release and report geometry defects; the profile does not claim to auto-repair rendered collisions.
+
+This profile does not infer missing notes, pad incomplete measures, invent chords, or automatically split/merge musical voices. Encore-inspired behavior is applied to the vocal engraving workflow while retaining ScoreFlow's source-first OMR and QA architecture.
