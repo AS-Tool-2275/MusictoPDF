@@ -890,7 +890,15 @@ class DirectVerovioTests(unittest.TestCase):
                         self.assertAlmostEqual(page.rect.width, page_width_mm * 72.0 / 25.4, delta=1.0)
                         self.assertAlmostEqual(page.rect.height, page_height_mm * 72.0 / 25.4, delta=1.0)
                         count, systems = _staff_system_count(page, dpi=144)
-                        self.assertEqual(count, 1, systems)
+                        diagnostic_words = [
+                            [round(float(value), 2) if isinstance(value, (int, float)) else str(value)
+                             for value in word[:5]]
+                            for word in page.get_text("words")
+                        ]
+                        self.assertEqual(count, 1, {
+                            "staff_candidates": systems,
+                            "text_words": diagnostic_words,
+                        })
                         words = [
                             word for word in page.get_text("words")
                             if unicodedata.normalize("NFC", str(word[4])).strip()
