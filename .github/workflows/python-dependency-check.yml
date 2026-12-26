@@ -114,7 +114,7 @@ jobs:
 
       - name: Compile application and recognition modules
         run: |
-          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py source_preprocessor.py lyrics_ocr.py chord_ocr.py pdf_visual_qa.py scoreflow_direct_verovio.py scoreflow_spacing_optimizer.py scoreflow_manual_merge.py omr_rest_reconcile.py omr_layout_preserve.py source_metadata.py
+          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py source_preprocessor.py lyrics_ocr.py chord_ocr.py pdf_visual_qa.py scoreflow_direct_verovio.py scoreflow_spacing_optimizer.py scoreflow_engraving_geometry.py scoreflow_manual_merge.py omr_rest_reconcile.py omr_layout_preserve.py source_metadata.py
 
       - name: Run package tests
         run: python -m unittest discover -s tests -v
