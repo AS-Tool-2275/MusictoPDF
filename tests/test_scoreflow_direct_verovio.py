@@ -494,12 +494,12 @@ class DirectVerovioTests(unittest.TestCase):
         )
         self.assertEqual(
             report["spacing_system_maximum_value_mm"],
-            actual_system["encoded_system_distance_mm"],
+            actual_system["required_gap_after_lyrics_mm"],
             report,
         )
         self.assertAlmostEqual(
             actual_system["spacing_system_value_mm"],
-            actual_system["encoded_system_distance_mm"],
+            actual_system["required_gap_after_lyrics_mm"],
             delta=0.01,
         )
         self.assertEqual(
@@ -514,7 +514,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
         self.assertEqual(
             local_1.get("spacing.system"),
-            f"{actual_system['encoded_system_distance_mm']:.2f}mm",
+            f"{actual_system['required_gap_after_lyrics_mm']:.2f}mm",
         )
         self.assertFalse(
             any(
@@ -1163,7 +1163,7 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertEqual(spacing_report.get("status"), "PASS", spacing_report)
             self.assertEqual(
                 spacing_report.get("system_spacing_mode"),
-                "encoded_musicxml_system_distance_mm",
+                "musicxml_system_distance_residual_gap_mm",
                 spacing_report,
             )
             self.assertGreater(
