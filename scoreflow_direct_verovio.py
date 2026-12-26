@@ -992,7 +992,9 @@ def _apply_mei_system_spacing(
         mei_unit_mm = 0.0
     else:
         points_per_tenth = 72.0 * (scaling_mm / scaling_tenths) / 25.4
-        # Five MEI units span one MusicXML staff-space (ten tenths).
+        # Ten MusicXML tenths span one staff-space. A Verovio MEI unit is
+        # half that interline distance, so five tenths (2 MEI units) map to
+        # this physical length.
         mei_unit_mm = (scaling_mm / scaling_tenths) * 5.0
 
     if warnings:
