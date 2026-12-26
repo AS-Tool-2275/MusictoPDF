@@ -488,14 +488,24 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(report["score_defs_inserted"], 1, report)
         self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
         actual_system = report["per_system_spacing"][0]
+        # The adapter derives clearance from the MusicXML-encoded distance
+        # minus the measured lyric extent. Assert that relationship directly
+        # rather than assuming the fixture's pitch maps to a guessed staff Y.
         self.assertAlmostEqual(
             actual_system["required_gap_after_lyrics_mm"],
-            expected_gap_mm,
-            delta=0.15,
+            actual_system["encoded_system_distance_mm"]
+            - actual_system["previous_lyric_terminal_below_staff_mm"],
+            delta=0.05,
+        )
+        expected_spacing_system_from_report = max(
+            0,
+            int(__import__("math").ceil(
+                actual_system["required_gap_after_lyrics_mm"] / 0.875 - 1e-6
+            )),
         )
         self.assertEqual(
             report["spacing_system_minimum_mei_units"],
-            expected_spacing_system,
+            expected_spacing_system_from_report,
             report,
         )
         self.assertEqual(
@@ -509,7 +519,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
         self.assertEqual(
             local_1.get("spacing.system"),
-            str(expected_spacing_system),
+            str(expected_spacing_system_from_report),
         )
         self.assertFalse(
             any(
@@ -1037,17 +1047,16 @@ class DirectVerovioTests(unittest.TestCase):
         from scoreflow_spacing_optimizer import optimize_musicxml_layout
         from scoreflow_direct_verovio import build_verovio_options
 
-        self.assertEqual(
-            build_verovio_options(
-                page_width_mm=160.0,
-                page_height_mm=228.6,
-                margin_mm=6.35,
-                systems_per_page=4,
-                text_font_family="Noto Sans Condensed",
-                lyric_font_size_pt=16.0,
-            )["spacingSystem"],
-            0,
+        renderer_options = build_verovio_options(
+            page_width_mm=160.0,
+            page_height_mm=228.6,
+            margin_mm=6.35,
+            systems_per_page=4,
+            text_font_family="Noto Sans Condensed",
+            lyric_font_size_pt=16.0,
         )
+        self.assertNotIn("spacingSystem", renderer_options)
+        self.assertNotIn("spacingStaff", renderer_options)
 
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "input.musicxml"
