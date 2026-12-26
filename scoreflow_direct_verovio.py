@@ -1099,12 +1099,13 @@ def _apply_mei_system_spacing(
                 gap_after_mm = 0.0
             gap_after_mm = max(0.0, gap_after_mm)
             target_gap_units = gap_after_mm / mei_unit_mm
-            # Verovio's default spacing.staff is 12 MEI units. The global
-            # spacingStaff option is fixed to that value, so spacing.system
-            # supplies only the additional amount needed to reach the target.
+            # spacingStaff controls gaps between staves within a system;
+            # spacingSystem independently controls the gap between systems.
+            # Lyric extents are already included in terminal_below_staff_mm,
+            # so the residual physical clearance maps directly to spacing.system.
             spacing_system_units = max(
                 0,
-                int(math.ceil(target_gap_units - 12.0 - 1e-6)),
+                int(math.ceil(target_gap_units - 1e-6)),
             )
             if spacing_system_units > 48:
                 warnings.append(
