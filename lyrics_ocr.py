@@ -1172,8 +1172,9 @@ def _add_tie_extenders_for_selected_tracks(
     does not authorize lyric post-processing on every lane inside that part.
     """
     added = 0
+    tracks = list(selected_tracks)
     for verse in sorted({int(value) for value in verses}):
-        for part, track_key in selected_tracks:
+        for part, track_key in tracks:
             for note in list(part.iter()):
                 if _local(note) != "note" or _note_track_key(note) != track_key:
                     continue
