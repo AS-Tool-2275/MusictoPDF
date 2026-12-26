@@ -93,6 +93,36 @@ class UnifiedLayoutControllerTests(unittest.TestCase):
             self.assertTrue(report["layout_contract"]["single_layout_authority"])
             self.assertTrue(target.is_file())
 
+    def test_encore_vocal_automatic_profile_is_reported_and_enables_safe_auto_fit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source.musicxml"
+            target = Path(temp) / "encore.musicxml"
+            source.write_text(_xml(), encoding="utf-8")
+            report = apply_unified_score_layout(
+                source, target, lyric_font_size_pt=14.0,
+                engraving_style="encore_vocal", automation_mode="automatic",
+            )
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["engraving_profile"], "encore_vocal")
+            self.assertEqual(report["automation_mode"], "automatic")
+            self.assertTrue(report["automation_policy"]["lyrics_aware_spacing"])
+            self.assertTrue(report["automation_policy"]["largest_safe_lyric_size"])
+            self.assertEqual(report["automation_policy"]["minimum_lyric_scale"], 0.85)
+            self.assertEqual(report["automation_policy"]["unsafe_ambiguity_action"], "REVIEW")
+            self.assertFalse(report["automation_policy"]["bounded_render_correction_loop"])
+            self.assertTrue(report["layout_contract"]["single_layout_authority"])
+            self.assertFalse(report["music_content_changed"])
+
+    def test_unknown_automation_mode_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source.musicxml"
+            target = Path(temp) / "encore.musicxml"
+            source.write_text(_xml(), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unsupported automation mode"):
+                apply_unified_score_layout(
+                    source, target, automation_mode="guess",
+                )
+
     def test_phrase_boundary_profile_preserves_ties_and_syllable_continuations(self):
         tied = etree.fromstring(
             "<measure><note><tie type='start'/><lyric><syllabic>begin</syllabic>"
