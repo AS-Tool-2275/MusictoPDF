@@ -858,7 +858,7 @@ def _align_words_to_anchors(
             if base == infinity:
                 continue
             if i < n:
-                confidence = float(words[i].get("confidence", 50.0))
+                confidence = max(0.0, min(100.0, float(words[i].get("confidence", 50.0))))
                 skip_word = 0.38 + 0.002 * max(0.0, confidence - 50.0)
                 update(i + 1, j, base + skip_word, (i, j, "skip_word"))
             if j < m:
