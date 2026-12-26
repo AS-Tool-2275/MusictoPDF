@@ -56,7 +56,7 @@ def _target_systems_per_page(
 def _safe_nonnegative_report_count(value) -> int | None:
     """Parse an integer report count; return None for malformed/unsafe values."""
     if value is None or value == "":
-        return 0
+        return None
     if isinstance(value, bool):
         return None
     try:
@@ -1336,9 +1336,9 @@ if run and uploaded:
                                     if not omr_report:
                                         release_blockers.append("Thiếu OMR report; chưa chứng minh được kết quả nhận diện.")
                                     else:
-                                        timing_review_count = _safe_nonnegative_report_count(omr_report.get("timing_review_count", 0))
-                                        clef_inferred_count = _safe_nonnegative_report_count(omr_report.get("clef_inferred_count", 0))
-                                        duration_fallback_count = _safe_nonnegative_report_count(omr_report.get("duration_fallback_count", 0))
+                                        timing_review_count = _safe_nonnegative_report_count(omr_report.get("timing_review_count"))
+                                        clef_inferred_count = _safe_nonnegative_report_count(omr_report.get("clef_inferred_count"))
+                                        duration_fallback_count = _safe_nonnegative_report_count(omr_report.get("duration_fallback_count"))
                                         if omr_report.get("timing_review_measures") or timing_review_count is None or timing_review_count > 0:
                                             release_blockers.append("OMR còn ô nhịp có timing cần review hoặc count không hợp lệ.")
                                         if clef_inferred_count is None or clef_inferred_count > 0:
