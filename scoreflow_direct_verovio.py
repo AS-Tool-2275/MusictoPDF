@@ -1193,7 +1193,7 @@ def _apply_mei_system_spacing(
         "engine": "ScoreFlow MEI Per-System Spacing",
         "version": "1.3.0",
         "status": "PASS" if not warnings else "REVIEW",
-        "system_spacing_mode": "encoded_musicxml_system_distance_mm",
+        "system_spacing_mode": "musicxml_system_distance_residual_gap_mm",
         "spacing_system_maximum_value_mm": round(maximum_spacing_mm, 2),
         "spacing_unit": "mm",
         "spacing_staff_default_mei_units": 12,
