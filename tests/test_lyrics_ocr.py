@@ -421,6 +421,9 @@ class LyricsOcrTests(unittest.TestCase):
                 <tie type="start"/><lyric number="1"><text>H&#7891;ng</text></lyric>
               </note>
               <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+                <duration>2520</duration><voice>2</voice><staff>1</staff><tie type="stop"/>
+              </note>
+              <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
                 <duration>2520</duration><voice>1</voice><staff>2</staff><tie type="stop"/>
               </note>
               <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
@@ -432,8 +435,9 @@ class LyricsOcrTests(unittest.TestCase):
         notes = part.xpath(".//*[local-name()='note']")
         self.assertEqual(_add_tie_extenders(part, notes[0], 1), 1)
         self.assertEqual(notes[1].xpath("count(./*[local-name()='lyric'])"), 0.0)
+        self.assertEqual(notes[2].xpath("count(./*[local-name()='lyric'])"), 0.0)
         self.assertEqual(
-            notes[2].xpath("string(./*[local-name()='lyric']/*[local-name()='extend']/@type)"),
+            notes[3].xpath("string(./*[local-name()='lyric']/*[local-name()='extend']/@type)"),
             "stop",
         )
 
