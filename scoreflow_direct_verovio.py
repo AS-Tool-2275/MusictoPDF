@@ -908,15 +908,16 @@ def _apply_mei_system_spacing(
     lyric_font_size_pt: float = 32.95,
     font_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Apply the optimizer's physical inter-system gap to each MEI system start.
+    """Transfer MusicXML's physical inter-system distance to MEI per system.
 
-    MusicXML system-distance describes the distance from the previous system's
-    bottom line to the current system's top line. The portion below the prior
-    staff is already occupied by its lyric block; only the remaining gap is
-    converted to Verovio's spacing.system minimum. Because an MEI scoreDef
-    controls the outgoing gap after its own system, the local scoreDef is
-    written before the PREVIOUS system's first measure, not the receiving
-    system. This keeps sparse and multi-verse systems independently spaced.
+    MusicXML system-distance is the complete distance from the previous
+    system's bottom staff line to the receiving system's top staff line.
+    MEI scoreDef@spacing.system controls the outgoing gap after its own system,
+    so the local scoreDef is written before the PREVIOUS system's first
+    measure, not the receiving system. The value is emitted with the explicit
+    real-world mm unit to avoid mixing MusicXML tenths with Verovio virtual
+    units. The lyric extent is measured independently to flag impossible or
+    unsafe source spacing; it is not subtracted from the encoded distance.
     """
     from scoreflow_spacing_optimizer import (
         _font_vertical_metrics,
@@ -1163,7 +1164,6 @@ def _apply_mei_system_spacing(
         })
         previous_system_start = measure_index
 
-    mode = "encoded_per_system_content_gap"
     maximum_spacing_mm = max(
         (item["spacing_system_value_mm"] for item in per_system_spacing),
         default=0.0,
