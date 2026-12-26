@@ -109,7 +109,7 @@ Required invariants:
 - OMR: note/rest/staff event acquisition only.
 - Lyrics OCR: lyric text and lyric-to-note mapping only.
 - Chord OCR: harmony recognition and MusicXML harmony insertion only.
-- MusicXML QA / theory QA / repeat QA: validation and semantic interpretation only.
+- MusicXML QA / theory QA / engraving QA / repeat QA: validation and semantic interpretation only.
 - Typography: font choice and text metrics only.
 - Layout optimizer: the sole authority for system/page breaks.
 - Verovio renderer: engraving of locked MusicXML only.
@@ -120,7 +120,8 @@ Required invariants:
 
 Implemented on main:
 - scoreflow_layout_controller.py selects one layout authority: validated source system starts, or V1-style global phrase-aware DP.
-- scoreflow_spacing_optimizer.py supplies V2 font-measured width/vertical geometry and MusicXML event-signature invariants to both layout choices.
+- scoreflow_spacing_optimizer.py supplies V2 font-measured width/vertical geometry and MusicXML event-signature invariants (including beam and stem markup) to both layout choices.
+- musicxml_theory_qa.py now audits explicit beam-level structure and staff-number assignments; it reports missing beams on isolated short notes as advisory and does not auto-rebeam.
 - scoreflow_ui.py routes output through the unified controller; the previous separate source/optimized UI branches are no longer competing authorities.
 - streamlit_app.py bundles and cache-evicts the unified controller.
 - pdf_visual_qa.py reconstructs word boxes from PDF character boxes and has a spatial fallback for legacy font text layers whose ToUnicode mapping is unusable.
