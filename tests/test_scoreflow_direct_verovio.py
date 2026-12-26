@@ -514,7 +514,13 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
         self.assertEqual(
             local_2.get("spacing.system"),
-            f"{actual_system['required_gap_after_lyrics_mm']:.2f}mm",
+            str(actual_system["spacing_system_value_mei_units"]),
+        )
+        self.assertAlmostEqual(
+            actual_system["spacing_system_value_mm"],
+            actual_system["spacing_system_value_mei_units"]
+            * report["mei_unit_mm"],
+            delta=report["mei_unit_mm"] + 0.01,
         )
         self.assertFalse(
             any(
@@ -576,10 +582,14 @@ class DirectVerovioTests(unittest.TestCase):
         mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
         local_2 = mei_measure_2.getprevious()
         self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
+        self.assertEqual(
+            local_2.get("spacing.system"),
+            str(receiving["spacing_system_value_mei_units"]),
+        )
         self.assertAlmostEqual(
-            float(local_2.get("spacing.system").removesuffix("mm")),
-            receiving["required_gap_after_lyrics_mm"],
-            delta=0.01,
+            receiving["spacing_system_value_mm"],
+            receiving["spacing_system_value_mei_units"] * report["mei_unit_mm"],
+            delta=report["mei_unit_mm"] + 0.01,
         )
         self.assertLess(
             receiving["spacing_system_value_mm"],
