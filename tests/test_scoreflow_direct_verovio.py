@@ -996,6 +996,33 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertEqual(layout["page_break_before_systems_1based"], [])
             self.assertEqual(len(layout["system_starts_1based"]), 2)
 
+            # End-to-end contract: content demand is encoded using the
+            # MusicXML measure width attribute, not measure-distance.
+            width_report = layout.get("measure_content_spacing", {})
+            self.assertEqual(width_report.get("status"), "PASS", width_report)
+            self.assertEqual(width_report.get("measure_widths_updated"), 8, width_report)
+            optimized_root = etree.parse(str(optimized)).getroot()
+            optimized_parts = [
+                node for node in optimized_root
+                if etree.QName(node).localname == "part"
+            ]
+            for optimized_part in optimized_parts:
+                optimized_measures = [
+                    node for node in optimized_part
+                    if etree.QName(node).localname == "measure"
+                ]
+                self.assertEqual(len(optimized_measures), 8)
+                self.assertTrue(
+                    all(float(measure.get("width", "0")) > 0 for measure in optimized_measures)
+                )
+                self.assertFalse(any(
+                    etree.QName(child).localname == "measure-layout"
+                    and any(etree.QName(item).localname == "measure-distance" for item in child)
+                    for measure in optimized_measures
+                    for child in measure
+                    if etree.QName(child).localname == "print"
+                ))
+
             report = render_musicxml_to_pdf(
                 optimized, output,
                 page_width_mm=160.0, page_height_mm=228.6,

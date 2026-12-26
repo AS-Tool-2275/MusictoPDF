@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Content-aware MusicXML spacing and page/system layout optimizer.
+"""Content-aware MusicXML measure-width and page/system layout optimizer.
 
 Changes only page defaults, lyric font metadata and system/page-break directives.
 It never creates or removes notes/rests, changes pitch/duration/voice/tie/beam,
@@ -330,6 +330,7 @@ def _measure_width(
         "index": index,
         "measure_number": measure.get("number", str(index + 1)),
         "width_mm": round(width, 2),
+        "rhythmic_demand_mm": round(rhythmic_demand, 2),
         "note_attacks": len(attacks),
         "visible_rests": sum(
             1 for x in notes
@@ -1493,6 +1494,18 @@ def _optimize_musicxml_layout_once(
             text_node.set("font-size", f"{lyric_font_size_pt:g}")
     _clear_layout_flags(root)
 
+    # Translate the same measured width model used by the system-break DP into
+    # explicit MusicXML measure/@width attributes. measure-distance is reserved
+    # for exceptional whitespace between measures (such as mid-system codas).
+    from scoreflow_engraving_geometry import apply_measure_content_spacing
+    measure_spacing_report = apply_measure_content_spacing(
+        measures_by_part,
+        records,
+        millimeters=scaling_mm,
+        tenths=scaling_tenths,
+        system_starts_0based=starts,
+    )
+
     page_breaks: list[int] = []
     system_breaks: list[int] = []
     system_distance_report: list[dict[str, Any]] = []
@@ -1582,6 +1595,7 @@ def _optimize_musicxml_layout_once(
         "music_content_hash_after": after_hash,
         "music_content_changed": not content_preserved,
         "measure_widths": records,
+        "measure_content_spacing": measure_spacing_report,
         "layout_algorithm": (
             "source_system_breaks_locked_with_v2_measured_width_and_vertical_metrics"
             if fixed_starts is not None else
@@ -1604,6 +1618,7 @@ def _optimize_musicxml_layout_once(
             "Vertical order is staff, all lyric verse rows for that staff, then the next staff.",
             "Every lyric row is placed below the lowest notehead in its system.",
             "The next system starts only after the complete previous lyric block and a reserved chord-label lane.",
+            "Per-measure widths are encoded with MusicXML measure/@width, not measure-distance.",
             "Rows use estimated glyph height plus inter-row clearance.",
             "Multi-verse lyric blocks retain an 8 mm paragraph gap; one-row blocks use 6 mm.",
             "Pages are packed using staff height, lyric block height and the gap after each block.",

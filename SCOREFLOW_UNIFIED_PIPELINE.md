@@ -145,3 +145,17 @@ The production Streamlit path now selects the explicit `encore_vocal` engraving 
 - Explicit limitation: the post-render bounded correction loop is not implemented yet. PDF Visual QA continues to block release and report geometry defects; the profile does not claim to auto-repair rendered collisions.
 
 This profile does not infer missing notes, pad incomplete measures, invent chords, or automatically split/merge musical voices. Encore-inspired behavior is applied to the vocal engraving workflow while retaining ScoreFlow's source-first OMR and QA architecture.
+
+
+## Encore Vocal · Content-aware measure spacing (2026-12-26)
+
+The unified V2 spacing optimizer now exports its measured per-measure content demand into MusicXML `measure/@width` attributes through `scoreflow_engraving_geometry.py`.
+
+- The same measure-width records used by phrase-aware system-break DP provide the target width and rhythmic baseline.
+- Explicit full-measure widths are written to `measure/@width` in tenths, including system-start measures; synchronized parts receive the same width.
+- The helper validates part/measure alignment, caps a single measure's additive expansion, and reports each applied distance.
+- The helper does not use `print/measure-layout/measure-distance` for normal measure sizing and preserves any existing exceptional Coda spacing. It does not alter pitches, durations, rests, lyrics, harmonies, ties, beams, repeats or measure order.
+- The layout report exposes `measure_content_spacing`; the unified controller records whether this stage passed.
+- PDF Visual QA remains the release gate for actual rendered word gaps, collisions, staff clearance, chord clearance and page overflow. A successful layout plan is not treated as proof that the final PDF is visually correct.
+
+This is a first implementation of renderer-facing horizontal content spacing. It must be validated against real Verovio output and representative source scores before merging; it does not claim that post-render automatic correction is complete.
