@@ -396,7 +396,7 @@ class DirectVerovioTests(unittest.TestCase):
                 and text.get("font-weight") == "bold"
                 for text in tree.xpath("//*[local-name()='lyric']/*[local-name()='text']")
             ))
-            self.assertEqual(VEROVIO_TEXT_FONT_ALIAS, "Noto Sans")
+            self.assertEqual(VEROVIO_TEXT_FONT_ALIAS, "Noto Sans Condensed")
             self.assertTrue(all(
                 node.get("font-family") == "Noto Sans"
                 for node in tree.xpath("//*[local-name()='words' or local-name()='credit-words']")
@@ -762,7 +762,7 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertGreaterEqual(report["lyric_syllables_styled"], 1)
             self.assertGreaterEqual(report["lyric_font_scoredef_count"], 1)
             self.assertTrue(report["registered_font_family"])
-            self.assertEqual(report["registered_font_family"], "Noto Sans")
+            self.assertEqual(report["registered_font_family"], "Noto Sans Condensed")
             self.assertEqual(report["font_canonical_family"], "Noto Sans")
             self.assertTrue(report["font_registered_after_final_mei_import"])
             self.assertEqual(report["font_registration_after_import_method"], "registerTextFontFile")
