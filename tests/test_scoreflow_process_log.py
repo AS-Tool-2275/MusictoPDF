@@ -1,5 +1,6 @@
 import ast
 import json
+import math
 import re
 import unittest
 from contextlib import nullcontext
@@ -19,7 +20,7 @@ def _load_ui_symbols(*names):
     found = {node.name for node in wanted}
     if found != set(names):
         raise AssertionError(f"Missing UI symbols: {sorted(set(names) - found)}")
-    namespace = {"json": json, "nullcontext": nullcontext, "re": re}
+    namespace = {"json": json, "math": math, "nullcontext": nullcontext, "re": re}
     module = ast.Module(body=wanted, type_ignores=[])
     exec(compile(module, str(UI_SOURCE), "exec"), namespace)
     return namespace
@@ -103,11 +104,23 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         self.assertEqual(helper("standard", "balanced", 1), 2)
         self.assertEqual(helper("standard", "balanced", 12), 10)
 
+    def test_safe_report_count_rejects_malformed_values(self):
+        parse_count = _load_ui_symbols("_safe_nonnegative_report_count")["_safe_nonnegative_report_count"]
+        self.assertEqual(parse_count(None), 0)
+        self.assertEqual(parse_count("0"), 0)
+        self.assertEqual(parse_count(3), 3)
+        self.assertIsNone(parse_count(True))
+        self.assertIsNone(parse_count("unknown"))
+        self.assertIsNone(parse_count(-1))
+        self.assertIsNone(parse_count(1.5))
+        self.assertIsNone(parse_count(float("nan")))
+        self.assertIsNone(parse_count(float("inf")))
+
     def test_omr_uncertainty_is_a_release_blocker(self):
         source = UI_SOURCE.read_text(encoding="utf-8")
         self.assertIn("Source Analyzer chưa PASS", source)
         self.assertIn("OMR còn ô nhịp có timing cần review", source)
-        self.assertIn('int(omr_report.get("timing_review_count", 0) or 0) > 0', source)
+        self.assertIn('_safe_nonnegative_report_count(omr_report.get("timing_review_count", 0))', source)
         self.assertIn("OMR phải suy luận khóa nhạc", source)
         self.assertIn("OMR có duration fallback", source)
 
