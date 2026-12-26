@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Content-aware MusicXML spacing and page/system layout optimizer.
+"""Content-aware MusicXML measure-width and page/system layout optimizer.
 
 Changes only page defaults, lyric font metadata and system/page-break directives.
 It never creates or removes notes/rests, changes pitch/duration/voice/tie/beam,
@@ -1495,8 +1495,8 @@ def _optimize_musicxml_layout_once(
     _clear_layout_flags(root)
 
     # Translate the same measured width model used by the system-break DP into
-    # per-measure MusicXML spacing hints. This makes the renderer honor lyric
-    # and chord demand instead of relying only on note-duration spacing.
+    # explicit MusicXML measure/@width attributes. measure-distance is reserved
+    # for exceptional whitespace between measures (such as mid-system codas).
     from scoreflow_engraving_geometry import apply_measure_content_spacing
     measure_spacing_report = apply_measure_content_spacing(
         measures_by_part,
@@ -1618,6 +1618,7 @@ def _optimize_musicxml_layout_once(
             "Vertical order is staff, all lyric verse rows for that staff, then the next staff.",
             "Every lyric row is placed below the lowest notehead in its system.",
             "The next system starts only after the complete previous lyric block and a reserved chord-label lane.",
+            "Per-measure widths are encoded with MusicXML measure/@width, not measure-distance.",
             "Rows use estimated glyph height plus inter-row clearance.",
             "Multi-verse lyric blocks retain an 8 mm paragraph gap; one-row blocks use 6 mm.",
             "Pages are packed using staff height, lyric block height and the gap after each block.",
