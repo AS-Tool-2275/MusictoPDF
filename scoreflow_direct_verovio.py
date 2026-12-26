@@ -897,9 +897,10 @@ def _apply_mei_system_spacing(
     MusicXML system-distance describes the distance from the previous system's
     bottom line to the current system's top line. The portion below the prior
     staff is already occupied by its lyric block; only the remaining gap is
-    converted to Verovio's additional spacing.system minimum. This adapter
-    writes a local scoreDef before each in-page system start so sparse and
-    multi-verse systems do not share one oversized global spacing value.
+    converted to Verovio's spacing.system minimum. Because an MEI scoreDef
+    controls the outgoing gap after its own system, the local scoreDef is
+    written before the PREVIOUS system's first measure, not the receiving
+    system. This keeps sparse and multi-verse systems independently spaced.
     """
     from scoreflow_spacing_optimizer import (
         _font_vertical_metrics,
