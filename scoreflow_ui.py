@@ -1311,6 +1311,20 @@ if run and uploaded:
                                 if section_number_report is not None and section_number_report.get("status") != "PASS":
                                     release_blockers.append("Section-aware Lyrics Layout chưa PASS.")
                                 if not is_musicxml:
+                                    # A clean render cannot promote uncertain OMR into a
+                                    # release-ready score. Source geometry and transcription
+                                    # confidence must pass independently.
+                                    if not source_preprocess_report or source_preprocess_report.get("status") != "PASS":
+                                        release_blockers.append("Source Analyzer chưa PASS; hình học khuông nguồn cần review.")
+                                    if not omr_report:
+                                        release_blockers.append("Thiếu OMR report; chưa chứng minh được kết quả nhận diện.")
+                                    else:
+                                        if omr_report.get("timing_review_measures"):
+                                            release_blockers.append("OMR còn ô nhịp có timing cần review.")
+                                        if int(omr_report.get("clef_inferred_count", 0) or 0) > 0:
+                                            release_blockers.append("OMR phải suy luận khóa nhạc; cần xác minh clef với source.")
+                                        if int(omr_report.get("duration_fallback_count", 0) or 0) > 0:
+                                            release_blockers.append("OMR có duration fallback; cần xác minh trường độ với source.")
                                     if source_meter is None:
                                         release_blockers.append(
                                             "Chưa xác nhận nhịp nguồn; Score Reader 0.2.5 mặc định 4/4."
