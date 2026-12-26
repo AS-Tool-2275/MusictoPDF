@@ -1595,11 +1595,11 @@ def render_musicxml_to_pdf(
     mei_xml = etree.tostring(
         mei_root, encoding="unicode", xml_declaration=False, pretty_print=False
     )
-    # The MusicXML-import toolkit has already received global spacingSystem=0
-    # to export a compact MEI. Reusing that toolkit for MEI rendering preserves
-    # the old global spacing state and can override local scoreDef spacing.
-    # Start a clean toolkit so the edited per-system scoreDef@spacing.system
-    # values are authoritative during the final engraving pass.
+    # The MusicXML-import toolkit has already parsed the source and generated
+    # an MEI intermediate. Render the edited MEI with a fresh toolkit so no
+    # MusicXML-import state or cached layout survives into final engraving.
+    # The new toolkit receives only page/font options below; per-system
+    # scoreDef@spacing.system remains the source of inter-system clearance.
     musicxml_import_toolkit_log = str(toolkit.getLog() or "")
     toolkit = verovio.toolkit()
     # IMPORTANT: set the MEI input format, register the text font, and only
