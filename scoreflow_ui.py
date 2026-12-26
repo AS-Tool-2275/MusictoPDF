@@ -1073,7 +1073,7 @@ if run and uploaded:
                     if source_for_render is not None and source_for_render.is_file():
                         try:
                             theory_report = analyze_musicxml_theory(source_for_render)
-                            st.write("**Music Theory Preflight – Clef / Key / Meter cho từng khuông (Staff 1 & 2)**")
+                            st.write("**Music Theory & Engraving Preflight – Clef / Key / Meter / Beaming / Repeat theo từng khuông**")
                             st.json(theory_report)
                         except Exception as theory_exc:
                             theory_report = {
