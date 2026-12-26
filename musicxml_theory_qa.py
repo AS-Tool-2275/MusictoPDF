@@ -309,7 +309,7 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                             item["meter"] = meter
 
             active_staffs = {
-                (part_id, note.get("staff", "1"))
+                (part_id, _text(_child(note, "staff"), "1"))
                 for note in measure if _local(note) == "note"
             }
             for key in active_staffs:
