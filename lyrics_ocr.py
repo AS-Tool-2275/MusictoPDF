@@ -890,6 +890,19 @@ def _align_words_to_anchors(
 
 
 
+
+def _advance_chorus_state_before_row(
+    row_y: float,
+    section_marker_ys: list[float],
+    marker_index: int,
+    chorus_active: bool,
+) -> tuple[int, bool]:
+    """Apply standalone section markers in vertical reading order."""
+    while marker_index < len(section_marker_ys) and section_marker_ys[marker_index] <= row_y:
+        chorus_active = True
+        marker_index += 1
+    return marker_index, chorus_active
+
 def _resolve_lyric_verse(
     raw: str,
     row_offset: float,
@@ -1334,10 +1347,14 @@ def recover_lyrics_from_source(
                 line for line in page_ocr_lines
                 if crop_top <= float(line.get("y", 0.0)) * image.height <= crop_bottom
             ]
-            # The section marker may be printed alone on its own line and fail
-            # the lyric-line word-count filter. Preserve it as section metadata.
-            if any(_SECTION_MARKER.match(line["text"].strip()) for line in lines):
-                chorus_active = True
+            # Keep standalone section markers in vertical reading order;
+            # don't activate chorus mode for lyric rows printed above the marker.
+            section_marker_ys = sorted(
+                float(line.get("y", 0.0))
+                for line in lines
+                if _SECTION_MARKER.match(line["text"].strip())
+            )
+            section_marker_index = 0
             lyric_lines = sorted(
                 (line for line in lines if _is_lyric_line(line)),
                 key=lambda line: line.get("y", 0.0),
@@ -1355,6 +1372,15 @@ def recover_lyrics_from_source(
                 # source page by _ocr_lines().
             measure_numbers = [offset + index + 1 for index in system["measure_indices"]]
             if track_resolution.get("status") != "PASS":
+                # Preserve section transitions even when this system's melody
+                # track is ambiguous and its lyrics cannot be aligned.
+                for source_line in sorted(lines, key=lambda item: item.get("y", 0.0)):
+                    source_text = source_line["text"].strip()
+                    if _SECTION_MARKER.match(source_text):
+                        chorus_active = True
+                    source_verse = _VERSE_MARKER.match(source_text)
+                    if source_verse and int(source_verse.group(1)) <= 3:
+                        chorus_active = False
                 unresolved_line_count = sum(
                     max(1, len(line.get("words", []))) for line in lyric_lines
                 )
@@ -1418,7 +1444,15 @@ def recover_lyrics_from_source(
                 "lines": [],
             }
             for line_index, line in enumerate(lyric_lines):
+                row_y = float(line.get("y", 0.0))
+                section_marker_index, chorus_active = _advance_chorus_state_before_row(
+                    row_y,
+                    section_marker_ys,
+                    section_marker_index,
+                    chorus_active,
+                )
                 raw = line["text"].strip()
+                chorus_marker = bool(_SECTION_MARKER.match(raw))
                 row_offset = float(line.get("row_offset_spaces", 0.0))
                 verse, chorus_active = _resolve_lyric_verse(
                     raw,
@@ -1459,7 +1493,6 @@ def recover_lyrics_from_source(
                     anchors,
                     max_alignment_distance,
                 )
-                matched_word_indices = {word_index for word_index, _ in pairs}
                 unaligned_words = invalid_words + low_confidence_words + [
                     alignable_words[index] for index in skipped_indices
                 ]
@@ -1546,6 +1579,10 @@ def recover_lyrics_from_source(
                     "words_detected": detected_syllables, "words_aligned": len(matches), "words_unaligned": unaligned,
                     "confidence": round(line["confidence"], 1),
                 })
+            # A standalone marker below the final lyric row still governs
+            # the next system, even when it was not accepted as a lyric line.
+            if section_marker_index < len(section_marker_ys):
+                chorus_active = True
             page_systems.append(system_result)
         page_reports.append({
             "page": page_number,

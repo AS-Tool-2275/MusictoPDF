@@ -987,23 +987,6 @@ if run and uploaded:
                             target_page_width_mm, target_page_height_mm, target_margin_mm = 210.0, 297.0, 10.0
                         else:
                             target_page_width_mm, target_page_height_mm, target_margin_mm = 406.4, 228.6, 6.35
-                        if profile == "2027":
-                            # Calibrated from the 2027 reference: four systems/page,
-                            # 3 lyric rows, ~33 pt balanced text and ~58 mm system pitch.
-                            if target_systems_per_page <= 3:
-                                target_system_distance_mm = 62.0 if target_lyric_size >= 36.0 else 58.0
-                            elif target_lyric_size >= 32.5:
-                                target_system_distance_mm = 58.0
-                            elif target_lyric_size >= 29.0:
-                                target_system_distance_mm = 52.0
-                            else:
-                                target_system_distance_mm = 46.0
-                        else:
-                            target_system_distance_mm = (
-                                56.0 if target_systems_per_page <= 3
-                                else (42.0 if target_lyric_size >= 13.5 else 38.0)
-                            )
-
                         optimized_xml = work / f"{output_stem}.unified_layout.musicxml"
                         try:
                             with st.spinner("Đang chạy Unified Layout: V1 phrase flow + V2 full content geometry..."):
