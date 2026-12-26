@@ -433,11 +433,6 @@ class DirectVerovioTests(unittest.TestCase):
         )
         target_gap_mm = 38.0
         distance_tenths = round((terminal_below_staff_mm + target_gap_mm) * 40.0 / 7.0)
-        expected_gap_mm = distance_tenths * 7.0 / 40.0 - terminal_below_staff_mm
-        expected_spacing_system = max(
-            0,
-            int(__import__("math").ceil(expected_gap_mm / 0.875 - 1e-6)),
-        )
         musicxml = f"""<?xml version="1.0"?>
         <score-partwise version="4.0">
           <defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling></defaults>
