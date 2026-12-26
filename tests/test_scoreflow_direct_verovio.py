@@ -414,7 +414,7 @@ class DirectVerovioTests(unittest.TestCase):
                 _discover_text_font_file("Noto Sans Condensed", str(font_file.with_name("missing.ttf")))
 
 
-    def test_mei_system_spacing_uses_encoded_gap_after_previous_system(self):
+    def test_mei_system_spacing_is_attached_to_receiving_system_boundary(self):
         from lxml import etree
         from scoreflow_direct_verovio import _apply_mei_system_spacing
         from scoreflow_spacing_optimizer import _font_vertical_metrics, _lyric_vertical_metrics
@@ -1235,15 +1235,25 @@ class DirectVerovioTests(unittest.TestCase):
                 first_system_plan["staff_height_mm"]
                 + first_system_plan["system_distance_mm"]
             ) * 144.0 / 25.4
+            geometry_context = {
+                "top_to_top_px": top_to_top_px,
+                "expected_top_to_top_px": expected_top_to_top_px,
+                "detected_systems": systems,
+                "spacing_report": spacing_report,
+                "svg_system_group_samples": report.get("pages", [{}])[0].get("svg_system_group_samples"),
+            }
             self.assertGreaterEqual(
                 top_to_top_px,
                 expected_top_to_top_px - 12.0,
-                {
-                    "top_to_top_px": top_to_top_px,
-                    "detected_systems": systems,
-                    "spacing_report": spacing_report,
-                    "svg_system_group_samples": report.get("pages", [{}])[0].get("svg_system_group_samples"),
-                },
+                geometry_context,
+            )
+            # Local MEI values and the conservative toolkit minimum must not
+            # stack into an oversized blank band between otherwise adjacent
+            # systems. Allow only rasterization/engraving rounding tolerance.
+            self.assertLessEqual(
+                top_to_top_px,
+                expected_top_to_top_px + 24.0,
+                geometry_context,
             )
 
 
