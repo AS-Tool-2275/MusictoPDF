@@ -1226,6 +1226,17 @@ def apply_lyric_typography(
             "lyric_verse_rows": len(verse_numbers),
             "system_distance_mm": distance_mm,
         })
+        distance_for_current_start_mm = (
+            float(system_distance_report[system_no - 1]["system_distance_mm"])
+            if system_no > 0
+            else distance_mm
+        )
+        system_distance_report[-1]["distance_from_previous_system_mm"] = round(
+            distance_for_current_start_mm, 2
+        )
+        system_distance_report[-1]["system_distance_semantics"] = (
+            "distance_from_previous_system_bottom_to_this_system_top"
+        )
         for part_measures in measures_by_part:
             start_measure = part_measures[start]
             print_node = _measure_start_print(start_measure)
@@ -1235,7 +1246,9 @@ def apply_lyric_typography(
                     f"{{{namespace}}}print" if namespace else "print"
                 )
                 start_measure.insert(0, print_node)
-            _set_print_system_distance(print_node, distance_mm, scaling_ratio)
+            _set_print_system_distance(
+                print_node, distance_for_current_start_mm, scaling_ratio
+            )
 
     # The global layout is only a fallback; retain the smallest local system
     # pitch so sparse sections do not inherit the verse's largest distance.
