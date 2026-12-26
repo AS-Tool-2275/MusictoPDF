@@ -120,7 +120,9 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         source = UI_SOURCE.read_text(encoding="utf-8")
         self.assertIn("Source Analyzer chưa PASS", source)
         self.assertIn("OMR còn ô nhịp có timing cần review", source)
-        self.assertIn('_safe_nonnegative_report_count(omr_report.get("timing_review_count", 0))', source)
+        self.assertIn('_safe_nonnegative_report_count(omr_report.get("timing_review_count"))', source)
+        self.assertIn('_safe_nonnegative_report_count(omr_report.get("clef_inferred_count"))', source)
+        self.assertIn('_safe_nonnegative_report_count(omr_report.get("duration_fallback_count"))', source)
         self.assertIn("OMR phải suy luận khóa nhạc", source)
         self.assertIn("OMR có duration fallback", source)
 
