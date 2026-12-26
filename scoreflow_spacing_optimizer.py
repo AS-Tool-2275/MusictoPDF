@@ -1194,7 +1194,7 @@ def apply_lyric_typography(
     system_starts = [0] if first_part_measures else []
     for index, measure in enumerate(first_part_measures[1:], 1):
         print_node = _measure_start_print(measure)
-        if print_node is not None and print_node.get("new-system") == "yes":
+        if print_node is not None and (print_node.get("new-system") == "yes" or print_node.get("new-page") == "yes"):
             system_starts.append(index)
 
     scaling = _child(_child(root, "defaults"), "scaling")
