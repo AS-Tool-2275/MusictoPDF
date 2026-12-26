@@ -1036,9 +1036,9 @@ def _apply_mei_system_spacing(
             distance_mm = float(_text(distance_node)) * scaling_mm / scaling_tenths
             verse_numbers_by_staff: dict[str, set[str]] = {}
             for measure in music_measures[previous_system_start:measure_index]:
-                for note in _children(measure, "note"):
+                for note in (node for node in measure if _local(node) == "note"):
                     staff_number = _text(_child(note, "staff"), "1")
-                    for lyric in _children(note, "lyric"):
+                    for lyric in (node for node in note if _local(node) == "lyric"):
                         if _text(_child(lyric, "text")):
                             verse_numbers_by_staff.setdefault(staff_number, set()).add(
                                 lyric.get("number", "1")
