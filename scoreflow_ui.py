@@ -1339,12 +1339,22 @@ if run and uploaded:
                                         timing_review_count = _safe_nonnegative_report_count(omr_report.get("timing_review_count"))
                                         clef_inferred_count = _safe_nonnegative_report_count(omr_report.get("clef_inferred_count"))
                                         duration_fallback_count = _safe_nonnegative_report_count(omr_report.get("duration_fallback_count"))
+                                        warning_count = _safe_nonnegative_report_count(omr_report.get("warning_count"))
                                         if omr_report.get("timing_review_measures") or timing_review_count is None or timing_review_count > 0:
                                             release_blockers.append("OMR còn ô nhịp có timing cần review hoặc count không hợp lệ.")
                                         if clef_inferred_count is None or clef_inferred_count > 0:
                                             release_blockers.append("OMR phải suy luận khóa nhạc hoặc clef count không hợp lệ; cần xác minh với source.")
                                         if duration_fallback_count is None or duration_fallback_count > 0:
                                             release_blockers.append("OMR có duration fallback hoặc duration count không hợp lệ; cần xác minh trường độ với source.")
+                                        if (
+                                            omr_report.get("review_required") is True
+                                            or omr_report.get("warnings")
+                                            or warning_count is None
+                                            or warning_count > 0
+                                        ):
+                                            release_blockers.append(
+                                                "Score Reader còn cảnh báo nhận diện; cần đối chiếu bản nhạc với source trước khi phát hành."
+                                            )
                                     if source_meter is None:
                                         release_blockers.append(
                                             "Chưa xác nhận nhịp nguồn; Score Reader 0.2.5 mặc định 4/4."
