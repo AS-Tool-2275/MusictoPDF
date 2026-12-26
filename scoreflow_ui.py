@@ -1319,7 +1319,7 @@ if run and uploaded:
                                     if not omr_report:
                                         release_blockers.append("Thiếu OMR report; chưa chứng minh được kết quả nhận diện.")
                                     else:
-                                        if omr_report.get("timing_review_measures"):
+                                        if omr_report.get("timing_review_measures") or int(omr_report.get("timing_review_count", 0) or 0) > 0:
                                             release_blockers.append("OMR còn ô nhịp có timing cần review.")
                                         if int(omr_report.get("clef_inferred_count", 0) or 0) > 0:
                                             release_blockers.append("OMR phải suy luận khóa nhạc; cần xác minh clef với source.")
