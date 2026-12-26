@@ -19,14 +19,18 @@ class ContentAwareMeasureSpacingTests(unittest.TestCase):
             ],
             millimeters=7.0,
             tenths=40.0,
+            system_starts_0based=[0],
         )
         self.assertEqual(report["status"], "PASS")
-        self.assertEqual(report["measures_updated"], 2)
+        self.assertEqual(report["measures_updated"], 1)
         for part in (first, second):
-            for measure in part:
-                distance = measure.xpath("./print/measure-layout/measure-distance/text()")
-                self.assertEqual(len(distance), 1)
-                self.assertGreater(float(distance[0]), 0.0)
+            self.assertEqual(
+                part[0].xpath("./print/measure-layout/measure-distance/text()"),
+                [],
+            )
+            distance = part[1].xpath("./print/measure-layout/measure-distance/text()")
+            self.assertEqual(len(distance), 1)
+            self.assertGreater(float(distance[0]), 0.0)
 
     def test_skips_subthreshold_spacing_without_mutating_music_events(self):
         measure = self._measure("1")
