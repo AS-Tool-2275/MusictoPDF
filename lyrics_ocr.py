@@ -14,6 +14,7 @@ import re
 import subprocess
 import tempfile
 import unicodedata
+from decimal import Decimal, InvalidOperation
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
@@ -1048,44 +1049,116 @@ def _tie_types(note: etree._Element) -> set[str]:
     return result
 
 
+def _tie_pitch_key(note: etree._Element) -> tuple[str, Decimal, str] | None:
+    """Return exact written MusicXML pitch, including chromatic alteration."""
+    pitch = _child(note, "pitch")
+    if pitch is None:
+        return None
+    step = _text(_child(pitch, "step")).upper()
+    octave = _text(_child(pitch, "octave"))
+    if step not in _STEP or not octave:
+        return None
+    try:
+        alter = Decimal(_text(_child(pitch, "alter")) or "0")
+    except InvalidOperation:
+        return None
+    if not alter.is_finite():
+        return None
+    return step, alter.normalize(), octave
+
+
 def _add_tie_extenders(part: etree._Element, note: etree._Element, number: int) -> int:
+    """Extend a lyric only across the same staff/voice and exact-pitch tie chain.
+
+    A continuation note carrying a new lyric in this verse terminates the
+    extender. Empty continuation lyric elements are reused, so a chained tie
+    does not receive a second start marker.
+    """
     if "start" not in _tie_types(note):
         return 0
+    track_key = _note_track_key(note)
+    pitch_key = _tie_pitch_key(note)
+    if pitch_key is None:
+        return 0
+
+    start_lyrics = [
+        node for node in note
+        if _local(node) == "lyric"
+        and (node.get("number") or "1") == str(number)
+        and _text(_child(node, "text"))
+    ]
+    if not start_lyrics:
+        # Extender-only continuation notes must not become new lyric sources.
+        return 0
+
     notes = [node for node in part.iter() if _local(node) == "note"]
     try:
         start = next(i for i, item in enumerate(notes) if item is note)
     except StopIteration:
         return 0
-    voice = _text(_child(note, "voice")) or "1"
-    pitch = _pitch_index(note)
-    chain = []
+
+    chain: list[etree._Element] = []
     for candidate in notes[start + 1:]:
-        if (_text(_child(candidate, "voice")) or "1") != voice:
+        # Ignore serialized events from another staff/voice in this part.
+        if _note_track_key(candidate) != track_key:
             continue
-        if _child(candidate, "rest") is not None or _pitch_index(candidate) != pitch or "stop" not in _tie_types(candidate):
+        candidate_ties = _tie_types(candidate)
+        if (
+            _child(candidate, "rest") is not None
+            or _tie_pitch_key(candidate) != pitch_key
+            or "stop" not in candidate_ties
+        ):
+            break
+        candidate_lyrics = [
+            node for node in candidate
+            if _local(node) == "lyric"
+            and (node.get("number") or "1") == str(number)
+        ]
+        if any(_text(_child(lyric, "text")) for lyric in candidate_lyrics):
+            # Never draw a melisma through a newly assigned syllable.
             break
         chain.append(candidate)
-        if "start" not in _tie_types(candidate):
+        if "start" not in candidate_ties:
             break
+
     if not chain:
         return 0
-    lyrics = [node for node in note if _local(node) == "lyric" and (node.get("number") or "1") == str(number)]
-    if not lyrics:
-        return 0
+
     namespace = etree.QName(note).namespace
     tag = lambda name: f"{{{namespace}}}{name}" if namespace else name
-    if not any(_local(child) == "extend" for child in lyrics[-1]):
-        etree.SubElement(lyrics[-1], tag("extend"), type="start")
+    start_lyric = start_lyrics[-1]
+    start_extend = next(
+        (child for child in start_lyric if _local(child) == "extend"),
+        None,
+    )
+    if start_extend is None:
+        etree.SubElement(start_lyric, tag("extend"), type="start")
+    else:
+        start_extend.set("type", "start")
+
+    added = 0
     for index, continuation in enumerate(chain):
-        if any(
-            _local(node) == "lyric" and (node.get("number") or "1") == str(number)
-            for node in continuation
-        ):
-            continue
-        lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
-        etree.SubElement(lyric, tag("extend"), type="stop" if index == len(chain) - 1 else "continue")
-        continuation.insert(len(continuation), lyric)
-    return len(chain)
+        expected_type = "stop" if index == len(chain) - 1 else "continue"
+        existing_lyrics = [
+            node for node in continuation
+            if _local(node) == "lyric"
+            and (node.get("number") or "1") == str(number)
+        ]
+        if existing_lyrics:
+            lyric = existing_lyrics[-1]
+        else:
+            lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
+            continuation.insert(len(continuation), lyric)
+            added += 1
+        extend = next(
+            (child for child in lyric if _local(child) == "extend"),
+            None,
+        )
+        if extend is None:
+            etree.SubElement(lyric, tag("extend"), type=expected_type)
+        else:
+            extend.set("type", expected_type)
+    return added
 
 
 def recover_lyrics_from_source(
