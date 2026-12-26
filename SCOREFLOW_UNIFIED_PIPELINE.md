@@ -152,9 +152,9 @@ This profile does not infer missing notes, pad incomplete measures, invent chord
 The unified V2 spacing optimizer now exports its measured per-measure content demand into MusicXML `measure/@width` attributes through `scoreflow_engraving_geometry.py`.
 
 - The same measure-width records used by phrase-aware system-break DP provide the target width and rhythmic baseline.
-- Only the additive content demand is emitted as a MusicXML spacing hint; synchronized parts receive the same value.
+- Explicit full-measure widths are written to `measure/@width` in tenths, including system-start measures; synchronized parts receive the same width.
 - The helper validates part/measure alignment, caps a single measure's additive expansion, and reports each applied distance.
-- The helper does not alter pitches, durations, rests, lyrics, harmonies, ties, beams, repeats or measure order.
+- The helper does not use `print/measure-layout/measure-distance` for normal measure sizing and preserves any existing exceptional Coda spacing. It does not alter pitches, durations, rests, lyrics, harmonies, ties, beams, repeats or measure order.
 - The layout report exposes `measure_content_spacing`; the unified controller records whether this stage passed.
 - PDF Visual QA remains the release gate for actual rendered word gaps, collisions, staff clearance, chord clearance and page overflow. A successful layout plan is not treated as proof that the final PDF is visually correct.
 
