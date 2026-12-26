@@ -981,7 +981,12 @@ def _apply_mei_system_spacing(
     scaling = _child(defaults, "scaling") if defaults is not None else None
     scaling_mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
     scaling_tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
-    if scaling_mm <= 0 or scaling_tenths <= 0:
+    if (
+        not math.isfinite(scaling_mm)
+        or not math.isfinite(scaling_tenths)
+        or scaling_mm <= 0
+        or scaling_tenths <= 0
+    ):
         warnings.append("MusicXML scaling is invalid; cannot convert system-distance to MEI units.")
         points_per_tenth = 0.0
         mei_unit_mm = 0.0
@@ -1033,7 +1038,19 @@ def _apply_mei_system_spacing(
                     f"System start measure {measure_index + 1} has no encoded system-distance."
                 )
                 continue
-            distance_mm = float(_text(distance_node)) * scaling_mm / scaling_tenths
+            try:
+                distance_tenths = float(_text(distance_node))
+            except (TypeError, ValueError):
+                warnings.append(
+                    f"System start measure {measure_index + 1} has an invalid system-distance."
+                )
+                continue
+            if not math.isfinite(distance_tenths) or distance_tenths < 0:
+                warnings.append(
+                    f"System start measure {measure_index + 1} has a non-finite or negative system-distance."
+                )
+                continue
+            distance_mm = distance_tenths * scaling_mm / scaling_tenths
             verse_numbers_by_staff: dict[str, set[str]] = {}
             for measure in music_measures[previous_system_start:measure_index]:
                 for note in (node for node in measure if _local(node) == "note"):
@@ -1064,6 +1081,11 @@ def _apply_mei_system_spacing(
                     - float(metrics["staff_height_mm"])
                 )
             terminal_below_staff_mm = max(terminal_candidates, default=0.0)
+            if not math.isfinite(terminal_below_staff_mm) or not math.isfinite(distance_mm):
+                warnings.append(
+                    f"System start measure {measure_index + 1} has non-finite spacing geometry."
+                )
+                continue
             gap_after_mm = distance_mm - terminal_below_staff_mm
             if gap_after_mm < -0.75:
                 warnings.append(
