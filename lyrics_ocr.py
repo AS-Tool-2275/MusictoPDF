@@ -1161,6 +1161,31 @@ def _add_tie_extenders(part: etree._Element, note: etree._Element, number: int) 
     return added
 
 
+
+def _add_tie_extenders_for_selected_tracks(
+    selected_tracks: Iterable[tuple[etree._Element, tuple[str, str]]],
+    verses: Iterable[int],
+) -> int:
+    """Add tie extenders only to tracks selected by lyric-note alignment.
+
+    A MusicXML part may contain multiple staves or voices. Selecting a part
+    does not authorize lyric post-processing on every lane inside that part.
+    """
+    added = 0
+    for verse in sorted({int(value) for value in verses}):
+        for part, track_key in selected_tracks:
+            for note in list(part.iter()):
+                if _local(note) != "note" or _note_track_key(note) != track_key:
+                    continue
+                if any(
+                    _local(child) == "lyric"
+                    and (child.get("number") or "1") == str(verse)
+                    for child in note
+                ):
+                    added += _add_tie_extenders(part, note, verse)
+    return added
+
+
 def recover_lyrics_from_source(
     source_paths: Iterable[str | Path],
     omr_json_path: str | Path,
@@ -1204,7 +1229,7 @@ def recover_lyrics_from_source(
             "lyrics_inserted": 0,
         }
 
-    selected_parts: list[etree._Element] = []
+    selected_tracks: list[tuple[etree._Element, tuple[str, str]]] = []
     insertions, unresolved, page_reports = [], [], []
     section_measures: dict[int, set[int]] = defaultdict(set)
     extenders = 0
@@ -1302,8 +1327,15 @@ def recover_lyrics_from_source(
                 and 0 <= selected_part_index < len(eligible_parts)
                 else None
             )
-            if selected_part is not None and all(selected_part is not item for item in selected_parts):
-                selected_parts.append(selected_part)
+            selected_track_key = (
+                str(track_resolution.get("selected_staff", "1")),
+                str(track_resolution.get("selected_voice", "1")),
+            )
+            if selected_part is not None and all(
+                part is not selected_part or key != selected_track_key
+                for part, key in selected_tracks
+            ):
+                selected_tracks.append((selected_part, selected_track_key))
             anchors = []
             for local_index in system["measure_indices"]:
                 anchors.extend(
@@ -1480,15 +1512,10 @@ def recover_lyrics_from_source(
         })
         offset += len(regions)
 
-    for verse in sorted(section_measures):
-        for selected_part in selected_parts:
-            for note in list(selected_part.iter()):
-                if _local(note) == "note" and any(
-                    _local(child) == "lyric"
-                    and (child.get("number") or "1") == str(verse)
-                    for child in note
-                ):
-                    extenders += _add_tie_extenders(selected_part, note, verse)
+    extenders += _add_tie_extenders_for_selected_tracks(
+        selected_tracks,
+        section_measures.keys(),
+    )
     sections = []
     allowed = set()
     for verse, numbers in sorted(section_measures.items()):
