@@ -395,13 +395,13 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
 
     if beaming_report["issues"]:
         issues.extend(
-            {"code": "beaming_" + item["code"], **item}
+            {**item, "code": "beaming_" + item["code"]}
             for item in beaming_report["issues"]
         )
     status = "REVIEW" if issues else "PASS"
     return {
         "engine": "ScoreFlow Music Theory Staff Preflight",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "status": status,
         "staff_count": len(reports),
         "staffs": reports,
