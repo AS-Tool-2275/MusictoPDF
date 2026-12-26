@@ -1018,13 +1018,16 @@ def _apply_mei_system_spacing(
     previous_system_start = 0
     for measure_index, music_measure in enumerate(music_measures):
         print_node = _musicxml_measure_start_print(music_measure)
-        if print_node is None or print_node.get("new-system") != "yes":
+        if print_node is None:
+            continue
+        is_page_start = print_node.get("new-page") == "yes"
+        is_system_start = print_node.get("new-system") == "yes" or is_page_start
+        if not is_system_start:
             continue
         if measure_index >= len(mei_measures):
             warnings.append(f"MEI measure missing at system start {measure_index + 1}.")
             continue
 
-        is_page_start = print_node.get("new-page") == "yes"
         if is_page_start:
             spacing_system_units = 0
             distance_mm = None
