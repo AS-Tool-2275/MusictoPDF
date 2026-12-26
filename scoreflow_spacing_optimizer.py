@@ -1503,6 +1503,7 @@ def _optimize_musicxml_layout_once(
         records,
         millimeters=scaling_mm,
         tenths=scaling_tenths,
+        system_starts_0based=starts,
     )
 
     page_breaks: list[int] = []
