@@ -202,6 +202,12 @@ def apply_unified_score_layout(
             "phrase_and_tie_aware": True,
             "phrase_and_tie_policy": "lock validated source phrasing or use V1 tie/phrase-aware DP",
             "font_measured_lyric_widths": True,
+            "measure_width_attribute_applied": (
+                (result.get("measure_content_spacing") or {}).get("measure_widths_updated", 0)
+                == result.get("measure_count", 0)
+                and result.get("measure_count", 0) > 0
+            ),
+            # Backward-compatible field name retained for existing process-log consumers.
             "measure_content_spacing_applied": (
                 (result.get("measure_content_spacing") or {}).get("status") == "PASS"
             ),
