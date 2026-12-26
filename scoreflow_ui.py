@@ -420,6 +420,7 @@ with st.sidebar:
         help="Balanced: khoảng 33 pt theo mẫu 2027, 4 hệ/trang. Arranger: khoảng 29,5 pt, 4 hệ/trang. Projection: khoảng 36,8 pt, 3 hệ/trang. Các lựa chọn này áp dụng cho cả PDF/ảnh lẫn MusicXML.",
     )
     layout_strategy = "unified"
+    st.caption("Engraving style: Encore Vocal · Automation: Automatic. Một khuông giai điệu, nhiều phiên khúc và hợp âm; giữ nguyên cấu trúc nốt/rest từ nguồn.")
     st.caption(
         "Dàn trang hợp nhất tự chọn đúng một nguồn quyết định ngắt hệ: "
         "giữ break nguồn khi OMR ánh xạ 1:1; nếu không, dùng DP theo câu nhạc. "
@@ -1011,6 +1012,8 @@ if run and uploaded:
                                     auto_fit_lyric_size=(profile == "2027"),
                                     minimum_lyric_font_size_pt=(base_lyric_size * 0.85),
                                     preserve_source_breaks=True,
+                                    engraving_style="encore_vocal",
+                                    automation_mode="automatic",
                                 )
                             layout_preserve_report = spacing_report.get("source_layout_report")
                             inserted_lyric_words = int((lyrics_report or {}).get("lyric_words_inserted", 0) or 0)
