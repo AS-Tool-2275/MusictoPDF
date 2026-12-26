@@ -26,6 +26,7 @@ def apply_measure_content_spacing(
     *,
     millimeters: float,
     tenths: float,
+    system_starts_0based: list[int] | None = None,
     minimum_extra_mm: float = 0.25,
     maximum_extra_mm: float = 45.0,
 ) -> dict[str, Any]:
@@ -51,8 +52,13 @@ def apply_measure_content_spacing(
         raise ValueError("Measure geometry must align across all synchronized parts.")
 
     points_per_mm_tenths = tenths / millimeters
+    system_starts = set(system_starts_0based or [0])
     updated: list[dict[str, Any]] = []
     for index, record in enumerate(measure_records):
+        # A system's first measure has no preceding measure on the same line;
+        # a measure-distance there can create an unintended leading indent.
+        if index in system_starts:
+            continue
         target_width = max(0.0, float(record.get("width_mm", 0.0)))
         rhythmic = max(0.0, float(record.get("rhythmic_demand_mm", 0.0)))
         extra_mm = max(0.0, target_width - rhythmic)
