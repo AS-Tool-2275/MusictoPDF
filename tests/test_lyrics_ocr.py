@@ -9,6 +9,7 @@ from lxml import etree
 from lyrics_ocr import (
     _add_identification,
     _add_spatial_lyric_extenders,
+    _add_tie_extenders,
     _has_rest_between,
     _is_chord_line,
     _is_lyric_line,
@@ -410,6 +411,107 @@ class LyricsOcrTests(unittest.TestCase):
                 "composer",
             )
 
+
+
+    def test_tie_extender_stays_on_the_same_staff_and_voice(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+              <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><staff>1</staff>
+                <tie type="start"/><lyric number="1"><text>H&#7891;ng</text></lyric>
+              </note>
+              <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+                <duration>2520</duration><voice>2</voice><staff>1</staff><tie type="stop"/>
+              </note>
+              <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+                <duration>2520</duration><voice>1</voice><staff>2</staff><tie type="stop"/>
+              </note>
+              <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+                <duration>2520</duration><voice>1</voice><staff>1</staff><tie type="stop"/>
+              </note>
+            </measure></part></score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        self.assertEqual(_add_tie_extenders(part, notes[0], 1), 1)
+        self.assertEqual(notes[1].xpath("count(./*[local-name()='lyric'])"), 0.0)
+        self.assertEqual(notes[2].xpath("count(./*[local-name()='lyric'])"), 0.0)
+        self.assertEqual(
+            notes[3].xpath("string(./*[local-name()='lyric']/*[local-name()='extend']/@type)"),
+            "stop",
+        )
+
+    def test_tie_extender_requires_exact_chromatic_pitch(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+              <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><tie type="start"/>
+                <lyric number="1"><text>H&#7891;ng</text></lyric>
+              </note>
+              <note><pitch><step>C</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><tie type="stop"/>
+              </note>
+            </measure></part></score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        self.assertEqual(_add_tie_extenders(part, notes[0], 1), 0)
+        self.assertEqual(notes[0].xpath("count(.//*[local-name()='extend'])"), 0.0)
+        self.assertEqual(notes[1].xpath("count(./*[local-name()='lyric'])"), 0.0)
+
+    def test_tie_extender_stops_before_a_new_syllable_in_same_verse(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+              <note><pitch><step>F</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><tie type="start"/>
+                <lyric number="1"><text>H&#7891;ng</text></lyric>
+              </note>
+              <note><pitch><step>F</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice>
+                <tie type="stop"/><tie type="start"/>
+                <lyric number="1"><text>&#226;n</text></lyric>
+              </note>
+              <note><pitch><step>F</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><tie type="stop"/>
+              </note>
+            </measure></part></score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        self.assertEqual(_add_tie_extenders(part, notes[0], 1), 0)
+        self.assertEqual(notes[0].xpath("count(.//*[local-name()='extend'])"), 0.0)
+        self.assertEqual(notes[2].xpath("count(./*[local-name()='lyric'])"), 0.0)
+
+    def test_chained_tie_extender_uses_one_start_then_continue_and_stop(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+              <note><pitch><step>G</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><tie type="start"/>
+                <lyric number="1"><text>Ch&#250;a</text></lyric>
+              </note>
+              <note><pitch><step>G</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice>
+                <tie type="stop"/><tie type="start"/>
+              </note>
+              <note><pitch><step>G</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><tie type="stop"/>
+              </note>
+            </measure></part></score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        self.assertEqual(_add_tie_extenders(part, notes[0], 1), 2)
+        self.assertEqual(
+            [notes[i].xpath("string(.//*[local-name()='extend']/@type)") for i in range(3)],
+            ["start", "continue", "stop"],
+        )
+        # The middle tied note has no lyric text and must not become another
+        # extender source merely because its tie also has type=start.
+        self.assertEqual(_add_tie_extenders(part, notes[1], 1), 0)
+        self.assertEqual(
+            [notes[i].xpath("string(.//*[local-name()='extend']/@type)") for i in range(3)],
+            ["start", "continue", "stop"],
+        )
 
 if __name__ == "__main__":
     unittest.main()
