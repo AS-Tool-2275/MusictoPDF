@@ -914,11 +914,12 @@ def _apply_mei_system_spacing(
     MusicXML system-distance is measured from the previous system's bottom
     staff line to the receiving system's top staff line. The previous system's
     lyric block already occupies part of that vertical envelope, so the
-    remaining physical clearance is calculated and written as an explicit mm
-    value on the MEI scoreDef at the receiving system boundary. Verovio 6.5.0
-    does not consistently reflect local scoreDef spacing in final layout;
-    render_musicxml_to_pdf therefore also applies a conservative global
-    spacingSystem minimum derived from the largest per-system residual gap.
+    remaining physical clearance is calculated in millimeters for QA and
+    converted to numeric MEI units on the receiving system's scoreDef.
+    Verovio 6.5.0 does not consistently reflect local scoreDef spacing in
+    final layout; render_musicxml_to_pdf therefore also applies a conservative
+    global spacingSystem minimum derived from the largest per-system residual
+    gap.
     """
     from scoreflow_spacing_optimizer import (
         _font_vertical_metrics,
