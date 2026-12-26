@@ -908,16 +908,16 @@ def _apply_mei_system_spacing(
     lyric_font_size_pt: float = 32.95,
     font_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Transfer MusicXML's physical inter-system distance to MEI per system.
+    """Transfer MusicXML inter-system geometry into the MEI layout.
 
-    MusicXML system-distance is the complete distance from the previous
-    system's bottom staff line to the receiving system's top staff line.
-    MEI scoreDef@spacing.system controls the outgoing gap after its own system,
-    so the local scoreDef is written before the PREVIOUS system's first
-    measure, not the receiving system. The value is emitted with the explicit
-    real-world mm unit to avoid mixing MusicXML tenths with Verovio virtual
-    units. The lyric extent is measured independently to flag impossible or
-    unsafe source spacing; it is not subtracted from the encoded distance.
+    MusicXML system-distance is measured from the previous system's bottom
+    staff line to the receiving system's top staff line. The previous system's
+    lyric block already occupies part of that vertical envelope, so the
+    remaining physical clearance is calculated and written as an explicit mm
+    value on the MEI scoreDef at the receiving system boundary. Verovio 6.5.0
+    does not consistently reflect local scoreDef spacing in final layout;
+    render_musicxml_to_pdf therefore also applies a conservative global
+    spacingSystem minimum derived from the largest per-system residual gap.
     """
     from scoreflow_spacing_optimizer import (
         _font_vertical_metrics,
@@ -1130,15 +1130,11 @@ def _apply_mei_system_spacing(
                 )
                 gap_after_mm = 0.0
             gap_after_mm = max(0.0, gap_after_mm)
-            # MusicXML system-distance and MEI spacing.system both describe
-            # the complete physical gap from the previous system's bottom
-            # staff line to the receiving system's top staff line. Use the
-            # real-world mm unit supported by MEI to preserve that geometry
-            # directly instead of converting between virtual-unit scales.
-            # The lyric block already occupies terminal_below_staff_mm
-            # in Verovio's system bounding box. spacing.system is the residual
-            # clearance between system content boxes, not the full MusicXML
-            # staff-bottom to next-staff-top distance.
+            # MusicXML system-distance spans the previous staff's bottom
+            # line to the receiving staff's top line. Verovio includes the
+            # previous system's lyric/content envelope automatically, so the
+            # MEI value is only the remaining physical gap after that content.
+            # Use an explicit real-world mm value to avoid virtual-unit drift.
             spacing_system_value = f"{gap_after_mm:.2f}mm"
 
         # Attach the local MEI score definition at the same boundary that
