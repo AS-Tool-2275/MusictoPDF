@@ -1,6 +1,9 @@
+import json
 import tempfile
 import unittest
 import unicodedata
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 
 import pymupdf as fitz
@@ -23,6 +26,8 @@ from lyrics_ocr import (
     _has_unmatched_lyric_between,
     _resolve_lyric_track_for_system,
     _resolve_lyric_verse,
+    _advance_chorus_state_before_row,
+    recover_lyrics_from_source,
 )
 
 
@@ -654,6 +659,117 @@ class LyricsOcrTests(unittest.TestCase):
         )
         self.assertEqual(notes[1][1].xpath("count(.//*[local-name()='extend'])"), 0.0)
         self.assertEqual(notes[1][2].xpath("count(.//*[local-name()='lyric'])"), 0.0)
+
+
+    def test_standalone_chorus_marker_is_applied_only_to_rows_below_it(self):
+        marker_y = [0.75]
+        marker_index, chorus_active = _advance_chorus_state_before_row(
+            0.40, marker_y, 0, False
+        )
+        self.assertEqual(marker_index, 0)
+        self.assertFalse(chorus_active)
+
+        marker_index, chorus_active = _advance_chorus_state_before_row(
+            0.80, marker_y, marker_index, chorus_active
+        )
+        self.assertEqual(marker_index, 1)
+        self.assertTrue(chorus_active)
+
+    def test_recover_lyrics_from_source_handles_chorus_marker_without_unbound_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root_dir = Path(temporary)
+            source_path = root_dir / "source.pdf"
+            source_path.write_bytes(b"mock PDF; rendering is replaced below")
+            omr_path = root_dir / "source_omr.json"
+            musicxml_path = root_dir / "source.musicxml"
+            output_path = root_dir / "output.musicxml"
+            omr_path.write_text(
+                json.dumps({
+                    "pages": [{
+                        "width": 1000,
+                        "height": 1000,
+                        "score": {"measures": [{"top": 0.1, "bottom": 0.9, "left": 0.05, "right": 0.95}]},
+                    }]
+                }),
+                encoding="utf-8",
+            )
+            musicxml_path.write_text(
+                """<score-partwise><part-list/><part id="P1"><measure number="1">
+                  <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+                  <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+                  <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+                  <note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>
+                </measure></part></score-partwise>""",
+                encoding="utf-8",
+            )
+            line_words = [
+                {"text": "ĐK.", "x": 0.05, "confidence": 99.0},
+                {"text": "Chúa", "x": 0.20, "confidence": 99.0},
+                {"text": "ơi", "x": 0.40, "confidence": 99.0},
+                {"text": "Chúa", "x": 0.60, "confidence": 99.0},
+                {"text": "đưa", "x": 0.80, "confidence": 99.0},
+            ]
+            ocr_line = {
+                "text": "ĐK. Chúa ơi Chúa đưa",
+                "y": 0.70,
+                "confidence": 99.0,
+                "words": line_words,
+            }
+
+            def resolve_track(parts, score, offset, total_regions, system):
+                part = parts[0]
+                notes = part.xpath("./*[local-name()='measure']/*[local-name()='note']")
+                return {
+                    "status": "PASS",
+                    "selected_part_index": 0,
+                    "selected_staff": "1",
+                    "selected_voice": "1",
+                    "anchors_by_measure": {
+                        0: [
+                            {
+                                "x": x,
+                                "measure": 1,
+                                "note": note,
+                                "part": part,
+                                "tie_continuation": False,
+                            }
+                            for x, note in zip((0.20, 0.40, 0.60, 0.80), notes)
+                        ]
+                    },
+                }
+
+            fake_image = SimpleNamespace(width=1000, height=1000)
+            with (
+                patch("lyrics_ocr._render_pages", return_value=[fake_image]),
+                patch("lyrics_ocr._systems", return_value=[{"measure_indices": [0]}]),
+                patch(
+                    "lyrics_ocr._lyric_lanes_for_systems",
+                    return_value=[{"top": 0, "bottom": 1000, "staff_bottom": 500, "spacing": 10}],
+                ),
+                patch("lyrics_ocr._ocr_lines", return_value=[ocr_line]),
+                patch("lyrics_ocr._resolve_lyric_track_for_system", side_effect=resolve_track),
+                patch("lyrics_ocr._source_metadata", return_value=(None, None)),
+            ):
+                report = recover_lyrics_from_source(
+                    [source_path],
+                    omr_path,
+                    musicxml_path,
+                    output_path,
+                    min_confidence=42.0,
+                )
+
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["lyric_words_inserted"], 4)
+            output_root = etree.parse(str(output_path)).getroot()
+            lyrics = output_root.xpath("//*[local-name()='lyric']")
+            self.assertEqual(
+                [node.xpath("string(./*[local-name()='text'])") for node in lyrics],
+                ["Chúa", "ơi", "Chúa", "đưa"],
+            )
+            self.assertEqual(
+                {node.get("number") for node in lyrics},
+                {"4"},
+            )
 
 if __name__ == "__main__":
     unittest.main()
