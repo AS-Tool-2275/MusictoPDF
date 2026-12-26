@@ -70,6 +70,49 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertIn("missing_staff_clef", [item["code"] for item in report["issues"]])
 
 
+    def test_two_sixteenth_notes_have_two_explicit_beam_levels(self):
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>
+            <beam number="1">begin</beam><beam number="2">begin</beam></note>
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>
+            <beam number="1">end</beam><beam number="2">end</beam></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "two_sixteenths.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["beaming"]["beam_level_group_count"], 2)
+        self.assertEqual(report["beaming"]["complete_beam_group_count"], 2)
+        self.assertEqual(report["beaming"]["issues"], [])
+
+    def test_unbeamed_isolated_sixteenth_is_advisory_not_an_error(self):
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "isolated_sixteenth.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["beaming"]["un_beamed_short_note_count"], 1)
+        self.assertEqual(report["beaming"]["issues"], [])
+
+    def test_malformed_beam_continuation_is_reviewed(self):
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>
+            <beam number="1">continue</beam><beam number="2">continue</beam></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "broken_beam.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["status"], "REVIEW")
+        self.assertIn("beam_continue_without_begin", [item["code"].replace("beaming_", "") for item in report["issues"]])
+
     def test_repeat_barline_and_alternate_endings_are_reported(self):
         xml = """<score-partwise><part-list/><part id="P1">
           <measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes>
