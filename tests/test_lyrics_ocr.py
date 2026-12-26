@@ -10,6 +10,7 @@ from lyrics_ocr import (
     _add_identification,
     _add_spatial_lyric_extenders,
     _add_tie_extenders,
+    _add_tie_extenders_for_selected_tracks,
     _has_rest_between,
     _is_chord_line,
     _is_lyric_line,
@@ -512,6 +513,40 @@ class LyricsOcrTests(unittest.TestCase):
             [notes[i].xpath("string(.//*[local-name()='extend']/@type)") for i in range(3)],
             ["start", "continue", "stop"],
         )
+
+
+    def test_tie_postpass_only_processes_selected_staff_voice_track(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+              <note><pitch><step>C</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><staff>1</staff>
+                <tie type="start"/><lyric number="1"><text>H&#7891;ng</text></lyric>
+              </note>
+              <note><pitch><step>G</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>2</voice><staff>1</staff>
+                <tie type="start"/><lyric number="1"><text>&#226;n</text></lyric>
+              </note>
+              <note><pitch><step>C</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>1</voice><staff>1</staff><tie type="stop"/>
+              </note>
+              <note><pitch><step>G</step><octave>4</octave></pitch>
+                <duration>5040</duration><voice>2</voice><staff>1</staff><tie type="stop"/>
+              </note>
+            </measure></part></score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        notes = part.xpath(".//*[local-name()='note']")
+        added = _add_tie_extenders_for_selected_tracks([(part, ("1", "1"))], [1])
+        self.assertEqual(added, 1)
+        self.assertEqual(
+            [notes[0].xpath("string(.//*[local-name()='extend']/@type)"),
+             notes[2].xpath("string(.//*[local-name()='extend']/@type)")],
+            ["start", "stop"],
+        )
+        # Voice 2 already has lyric text, but it was not the melody lane
+        # selected by the alignment stage and must remain untouched.
+        self.assertEqual(notes[1].xpath("count(.//*[local-name()='extend'])"), 0.0)
+        self.assertEqual(notes[3].xpath("count(.//*[local-name()='lyric'])"), 0.0)
 
 if __name__ == "__main__":
     unittest.main()
