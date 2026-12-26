@@ -60,6 +60,48 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertEqual(count, 1)
             self.assertGreaterEqual(systems[0]["width_ratio"], 0.45)
 
+    def test_short_aligned_staff_lines_are_still_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "short_staff.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            # A genuinely short staff may have perfectly aligned lines and a
+            # width below 45% of the page. It must not be discarded by the
+            # lyric-artifact guard.
+            for line_index in range(5):
+                y = 300 + line_index * 5
+                page.draw_line((100, y), (300, y), color=(0, 0, 0), width=0.7)
+            document.save(path)
+            document.close()
+
+            with fitz.open(path) as rendered:
+                count, systems = _staff_system_count(rendered[0])
+
+            self.assertEqual(count, 2, systems)
+            self.assertLess(systems[1]["width_ratio"], 0.45)
+
+    def test_short_aligned_horizontal_strokes_inside_text_are_not_staffs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "aligned_lyric_artifact.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            # Adversarial lyric-like content: five short, aligned horizontal
+            # bands sit inside extracted word boxes. Geometry alone makes them
+            # resemble a staff, but they are text artifacts, not a second staff.
+            for line_index in range(5):
+                y = 300 + line_index * 5
+                page.draw_line((100, y), (280, y), color=(0, 0, 0), width=0.7)
+                page.insert_text((108, y + 3), f"Verse{line_index + 1}", fontsize=9)
+            document.save(path)
+            document.close()
+
+            with fitz.open(path) as rendered:
+                count, systems = _staff_system_count(rendered[0])
+
+            self.assertEqual(count, 1, systems)
+
     def test_detects_orphan_last_system(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "score.pdf"
