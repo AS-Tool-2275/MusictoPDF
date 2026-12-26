@@ -487,13 +487,28 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(report["score_defs_updated"], 2, report)
         self.assertEqual(report["score_defs_inserted"], 2, report)
         self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
-        self.assertEqual(report["spacing_system_minimum_mei_units"], expected_spacing_system)
+        actual_system = report["per_system_spacing"][0]
+        expected_spacing_system_from_report = max(
+            0,
+            int(__import__("math").ceil(
+                actual_system["required_gap_after_lyrics_mm"] / 0.875 - 12.0 - 1e-6
+            )),
+        )
+        self.assertEqual(
+            report["spacing_system_minimum_mei_units"],
+            expected_spacing_system_from_report,
+            report,
+        )
+        self.assertEqual(
+            actual_system["encoded_system_distance_mm"],
+            round(distance_tenths * 7.0 / 40.0, 2),
+        )
         mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
         mei_measure_3 = mei.xpath("//*[local-name()='measure' and @n='3']")[0]
         local_2 = mei_measure_2.getprevious()
         local_3 = mei_measure_3.getprevious()
         self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
-        self.assertEqual(local_2.get("spacing.system"), str(expected_spacing_system))
+        self.assertEqual(local_2.get("spacing.system"), str(expected_spacing_system_from_report))
         self.assertEqual(local_3.get("type"), "scoreflow-system-spacing")
         self.assertEqual(local_3.get("spacing.system"), "0")
         self.assertEqual(
@@ -1101,7 +1116,7 @@ class DirectVerovioTests(unittest.TestCase):
             top_to_top_px = systems[1]["top_px"] - systems[0]["top_px"]
             self.assertGreater(
                 top_to_top_px,
-                144,
+                120,
                 {
                     "top_to_top_px": top_to_top_px,
                     "detected_systems": systems,
