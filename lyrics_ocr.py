@@ -889,6 +889,51 @@ def _align_words_to_anchors(
     return pairs, skipped_words
 
 
+
+def _resolve_lyric_verse(
+    raw: str,
+    row_offset: float,
+    verse_row_offsets: dict[int, float],
+    chorus_active: bool,
+    line_index: int,
+    lyric_line_count: int,
+) -> tuple[int, bool]:
+    """Resolve the verse for one lyric row and update section state.
+
+    A numbered verse marker explicitly leaves chorus mode. Unmarked rows
+    after that marker are assigned by their staff-relative row geometry.
+    """
+    if _SECTION_MARKER.match(raw):
+        chorus_active = True
+    verse_match = _VERSE_MARKER.match(raw)
+    if verse_match:
+        verse = int(verse_match.group(1))
+        if verse <= 3:
+            chorus_active = False
+            verse_row_offsets[verse] = row_offset
+    elif chorus_active:
+        verse = 4
+    elif verse_row_offsets:
+        nearest_verse, nearest_distance = min(
+            (
+                (candidate, abs(row_offset - expected_offset))
+                for candidate, expected_offset in verse_row_offsets.items()
+            ),
+            key=lambda value: value[1],
+        )
+        if nearest_distance <= 1.75:
+            verse = nearest_verse
+        else:
+            verse = min(3, line_index + 1)
+            verse_row_offsets.setdefault(verse, row_offset)
+    elif lyric_line_count >= 2:
+        verse = min(3, line_index + 1)
+        verse_row_offsets[verse] = row_offset
+    else:
+        verse = 1
+        verse_row_offsets.setdefault(verse, row_offset)
+    return verse, chorus_active
+
 def _source_metadata(source_paths: list[Path]) -> tuple[str | None, str | None]:
     """Read title/composer only from embedded PDF metadata; do not infer from OCR."""
     for source in source_paths:
@@ -1355,36 +1400,15 @@ def recover_lyrics_from_source(
             }
             for line_index, line in enumerate(lyric_lines):
                 raw = line["text"].strip()
-                chorus_marker = bool(_SECTION_MARKER.match(raw))
-                if chorus_marker:
-                    chorus_active = True
-                verse_match = _VERSE_MARKER.match(raw)
                 row_offset = float(line.get("row_offset_spaces", 0.0))
-                if verse_match:
-                    verse = int(verse_match.group(1))
-                    if verse <= 3:
-                        verse_row_offsets[verse] = row_offset
-                elif chorus_active:
-                    verse = 4
-                elif verse_row_offsets:
-                    nearest_verse, nearest_distance = min(
-                        (
-                            (candidate, abs(row_offset - expected_offset))
-                            for candidate, expected_offset in verse_row_offsets.items()
-                        ),
-                        key=lambda value: value[1],
-                    )
-                    if nearest_distance <= 1.75:
-                        verse = nearest_verse
-                    else:
-                        verse = min(3, line_index + 1)
-                        verse_row_offsets.setdefault(verse, row_offset)
-                elif len(lyric_lines) >= 2:
-                    verse = min(3, line_index + 1)
-                    verse_row_offsets[verse] = row_offset
-                else:
-                    verse = 1
-                    verse_row_offsets.setdefault(verse, row_offset)
+                verse, chorus_active = _resolve_lyric_verse(
+                    raw,
+                    row_offset,
+                    verse_row_offsets,
+                    chorus_active,
+                    line_index,
+                    len(lyric_lines),
+                )
 
                 raw_words = list(line["words"])
                 if raw_words and re.fullmatch(r"\d{1,2}[.)]?", raw_words[0]["text"]):

@@ -22,6 +22,7 @@ from lyrics_ocr import (
     _merge_ocr_candidate_lines,
     _has_unmatched_lyric_between,
     _resolve_lyric_track_for_system,
+    _resolve_lyric_verse,
 )
 
 
@@ -547,6 +548,66 @@ class LyricsOcrTests(unittest.TestCase):
         # selected by the alignment stage and must remain untouched.
         self.assertEqual(notes[1].xpath("count(.//*[local-name()='extend'])"), 0.0)
         self.assertEqual(notes[3].xpath("count(.//*[local-name()='lyric'])"), 0.0)
+
+
+    def test_numbered_verse_marker_exits_chorus_mode_for_following_rows(self):
+        row_offsets = {1: 1.4, 2: 3.2}
+        verse, chorus_active = _resolve_lyric_verse(
+            "ĐK. Chúa ơi! Chúa đưa con về",
+            5.0,
+            row_offsets,
+            True,
+            0,
+            3,
+        )
+        self.assertEqual(verse, 4)
+        self.assertTrue(chorus_active)
+
+        verse, chorus_active = _resolve_lyric_verse(
+            "1. Ngài đến bên tôi",
+            1.4,
+            row_offsets,
+            chorus_active,
+            0,
+            3,
+        )
+        self.assertEqual(verse, 1)
+        self.assertFalse(chorus_active)
+
+        # Subsequent unnumbered lines must resume row-geometry matching,
+        # rather than inheriting the stale chorus=4 state.
+        verse, chorus_active = _resolve_lyric_verse(
+            "cho tình tôi nguyên vẹn",
+            1.45,
+            row_offsets,
+            chorus_active,
+            1,
+            2,
+        )
+        self.assertEqual(verse, 1)
+        self.assertFalse(chorus_active)
+
+    def test_chorus_marker_still_activates_chorus_until_numbered_verse(self):
+        verse, chorus_active = _resolve_lyric_verse(
+            "ĐK Chúa ơi tháng năm mong chờ",
+            2.0,
+            {},
+            False,
+            0,
+            2,
+        )
+        self.assertEqual(verse, 4)
+        self.assertTrue(chorus_active)
+        verse, chorus_active = _resolve_lyric_verse(
+            "tình yêu tô thắm niềm mơ",
+            2.1,
+            {},
+            chorus_active,
+            1,
+            2,
+        )
+        self.assertEqual(verse, 4)
+        self.assertTrue(chorus_active)
 
 if __name__ == "__main__":
     unittest.main()
