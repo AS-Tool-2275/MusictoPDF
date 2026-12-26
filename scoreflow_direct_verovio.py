@@ -1141,12 +1141,10 @@ def _apply_mei_system_spacing(
             # staff-bottom to next-staff-top distance.
             spacing_system_value = f"{gap_after_mm:.2f}mm"
 
-        # MEI scoreDef@spacing.system controls the gap AFTER the score
-        # definition, i.e. from that system to the next one. The MusicXML
-        # system-distance is stored on the RECEIVING system but describes the
-        # gap after the PREVIOUS system. Therefore put the MEI scoreDef at the
-        # previous system's start, not at the receiving system's start.
-        spacing_owner_start = previous_system_start
+        # Attach the local MEI score definition at the same boundary that
+        # carries MusicXML's <print new-system/new-page>. This allows the
+        # receiving system's layout to consume the distance metadata directly.
+        spacing_owner_start = measure_index
         if not is_page_start:
             spacing_owner_measure = mei_measures[spacing_owner_start]
             parent = spacing_owner_measure.getparent()
@@ -1165,8 +1163,8 @@ def _apply_mei_system_spacing(
 
         per_system_spacing.append({
             "spacing_owner_system_start_measure_1based": spacing_owner_start + 1,
-            "next_system_start_measure_1based": measure_index + 1,
-            "previous_system_start_measure_1based": spacing_owner_start + 1,
+            "receiving_system_start_measure_1based": measure_index + 1,
+            "previous_system_start_measure_1based": previous_system_start + 1,
             "page_start": is_page_start,
             "encoded_system_distance_mm": (
                 round(distance_mm, 2) if distance_mm is not None else None
@@ -1181,7 +1179,7 @@ def _apply_mei_system_spacing(
             "spacing_semantics": (
                 "residual_gap_after_previous_system_content_from_musicxml_system_distance"
             ),
-            "spacing_owner_semantics": "scoreDef_before_previous_system_controls_gap_to_next_system",
+            "spacing_owner_semantics": "scoreDef_at_receiving_system_break_controls_gap_from_previous_system",
         })
         previous_system_start = measure_index
 
