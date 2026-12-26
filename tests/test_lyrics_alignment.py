@@ -28,6 +28,20 @@ class LyricsAlignmentTests(unittest.TestCase):
         self.assertEqual(pairs, [(0, 0), (1, 2)])
         self.assertEqual(skipped, [])
 
+    def test_non_finite_confidence_is_not_treated_as_high_confidence(self):
+        words = [{"x": 0.20, "confidence": float("nan")}]
+        anchors = [{"x": 0.24}]
+        pairs, skipped = _align_words_to_anchors(words, anchors, 0.04)
+        self.assertEqual(pairs, [])
+        self.assertEqual(skipped, [0])
+
+    def test_malformed_confidence_is_conservatively_rejected_at_gate_edge(self):
+        words = [{"x": 0.20, "confidence": "not-a-number"}]
+        anchors = [{"x": 0.24}]
+        pairs, skipped = _align_words_to_anchors(words, anchors, 0.04)
+        self.assertEqual(pairs, [])
+        self.assertEqual(skipped, [0])
+
     def test_non_positive_spatial_gate_never_maps_words(self):
         words = [{"x": 0.10, "confidence": 100}]
         anchors = [{"x": 0.10}]
