@@ -291,7 +291,7 @@ with st.sidebar:
 
     st.header("2. OMR – PDF / ảnh")
     meter_labels = [
-        "Chưa xác nhận (OMR mặc định 4/4)",
+        "— BẮT BUỘC xác nhận nhịp nguồn —",
         "2-2",
         "2-4",
         "3-4",
@@ -307,7 +307,7 @@ with st.sidebar:
         "Nhịp nguồn",
         meter_labels,
         index=0,
-        help="Score Reader 0.2.5 mặc định ghi 4/4 nếu để Auto. Hãy chọn đúng nhịp in trên source (ví dụ bài Hồng Ân Chúa là 2/4). Thiết lập này chỉ sửa time signature; không kéo giãn hoặc thay đổi duration nốt.",
+        help="Bắt buộc chọn đúng nhịp được in trên PDF/ảnh. Không chọn sẽ chặn OMR để tránh Score Reader tự ghi 4/4. Lựa chọn chỉ đặt time signature; không kéo giãn hoặc thay đổi duration nốt.",
     )
     source_meter = None if source_meter_label.startswith("Chưa xác nhận") else tuple(
         int(value) for value in source_meter_label.split("-")
@@ -338,7 +338,7 @@ with st.sidebar:
     )
     source_key_fifths = key_options[source_key_label]
     if source_meter is None:
-        st.warning("Nhịp đang để Auto (Score Reader mặc định 4/4). Hãy xác nhận nhịp từ bản gốc trước khi chạy.")
+        st.error("Chưa xác nhận nhịp nguồn. ScoreFlow sẽ không chạy OMR với nhịp mặc định 4/4.")
     if source_key_fifths is None:
         st.caption("Hóa biểu chưa xác nhận: giữ metadata OMR nhưng không cho đánh dấu bản nhạc release-ready.")
     if OMR_STATUS.get("available"):
@@ -494,7 +494,7 @@ except ValueError as exc:
 run = st.button(
     "🎼 Nhận diện & tạo PDF",
     type="primary",
-    disabled=not uploaded or not measure_settings_valid,
+    disabled=not uploaded or not measure_settings_valid or (not is_musicxml and source_meter is None),
     use_container_width=True,
 )
 
@@ -505,6 +505,11 @@ if run and uploaded:
         process_log_placeholder = st.empty()
     try:
         with _capture_process_ui(process_log, process_log_placeholder):
+            if not is_musicxml and source_meter is None:
+                raise ValueError(
+                    "Đã chặn OMR: chưa xác nhận nhịp nguồn. Score Reader 0.2.5 mặc định xuất 4/4; "
+                    "ScoreFlow không được phép dùng giá trị mặc định này như nhịp đã xác minh."
+                )
             suffixes = [Path(f.name).suffix.lower() for f in uploaded]
             music_exts = {".musicxml", ".xml", ".mxl"}
             is_musicxml = len(uploaded) == 1 and suffixes[0] in music_exts
@@ -663,7 +668,7 @@ if run and uploaded:
                                     source_key_fifths=source_key_fifths,
                                 )
                             omr_report["source_meter_override"] = (
-                                list(source_meter) if source_meter is not None else "Score Reader default 4/4"
+                                list(source_meter) if source_meter is not None else "not_applicable_musicxml_or_blocked"
                             )
                             omr_report["source_key_fifths"] = source_key_fifths
                             omr_report["source_key_label"] = source_key_label
