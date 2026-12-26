@@ -513,7 +513,7 @@ class DirectVerovioTests(unittest.TestCase):
         )
         self.assertFalse(
             any(
-                node.get("type") == "scoreflow-system-spacing"
+                node is not None and node.get("type") == "scoreflow-system-spacing"
                 for node in [mei_measure_2.getprevious(), mei_measure_3.getprevious()]
             )
         )
