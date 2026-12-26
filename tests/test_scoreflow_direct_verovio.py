@@ -576,8 +576,20 @@ class DirectVerovioTests(unittest.TestCase):
         mei_measure_1 = mei.xpath("//*[local-name()='measure' and @n='1']")[0]
         local_1 = mei_measure_1.getprevious()
         self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
-        self.assertEqual(local_1.get("spacing.system"), "42.00mm")
-        self.assertEqual(report["spacing_system_maximum_value_mm"], 42.0)
+        self.assertAlmostEqual(
+            float(local_1.get("spacing.system").removesuffix("mm")),
+            receiving["required_gap_after_lyrics_mm"],
+            delta=0.01,
+        )
+        self.assertLess(
+            receiving["spacing_system_value_mm"],
+            receiving["encoded_system_distance_mm"],
+        )
+        self.assertAlmostEqual(
+            report["spacing_system_maximum_value_mm"],
+            receiving["required_gap_after_lyrics_mm"],
+            delta=0.01,
+        )
 
     def test_font_vertical_metrics_are_relative_to_selected_size(self):
         from scoreflow_spacing_optimizer import _font_vertical_metrics
