@@ -1015,10 +1015,13 @@ def _apply_mei_system_spacing(
         or scaling_mm <= 0
         or scaling_tenths <= 0
     ):
-        warnings.append("MusicXML scaling is invalid; cannot convert system-distance to millimeters.")
+        warnings.append("MusicXML scaling is invalid; cannot convert system-distance to MEI units.")
         points_per_tenth = 0.0
+        mei_unit_mm = 0.0
     else:
         points_per_tenth = 72.0 * (scaling_mm / scaling_tenths) / 25.4
+        # One Verovio MEI unit is half a MusicXML staff-space (five tenths).
+        mei_unit_mm = (scaling_mm / scaling_tenths) * 5.0
 
     if warnings:
         return {
@@ -1055,7 +1058,7 @@ def _apply_mei_system_spacing(
             continue
 
         if is_page_start:
-            spacing_system_value = "0mm"
+            spacing_system_value = "0"
             distance_mm = None
             terminal_below_staff_mm = 0.0
             gap_after_mm = 0.0
@@ -1131,12 +1134,16 @@ def _apply_mei_system_spacing(
                 )
                 gap_after_mm = 0.0
             gap_after_mm = max(0.0, gap_after_mm)
-            # MusicXML system-distance spans the previous staff's bottom
-            # line to the receiving staff's top line. Verovio includes the
-            # previous system's lyric/content envelope automatically, so the
-            # MEI value is only the remaining physical gap after that content.
-            # Use an explicit real-world mm value to avoid virtual-unit drift.
-            spacing_system_value = f"{gap_after_mm:.2f}mm"
+            # The remaining physical gap is reported in mm, while MEI
+            # scoreDef@spacing.system must use Verovio virtual units here.
+            # Keep both values explicit so the MEI parser does not silently
+            # reject a real-world unit suffix that this Verovio build cannot
+            # consume for this attribute.
+            spacing_system_units = max(
+                0,
+                int(math.ceil(gap_after_mm / mei_unit_mm - 1e-6)),
+            )
+            spacing_system_value = str(spacing_system_units)
 
         # Attach the local MEI score definition at the same boundary that
         # carries MusicXML's <print new-system/new-page>. This allows the
@@ -1172,6 +1179,7 @@ def _apply_mei_system_spacing(
             "previous_lyric_terminal_below_staff_mm": round(terminal_below_staff_mm, 2),
             "required_gap_after_lyrics_mm": round(gap_after_mm, 2),
             "spacing_system_value": spacing_system_value,
+            "spacing_system_value_mei_units": int(spacing_system_value),
             "spacing_system_value_mm": round(gap_after_mm, 2),
             "spacing_semantics": (
                 "residual_gap_after_previous_system_content_from_musicxml_system_distance"
@@ -1191,6 +1199,7 @@ def _apply_mei_system_spacing(
         "system_spacing_mode": "musicxml_system_distance_residual_gap_mm",
         "spacing_system_maximum_value_mm": round(maximum_spacing_mm, 2),
         "spacing_unit": "mm",
+        "mei_unit_mm": round(mei_unit_mm, 4),
         "spacing_staff_default_mei_units": 12,
         "score_defs_updated": updated,
         "score_defs_inserted": inserted,
