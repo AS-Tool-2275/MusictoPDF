@@ -478,7 +478,7 @@ class DirectVerovioTests(unittest.TestCase):
             )
 
         self.assertEqual(report["status"], "PASS", report)
-        self.assertEqual(report["system_spacing_mode"], "encoded_per_system_content_gap")
+        self.assertEqual(report["system_spacing_mode"], "encoded_musicxml_system_distance_mm")
         self.assertEqual(report["score_defs_updated"], 2, report)
         self.assertEqual(report["score_defs_inserted"], 1, report)
         self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
@@ -492,16 +492,15 @@ class DirectVerovioTests(unittest.TestCase):
             - actual_system["previous_lyric_terminal_below_staff_mm"],
             delta=0.05,
         )
-        expected_spacing_system_from_report = max(
-            0,
-            int(__import__("math").ceil(
-                actual_system["required_gap_after_lyrics_mm"] / 0.875 - 1e-6
-            )),
-        )
         self.assertEqual(
-            report["spacing_system_minimum_mei_units"],
-            expected_spacing_system_from_report,
+            report["spacing_system_maximum_value_mm"],
+            actual_system["encoded_system_distance_mm"],
             report,
+        )
+        self.assertAlmostEqual(
+            actual_system["spacing_system_value_mm"],
+            actual_system["encoded_system_distance_mm"],
+            delta=0.01,
         )
         self.assertEqual(
             actual_system["encoded_system_distance_mm"],
@@ -514,7 +513,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
         self.assertEqual(
             local_1.get("spacing.system"),
-            str(expected_spacing_system_from_report),
+            f"{actual_system['encoded_system_distance_mm']:.2f}mm",
         )
         self.assertFalse(
             any(
@@ -897,7 +896,7 @@ class DirectVerovioTests(unittest.TestCase):
                     source = Path(td) / "multi_verse.musicxml"
                     output = Path(td) / "multi_verse.pdf"
                     score = XML.replace(
-                        '<print new-system="yes" new-page="yes"/>',
+                        '<print new-page="yes"/>',
                         "",
                         1,
                     ).replace(
@@ -1116,12 +1115,12 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertEqual(spacing_report.get("status"), "PASS", spacing_report)
             self.assertEqual(
                 spacing_report.get("system_spacing_mode"),
-                "encoded_per_system_content_gap",
+                "encoded_musicxml_system_distance_mm",
                 spacing_report,
             )
             self.assertGreater(
                 max(
-                    item["spacing_system_minimum_mei_units"]
+                    item["spacing_system_value_mm"]
                     for item in spacing_report.get("per_system_spacing", [])
                     if not item["page_start"]
                 ),
