@@ -51,6 +51,8 @@ def apply_unified_score_layout(
     auto_fit_lyric_size: bool = False,
     minimum_lyric_font_size_pt: float | None = None,
     preserve_source_breaks: bool = True,
+    engraving_style: str = "encore_vocal",
+    automation_mode: str = "automatic",
 ) -> dict[str, Any]:
     """Select one break authority, then run one V1/V2 layout optimizer.
 
@@ -64,6 +66,18 @@ def apply_unified_score_layout(
         raise FileNotFoundError(source)
     if systems_per_page < 1:
         raise ValueError("systems_per_page must be at least 1.")
+    if engraving_style != "encore_vocal":
+        raise ValueError(f"Unsupported engraving style: {engraving_style}")
+    if automation_mode not in {"automatic", "assisted", "manual"}:
+        raise ValueError(f"Unsupported automation mode: {automation_mode}")
+
+    # Encore Vocal automatic policy: let the existing V2 optimizer choose the
+    # largest safe lyric size and fit each system using measured vocal content.
+    # Never create a second layout pass or mutate musical events.
+    effective_auto_fit = automation_mode == "automatic" or auto_fit_lyric_size
+    effective_minimum_font_size = minimum_lyric_font_size_pt
+    if effective_auto_fit and effective_minimum_font_size is None:
+        effective_minimum_font_size = float(lyric_font_size_pt) * 0.85
 
     source_report: dict[str, Any] | None = None
     source_starts: list[int] | None = None
@@ -107,8 +121,8 @@ def apply_unified_score_layout(
                 lyric_font_family=lyric_font_family,
                 lyric_font_path=lyric_font_path,
                 chord_font_size_pt=chord_font_size_pt,
-                auto_fit_lyric_size=auto_fit_lyric_size,
-                minimum_lyric_font_size_pt=minimum_lyric_font_size_pt,
+                auto_fit_lyric_size=effective_auto_fit,
+                minimum_lyric_font_size_pt=effective_minimum_font_size,
             )
 
             # Keep source breaks only when they also fit the physical width.
@@ -133,8 +147,8 @@ def apply_unified_score_layout(
                     lyric_font_family=lyric_font_family,
                     lyric_font_path=lyric_font_path,
                     chord_font_size_pt=chord_font_size_pt,
-                    auto_fit_lyric_size=auto_fit_lyric_size,
-                    minimum_lyric_font_size_pt=minimum_lyric_font_size_pt,
+                    auto_fit_lyric_size=effective_auto_fit,
+                    minimum_lyric_font_size_pt=effective_minimum_font_size,
                 )
     else:
         if preserve_source_breaks:
@@ -153,8 +167,8 @@ def apply_unified_score_layout(
             lyric_font_family=lyric_font_family,
             lyric_font_path=lyric_font_path,
             chord_font_size_pt=chord_font_size_pt,
-            auto_fit_lyric_size=auto_fit_lyric_size,
-            minimum_lyric_font_size_pt=minimum_lyric_font_size_pt,
+            auto_fit_lyric_size=effective_auto_fit,
+            minimum_lyric_font_size_pt=effective_minimum_font_size,
         )
 
     authority = (
@@ -165,7 +179,18 @@ def apply_unified_score_layout(
     result = dict(layout_report)
     result.update({
         "engine": "ScoreFlow Unified V1/V2 Layout Controller",
-        "version": "1.0.0",
+        "version": "1.1.0",
+        "engraving_profile": engraving_style,
+        "automation_mode": automation_mode,
+        "automation_policy": {
+            "lyrics_aware_spacing": True,
+            "measured_chord_lane": True,
+            "phrase_aware_system_breaks": True,
+            "largest_safe_lyric_size": effective_auto_fit,
+            "minimum_lyric_scale": 0.85 if effective_auto_fit else None,
+            "bounded_render_correction_loop": False,
+            "unsafe_ambiguity_action": "REVIEW",
+        },
         "layout_authority": authority,
         "source_layout_status": (source_report or {}).get("status", "NOT_APPLICABLE"),
         "source_system_starts_1based": source_starts,
