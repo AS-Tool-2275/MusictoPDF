@@ -1208,27 +1208,32 @@ def _add_tie_extenders(part: etree._Element, note: etree._Element, number: int) 
 
 
 def _add_tie_extenders_for_selected_tracks(
-    selected_tracks: Iterable[tuple[etree._Element, tuple[str, str]]],
+    selected_tracks: Iterable[tuple[etree._Element, tuple[str, str], set[int]]],
     verses: Iterable[int],
 ) -> int:
-    """Add tie extenders only to tracks selected by lyric-note alignment.
+    """Add tie extenders only to selected part/staff/voice/measure lanes.
 
-    A MusicXML part may contain multiple staves or voices. Selecting a part
-    does not authorize lyric post-processing on every lane inside that part.
+    A tie that starts in a selected measure may continue into the following
+    measure (including across a system break), but unrelated tie starts in
+    unselected measures are not processed.
     """
     added = 0
     tracks = list(selected_tracks)
     for verse in sorted({int(value) for value in verses}):
-        for part, track_key in tracks:
-            for note in list(part.iter()):
-                if _local(note) != "note" or _note_track_key(note) != track_key:
+        for part, track_key, selected_measure_indices in tracks:
+            measures = [node for node in part if _local(node) == "measure"]
+            for measure_index in sorted(selected_measure_indices):
+                if measure_index < 0 or measure_index >= len(measures):
                     continue
-                if any(
-                    _local(child) == "lyric"
-                    and (child.get("number") or "1") == str(verse)
-                    for child in note
-                ):
-                    added += _add_tie_extenders(part, note, verse)
+                for note in measures[measure_index].iter():
+                    if _local(note) != "note" or _note_track_key(note) != track_key:
+                        continue
+                    if any(
+                        _local(child) == "lyric"
+                        and (child.get("number") or "1") == str(verse)
+                        for child in note
+                    ):
+                        added += _add_tie_extenders(part, note, verse)
     return added
 
 
@@ -1275,7 +1280,7 @@ def recover_lyrics_from_source(
             "lyrics_inserted": 0,
         }
 
-    selected_tracks: list[tuple[etree._Element, tuple[str, str]]] = []
+    selected_tracks: list[tuple[etree._Element, tuple[str, str], set[int]]] = []
     insertions, unresolved, page_reports = [], [], []
     section_measures: dict[int, set[int]] = defaultdict(set)
     extenders = 0
@@ -1377,11 +1382,25 @@ def recover_lyrics_from_source(
                 str(track_resolution.get("selected_staff", "1")),
                 str(track_resolution.get("selected_voice", "1")),
             )
-            if selected_part is not None and all(
-                part is not selected_part or key != selected_track_key
-                for part, key in selected_tracks
-            ):
-                selected_tracks.append((selected_part, selected_track_key))
+            if selected_part is not None:
+                selected_measure_indices = {
+                    offset + int(index) for index in system["measure_indices"]
+                }
+                selected_track = next(
+                    (
+                        item for item in selected_tracks
+                        if item[0] is selected_part and item[1] == selected_track_key
+                    ),
+                    None,
+                )
+                if selected_track is None:
+                    selected_tracks.append((
+                        selected_part,
+                        selected_track_key,
+                        selected_measure_indices,
+                    ))
+                else:
+                    selected_track[2].update(selected_measure_indices)
             anchors = []
             for local_index in system["measure_indices"]:
                 anchors.extend(
