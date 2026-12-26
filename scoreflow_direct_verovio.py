@@ -1593,6 +1593,13 @@ def render_musicxml_to_pdf(
     mei_xml = etree.tostring(
         mei_root, encoding="unicode", xml_declaration=False, pretty_print=False
     )
+    # The MusicXML-import toolkit has already received global spacingSystem=0
+    # to export a compact MEI. Reusing that toolkit for MEI rendering preserves
+    # the old global spacing state and can override local scoreDef spacing.
+    # Start a clean toolkit so the edited per-system scoreDef@spacing.system
+    # values are authoritative during the final engraving pass.
+    musicxml_import_toolkit_log = str(toolkit.getLog() or "")
+    toolkit = verovio.toolkit()
     # IMPORTANT: set the MEI input format, register the text font, and only
     # then call loadData(). Registration after loadData() is too late because
     # Verovio resolves scoreDef@lyric.fam while importing the MEI document.
@@ -1809,7 +1816,10 @@ def render_musicxml_to_pdf(
         target.unlink(missing_ok=True)
         raise
 
-    toolkit_log = str(toolkit.getLog() or "")
+    toolkit_log = "\n".join(
+        item for item in (musicxml_import_toolkit_log, str(toolkit.getLog() or ""))
+        if item
+    )
     unregistered_font_errors = re.findall(
         r"""Text font ['"]([^'"]+)['"] is not registered""",
         toolkit_log,
