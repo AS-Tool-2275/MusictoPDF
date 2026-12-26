@@ -1113,7 +1113,7 @@ class DirectVerovioTests(unittest.TestCase):
         and importlib.util.find_spec("pypdf"),
         "Verovio/CairoSVG/pypdf not installed in this environment",
     )
-    def test_renderer_applies_encoded_per_system_gap_after_lyrics(self):
+    def test_renderer_applies_conservative_system_gap_from_lyric_geometry(self):
         import pymupdf as fitz
         from lxml import etree
         from pdf_visual_qa import _staff_system_count
@@ -1194,6 +1194,24 @@ class DirectVerovioTests(unittest.TestCase):
                 spacing_report,
             )
             self.assertGreater(spacing_report.get("score_defs_inserted", 0), 0, spacing_report)
+            # Local MEI values are retained as per-system provenance; Verovio
+            # 6.5.0 also needs the conservative toolkit minimum to make those
+            # clearances visible in the final PDF geometry.
+            self.assertGreater(
+                spacing_report.get("global_spacing_system_minimum_mei_units", 0),
+                12,
+                spacing_report,
+            )
+            self.assertEqual(
+                spacing_report.get("spacing_system_scope"),
+                "conservative_global_minimum_from_max_per_system_residual_gap",
+                spacing_report,
+            )
+            self.assertGreaterEqual(
+                spacing_report.get("global_spacing_system_minimum_mm", 0.0),
+                spacing_report.get("spacing_system_maximum_value_mm", 0.0) - 0.1,
+                spacing_report,
+            )
             with fitz.open(output) as document:
                 count, systems = _staff_system_count(document[0], dpi=144)
             self.assertEqual(count, 2, {
