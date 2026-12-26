@@ -72,6 +72,8 @@ class PdfVisualQaTests(unittest.TestCase):
             for line_index in range(5):
                 y = 300 + line_index * 5
                 page.draw_line((100, y), (300, y), color=(0, 0, 0), width=0.7)
+            # Lyrics placed safely below the staff must not cause rejection.
+            page.insert_text((105, 355), "short staff lyric", fontsize=12)
             document.save(path)
             document.close()
 
@@ -94,6 +96,27 @@ class PdfVisualQaTests(unittest.TestCase):
                 y = 300 + line_index * 5
                 page.draw_line((100, y), (280, y), color=(0, 0, 0), width=0.7)
                 page.insert_text((108, y + 3), f"Verse{line_index + 1}", fontsize=9)
+            document.save(path)
+            document.close()
+
+            with fitz.open(path) as rendered:
+                count, systems = _staff_system_count(rendered[0])
+
+            self.assertEqual(count, 1, systems)
+
+    def test_one_lyric_word_overlap_does_not_create_a_short_staff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "single_lyric_word_artifact.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            # The five short bands have staff-like geometry, but a single
+            # lyric row occupies part of their vertical envelope. This mirrors
+            # the large-print case where a word box covers only 2-3 line peaks.
+            for line_index in range(5):
+                y = 300 + line_index * 5
+                page.draw_line((100, y), (280, y), color=(0, 0, 0), width=0.7)
+            page.insert_text((108, 324), "Lyric", fontsize=14)
             document.save(path)
             document.close()
 
