@@ -384,6 +384,9 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
                 "<measure number=\"2\">",
                 "<measure number=\"2\"><print new-page=\"yes\"/>",
             ).replace(
+                "<measure number=\"3\">",
+                "<measure number=\"3\"><print new-system=\"yes\"/>",
+            ).replace(
                 '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>',
                 '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>'
                 '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
@@ -423,30 +426,27 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(before_breaks, after_breaks)
             self.assertTrue(report["source_system_breaks_preserved"])
             system_distances = report["system_distance_mm_by_system"]
-            self.assertEqual(len(system_distances), 2)
+            self.assertEqual(len(system_distances), 3)
             self.assertGreater(
                 system_distances[0]["system_distance_mm"],
                 system_distances[1]["system_distance_mm"],
             )
-            second_system_start = next(
+            third_system_start = next(
                 measure for measure in tree.xpath("//*[local-name()='measure']")
-                if (
-                    measure.xpath("string(./*[local-name()='print']/@new-system)") == "yes"
-                    or measure.xpath("string(./*[local-name()='print']/@new-page)") == "yes"
-                )
+                if measure.xpath("string(./*[local-name()='print']/@new-system)") == "yes"
             )
-            encoded_distance = second_system_start.xpath(
+            encoded_distance = third_system_start.xpath(
                 "string(./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance'])"
             )
             scaling_ratio = 40.0 / 7.0
             self.assertAlmostEqual(
                 float(encoded_distance),
-                system_distances[0]["system_distance_mm"] * scaling_ratio,
+                system_distances[1]["system_distance_mm"] * scaling_ratio,
                 delta=1.0,
             )
             self.assertNotAlmostEqual(
                 float(encoded_distance),
-                system_distances[1]["system_distance_mm"] * scaling_ratio,
+                system_distances[0]["system_distance_mm"] * scaling_ratio,
                 delta=1.0,
             )
             for lyric in lyrics:
