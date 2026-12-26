@@ -266,7 +266,7 @@ def _load_mei_with_registered_text_font(
         preload_options = {
             key: value
             for key, value in options.items()
-            if key not in {"spacingStaff", "spacingSystem"}
+            if key not in {"spacingStaff"}
         }
         options_loaded = _set_verovio_options(toolkit, preload_options)
         if options_loaded is False:
@@ -1535,6 +1535,28 @@ def render_musicxml_to_pdf(
         lyric_font_size_pt=lyric_font_size_pt,
         font_path=resolved_font_path,
     )
+    # Verovio 6.5.0 currently renders using the toolkit-level spacingSystem
+    # minimum; local MEI scoreDef@spacing.system values alone are not reflected
+    # consistently in the final page geometry. Use a conservative global
+    # minimum equal to the largest residual gap required by any in-page system.
+    # This may add whitespace to sparser systems, but cannot under-space a
+    # dense lyric block. The PDF Visual QA remains the release authority.
+    per_system_spacing_values = [
+        int(item.get("spacing_system_minimum_mei_units", 0))
+        for item in mei_system_spacing_report.get("per_system_spacing", [])
+        if not item.get("page_start")
+    ]
+    global_spacing_system_units = min(
+        48,
+        max(12, max(per_system_spacing_values, default=12)),
+    )
+    options["spacingSystem"] = global_spacing_system_units
+    mei_system_spacing_report["global_spacing_system_minimum_mei_units"] = (
+        global_spacing_system_units
+    )
+    mei_system_spacing_report["spacing_system_scope"] = (
+        "conservative_global_minimum_from_max_per_system_requirement"
+    )
     mei_text_syllables = [
         node for node in mei_root.iter()
         if _local(node) == "syl" and "".join(node.itertext()).strip()
@@ -1633,16 +1655,13 @@ def render_musicxml_to_pdf(
         )
     )
 
-    # Re-apply page/font options after the normalized MEI import, but do
-    # NOT re-apply global spacingStaff/spacingSystem. Those global options
-    # would overwrite the per-system scoreDef@spacing.system values inserted
-    # above and collapse the encoded MusicXML inter-system gaps back to the
-    # renderer default. Verovio's defaults already provide 12 units for
-    # spacingStaff; each MEI system carries its own outgoing spacing.system.
+    # Re-apply page/font options after MEI import. Keep spacingSystem at the
+    # same conservative global minimum configured before loadData(); setting
+    # it again after import must not change the page-break tree.
     post_import_options = {
         key: value
         for key, value in options.items()
-        if key not in {"spacingStaff", "spacingSystem"}
+        if key not in {"spacingStaff"}
     }
     post_import_options_ok = _set_verovio_options(toolkit, post_import_options)
     if post_import_options_ok is False:
