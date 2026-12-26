@@ -384,8 +384,10 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
                 "<measure number=\"2\">",
                 "<measure number=\"2\"><print new-system=\"yes\" new-page=\"yes\"/>",
             ).replace(
-                '<lyric number="1"><syllabic>single</syllabic><text>về</text></lyric>',
-                "",
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>',
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>'
+                '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
+                '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
                 1,
             )
             source.write_text(score, encoding="utf-8")
