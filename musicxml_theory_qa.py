@@ -20,6 +20,210 @@ def _text(node: etree._Element | None, default: str = "") -> str:
     return (node.text or "").strip() if node is not None else default
 
 
+def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
+    """Audit explicit MusicXML beams without guessing missing beam groups.
+
+    Beam level 1 represents eighth-note beams, level 2 sixteenth-note beams,
+    level 3 thirty-second-note beams, and so on. An isolated short note may
+    legitimately remain flagged, so missing beams are advisory, not errors.
+    """
+    max_beam_level_by_type = {
+        "eighth": 1,
+        "16th": 2,
+        "32nd": 3,
+        "64th": 4,
+        "128th": 5,
+        "256th": 6,
+        "512th": 7,
+        "1024th": 8,
+    }
+    valid_values = {
+        "begin", "continue", "end", "forward hook", "backward hook",
+    }
+    level_groups: list[dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []
+    note_type_counts: dict[str, int] = {}
+    un-beamed_short_notes: list[dict[str, Any]] = []
+    explicit_beamed_note_count = 0
+
+    for part_index, part in enumerate((x for x in root if _local(x) == "part"), 1):
+        part_id = part.get("id", str(part_index))
+        for measure_index, measure in enumerate((x for x in part if _local(x) == "measure"), 1):
+            measure_no = measure.get("number", str(measure_index))
+            active: dict[tuple[str, str, int], dict[str, Any]] = {}
+
+            for note_index, note in enumerate((x for x in measure if _local(x) == "note"), 1):
+                note_type = _text(_child(note, "type"))
+                if note_type:
+                    note_type_counts[note_type] = note_type_counts.get(note_type, 0) + 1
+                staff = _text(_child(note, "staff"), "1")
+                voice = _text(_child(note, "voice"), "1")
+                beam_nodes = [x for x in note if _local(x) == "beam"]
+                if note_type in max_beam_level_by_type and not beam_nodes:
+                    un-beamed_short_notes.append({
+                        "part": part_id,
+                        "measure": measure_no,
+                        "note_index": note_index,
+                        "staff": int(staff) if staff.isdigit() else staff,
+                        "voice": voice,
+                        "type": note_type,
+                        "expected_max_beam_level": max_beam_level_by_type[note_type],
+                        "note": "An isolated short note may correctly use flags; review only in rhythmic context.",
+                    })
+                if beam_nodes:
+                    explicit_beamed_note_count += 1
+
+                seen_levels: set[int] = set()
+                for beam in beam_nodes:
+                    raw_level = beam.get("number", "1")
+                    raw_value = _text(beam)
+                    try:
+                        level = int(raw_level)
+                    except (TypeError, ValueError):
+                        issues.append({
+                            "code": "invalid_beam_level",
+                            "part": part_id, "measure": measure_no,
+                            "note_index": note_index, "number": raw_level,
+                        })
+                        continue
+                    if level < 1 or level > 8:
+                        issues.append({
+                            "code": "unsupported_beam_level",
+                            "part": part_id, "measure": measure_no,
+                            "note_index": note_index, "number": level,
+                        })
+                        continue
+                    if level in seen_levels:
+                        issues.append({
+                            "code": "duplicate_beam_level_on_note",
+                            "part": part_id, "measure": measure_no,
+                            "note_index": note_index, "number": level,
+                        })
+                    seen_levels.add(level)
+                    if raw_value not in valid_values:
+                        issues.append({
+                            "code": "invalid_beam_value",
+                            "part": part_id, "measure": measure_no,
+                            "note_index": note_index, "number": level,
+                            "value": raw_value,
+                        })
+                        continue
+
+                    max_level = max_beam_level_by_type.get(note_type)
+                    if max_level is not None and level > max_level:
+                        issues.append({
+                            "code": "beam_level_exceeds_note_value",
+                            "part": part_id, "measure": measure_no,
+                            "note_index": note_index, "type": note_type,
+                            "beam_level": level, "maximum_for_type": max_level,
+                        })
+
+                    key = (staff, voice, level)
+                    if raw_value == "begin":
+                        if key in active:
+                            issues.append({
+                                "code": "beam_begin_before_previous_group_ended",
+                                "part": part_id, "measure": measure_no,
+                                "note_index": note_index, "staff": staff,
+                                "voice": voice, "beam_level": level,
+                            })
+                        active[key] = {
+                            "part": part_id, "measure": measure_no,
+                            "staff": int(staff) if staff.isdigit() else staff,
+                            "voice": voice, "beam_level": level,
+                            "start_note_index": note_index,
+                            "end_note_index": note_index,
+                            "note_count": 1,
+                        }
+                    elif raw_value == "continue":
+                        if key not in active:
+                            issues.append({
+                                "code": "beam_continue_without_begin",
+                                "part": part_id, "measure": measure_no,
+                                "note_index": note_index, "staff": staff,
+                                "voice": voice, "beam_level": level,
+                            })
+                        else:
+                            active[key]["end_note_index"] = note_index
+                            active[key]["note_count"] += 1
+                    elif raw_value == "end":
+                        if key not in active:
+                            issues.append({
+                                "code": "beam_end_without_begin",
+                                "part": part_id, "measure": measure_no,
+                                "note_index": note_index, "staff": staff,
+                                "voice": voice, "beam_level": level,
+                            })
+                        else:
+                            group = active.pop(key)
+                            group["end_note_index"] = note_index
+                            group["note_count"] += 1
+                            group["status"] = "complete"
+                            level_groups.append(group)
+                    else:
+                        # Hooks are valid partial secondary beams and do not
+                        # open or close a continuous beam group.
+                        level_groups.append({
+                            "part": part_id, "measure": measure_no,
+                            "staff": int(staff) if staff.isdigit() else staff,
+                            "voice": voice, "beam_level": level,
+                            "start_note_index": note_index,
+                            "end_note_index": note_index,
+                            "note_count": 1,
+                            "status": raw_value,
+                        })
+
+            for (_, _, level), group in active.items():
+                issues.append({
+                    "code": "beam_group_not_closed_in_measure",
+                    **group,
+                    "beam_level": level,
+                })
+
+    # A secondary beam must never appear without its primary beam on the same
+    # note. This catches malformed 16th/32nd beam structures without imposing
+    # a one-size-fits-all beaming pattern on the music.
+    for part_index, part in enumerate((x for x in root if _local(x) == "part"), 1):
+        part_id = part.get("id", str(part_index))
+        for measure_index, measure in enumerate((x for x in part if _local(x) == "measure"), 1):
+            for note_index, note in enumerate((x for x in measure if _local(x) == "note"), 1):
+                levels = set()
+                for beam in (x for x in note if _local(x) == "beam"):
+                    try:
+                        levels.add(int(beam.get("number", "1")))
+                    except (TypeError, ValueError):
+                        continue
+                for level in sorted(x for x in levels if x > 1):
+                    if any(lower not in levels for lower in range(1, level)):
+                        issues.append({
+                            "code": "secondary_beam_without_primary_level",
+                            "part": part_id,
+                            "measure": measure.get("number", str(measure_index + 1)),
+                            "note_index": note_index,
+                            "beam_level": level,
+                            "present_levels": sorted(levels),
+                        })
+
+    return {
+        "status": "REVIEW" if issues else "PASS",
+        "note_type_counts": note_type_counts,
+        "explicit_beamed_note_count": explicit_beamed_note_count,
+        "beam_level_group_count": len(level_groups),
+        "complete_beam_group_count": sum(1 for item in level_groups if item.get("status") == "complete"),
+        "beam_groups": level_groups,
+        "un_beamed_short_note_count": len(un-beamed_short_notes),
+        "un_beamed_short_notes": un-beamed_short_notes[:100],
+        "issues": issues,
+        "principles": [
+            "Beam level 1 is the primary eighth-note beam; level 2 is the sixteenth-note beam; each shorter written value adds one level.",
+            "Two sixteenth notes in one rhythmic group normally carry two parallel beam levels between the notes.",
+            "Beam grouping follows meter, beat/subdivision, phrase and voice; adjacency alone is not enough to infer a beam.",
+            "An isolated eighth/sixteenth note may correctly use a flag and is not automatically an error.",
+            "This audit checks explicit beam structure only; it never invents or rewrites beams, stems or note durations.",
+        ],
+    }
+
+
 def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
     """Summarize clef, key, meter, staff assignment and accidental theory without editing notes.
 
@@ -140,6 +344,8 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                     item["explicit_accidental_count"] += 1
                     accidental_state[(step, int(octave_text), staff_no)] = alter
 
+    beaming_report = _analyze_beaming(root)
+
     repeat_markings = []
     ending_markings = []
     measure_repeat_markings = []
@@ -187,6 +393,11 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
             "clef_aware": bool(clef and clef.get("sign") in {"G", "F", "C"} and clef.get("line")),
         })
 
+    if beaming_report["issues"]:
+        issues.extend(
+            {"code": "beaming_" + item["code"], **item}
+            for item in beaming_report["issues"]
+        )
     status = "REVIEW" if issues else "PASS"
     return {
         "engine": "ScoreFlow Music Theory Staff Preflight",
@@ -194,6 +405,7 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
         "status": status,
         "staff_count": len(reports),
         "staffs": reports,
+        "beaming": beaming_report,
         "repeat_notation": {
             "barline_repeat_count": len(repeat_markings), "barline_repeats": repeat_markings,
             "ending_count": len(ending_markings), "endings": ending_markings,
@@ -204,8 +416,9 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
             "Staff 1 and staff 2 are analyzed independently.",
             "Clef, key signature, meter, note spelling and explicit accidentals are checked.",
             "Key signatures use the circle-of-fifths order; explicit accidentals are counted per measure.",
+            "Beam level and begin/continue/end/hook structures are audited without guessing missing groups.",
             "Repeat barlines, alternate endings and measure-repeat signs are inventoried for OMR QA.",
-            "This is a diagnostic layer and never auto-corrects source pitches or invents repeat signs.",
+            "This is a diagnostic layer and never auto-corrects source pitches, duration, stems, beams or repeat signs.",
         ],
         "music_content_modified": False,
     }
