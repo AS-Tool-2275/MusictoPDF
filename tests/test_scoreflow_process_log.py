@@ -106,7 +106,7 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
 
     def test_safe_report_count_rejects_malformed_values(self):
         parse_count = _load_ui_symbols("_safe_nonnegative_report_count")["_safe_nonnegative_report_count"]
-        self.assertEqual(parse_count(None), 0)
+        self.assertIsNone(parse_count(None))
         self.assertEqual(parse_count("0"), 0)
         self.assertEqual(parse_count(3), 3)
         self.assertIsNone(parse_count(True))
