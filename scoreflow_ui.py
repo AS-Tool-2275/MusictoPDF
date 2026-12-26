@@ -309,8 +309,12 @@ with st.sidebar:
         index=0,
         help="Bắt buộc chọn đúng nhịp được in trên PDF/ảnh. Không chọn sẽ chặn OMR để tránh Score Reader tự ghi 4/4. Lựa chọn chỉ đặt time signature; không kéo giãn hoặc thay đổi duration nốt.",
     )
-    source_meter = None if source_meter_label.startswith("Chưa xác nhận") else tuple(
-        int(value) for value in source_meter_label.split("-")
+    # The first option is a non-numeric placeholder. Parse only actual
+    # meter choices so UI copy can change without breaking the OMR startup.
+    source_meter = (
+        tuple(int(value) for value in source_meter_label.split("-"))
+        if source_meter_label in meter_labels[1:]
+        else None
     )
     key_options = {
         "Chưa xác nhận (giữ metadata OMR)": None,
