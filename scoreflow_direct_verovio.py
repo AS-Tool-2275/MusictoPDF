@@ -947,10 +947,11 @@ def _apply_mei_system_spacing(
     if musicxml_source is None:
         return {
             "engine": "ScoreFlow MEI Per-System Spacing",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "status": "REVIEW",
             "system_spacing_mode": "source_musicxml_required",
-            "spacing_system_minimum_mei_units": 0,
+            "spacing_system_maximum_value_mm": 0.0,
+            "spacing_unit": "mm",
             "score_defs_updated": updated,
             "score_defs_inserted": 0,
             "stale_scoreflow_layout_defs_removed": removed,
@@ -982,10 +983,11 @@ def _apply_mei_system_spacing(
     if warnings:
         return {
             "engine": "ScoreFlow MEI Per-System Spacing",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "status": "REVIEW",
-            "system_spacing_mode": "encoded_per_system_content_gap",
-            "spacing_system_minimum_mei_units": 0,
+            "system_spacing_mode": "encoded_musicxml_system_distance_mm",
+            "spacing_system_maximum_value_mm": 0.0,
+            "spacing_unit": "mm",
             "score_defs_updated": updated,
             "score_defs_inserted": 0,
             "stale_scoreflow_layout_defs_removed": removed,
@@ -1012,10 +1014,11 @@ def _apply_mei_system_spacing(
     if warnings:
         return {
             "engine": "ScoreFlow MEI Per-System Spacing",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "status": "REVIEW",
-            "system_spacing_mode": "encoded_per_system_content_gap",
-            "spacing_system_minimum_mei_units": 0,
+            "system_spacing_mode": "encoded_musicxml_system_distance_mm",
+            "spacing_system_maximum_value_mm": 0.0,
+            "spacing_unit": "mm",
             "score_defs_updated": updated,
             "score_defs_inserted": 0,
             "stale_scoreflow_layout_defs_removed": removed,
@@ -1524,28 +1527,9 @@ def render_musicxml_to_pdf(
         lyric_font_size_pt=lyric_font_size_pt,
         font_path=resolved_font_path,
     )
-    # Verovio 6.5.0 currently renders using the toolkit-level spacingSystem
-    # minimum; local MEI scoreDef@spacing.system values alone are not reflected
-    # consistently in the final page geometry. Use a conservative global
-    # minimum equal to the largest residual gap required by any in-page system.
-    # This may add whitespace to sparser systems, but cannot under-space a
-    # dense lyric block. The PDF Visual QA remains the release authority.
-    per_system_spacing_values = [
-        int(item.get("spacing_system_minimum_mei_units", 0))
-        for item in mei_system_spacing_report.get("per_system_spacing", [])
-        if not item.get("page_start")
-    ]
-    global_spacing_system_units = min(
-        48,
-        max(12, max(per_system_spacing_values, default=12)),
-    )
-    options["spacingSystem"] = global_spacing_system_units
-    mei_system_spacing_report["global_spacing_system_minimum_mei_units"] = (
-        global_spacing_system_units
-    )
-    mei_system_spacing_report["spacing_system_scope"] = (
-        "conservative_global_minimum_from_max_per_system_requirement"
-    )
+    # Per-system spacing is encoded once, as physical mm, on the MEI
+    # scoreDef before the previous system. Do not reintroduce a toolkit-level
+    # spacingSystem override here: it would supersede the per-system geometry.
     mei_text_syllables = [
         node for node in mei_root.iter()
         if _local(node) == "syl" and "".join(node.itertext()).strip()
