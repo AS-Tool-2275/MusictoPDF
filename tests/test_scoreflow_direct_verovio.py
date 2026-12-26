@@ -47,7 +47,7 @@ XML = """<?xml version="1.0" encoding="UTF-8"?>
       <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><extend type="stop"/></lyric></note>
     </measure>
     <measure number="3">
-      <print new-system="yes" new-page="yes"/>
+      <print new-page="yes"/>
       <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><lyric number="1"><syllabic>single</syllabic><text>về</text></lyric></note>
     </measure>
     <measure number="4">
@@ -414,35 +414,192 @@ class DirectVerovioTests(unittest.TestCase):
                 _discover_text_font_file("Noto Sans Condensed", str(font_file.with_name("missing.ttf")))
 
 
-    def test_mei_system_spacing_sets_zero_minimum_for_content_aware_expansion(self):
+    def test_mei_system_spacing_is_attached_to_receiving_system_boundary(self):
+        from lxml import etree
+        from scoreflow_direct_verovio import _apply_mei_system_spacing
+        from scoreflow_spacing_optimizer import _font_vertical_metrics, _lyric_vertical_metrics
+
+        font_metrics = _font_vertical_metrics(None, 16.0)
+        points_per_tenth = 72.0 * (7.0 / 40.0) / 25.4
+        terminal = _lyric_vertical_metrics(
+            3,
+            16.0,
+            lowest_note_y_tenths=-40.0,
+            points_per_tenth=points_per_tenth,
+            font_line_height_pt=font_metrics["line_height_pt"],
+        )
+        terminal_below_staff_mm = (
+            terminal["terminal_height_mm"] - terminal["staff_height_mm"]
+        )
+        target_gap_mm = 38.0
+        distance_tenths = round((terminal_below_staff_mm + target_gap_mm) * 40.0 / 7.0)
+        musicxml = f"""<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling></defaults>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1">
+            <measure number="1">
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type>
+                <lyric number="1"><text>one</text></lyric>
+                <lyric number="2"><text>two</text></lyric>
+                <lyric number="3"><text>three</text></lyric>
+              </note>
+            </measure>
+            <measure number="2">
+              <print new-system="yes"><system-layout><system-distance>{distance_tenths}</system-distance></system-layout></print>
+              <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+            </measure>
+            <measure number="3">
+              <print new-system="yes" new-page="yes"/>
+              <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+            </measure>
+          </part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.musicxml"
+            source.write_text(musicxml, encoding="utf-8")
+            mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
+              <music><body><mdiv><score><scoreDef spacing.system="46"/>
+                <section>
+                  <scoreDef spacing.system="32"/>
+                  <measure n="1"/>
+                  <measure n="2"/>
+                  <section>
+                    <scoreDef spacing.system="22" type="scoreflow-layout"/>
+                    <measure n="3"/>
+                  </section>
+                </section>
+              </score></mdiv></body></music>
+            </mei>""")
+            report = _apply_mei_system_spacing(
+                mei,
+                source,
+                lyric_font_size_pt=16.0,
+            )
+
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertEqual(report["system_spacing_mode"], "musicxml_system_distance_residual_gap_mm")
+        self.assertEqual(report["score_defs_updated"], 2, report)
+        self.assertEqual(report["score_defs_inserted"], 1, report)
+        self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
+        actual_system = report["per_system_spacing"][0]
+        # The adapter derives clearance from the MusicXML-encoded distance
+        # minus the measured lyric extent. Assert that relationship directly
+        # rather than assuming the fixture's pitch maps to a guessed staff Y.
+        self.assertAlmostEqual(
+            actual_system["required_gap_after_lyrics_mm"],
+            actual_system["encoded_system_distance_mm"]
+            - actual_system["previous_lyric_terminal_below_staff_mm"],
+            delta=0.05,
+        )
+        self.assertEqual(
+            report["spacing_system_maximum_value_mm"],
+            actual_system["required_gap_after_lyrics_mm"],
+            report,
+        )
+        self.assertAlmostEqual(
+            actual_system["spacing_system_value_mm"],
+            actual_system["required_gap_after_lyrics_mm"],
+            delta=0.01,
+        )
+        self.assertEqual(
+            actual_system["encoded_system_distance_mm"],
+            round(distance_tenths * 7.0 / 40.0, 2),
+        )
+        self.assertEqual(actual_system["system_distance_source"], "print_system_layout")
+        mei_measure_1 = mei.xpath("//*[local-name()='measure' and @n='1']")[0]
+        mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
+        mei_measure_3 = mei.xpath("//*[local-name()='measure' and @n='3']")[0]
+        local_2 = mei_measure_2.getprevious()
+        self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
+        self.assertEqual(
+            local_2.get("spacing.system"),
+            str(actual_system["spacing_system_value_mei_units"]),
+        )
+        self.assertAlmostEqual(
+            actual_system["spacing_system_value_mm"],
+            actual_system["spacing_system_value_mei_units"]
+            * report["mei_unit_mm"],
+            delta=report["mei_unit_mm"] + 0.01,
+        )
+        self.assertFalse(
+            any(
+                node is not None and node.get("type") == "scoreflow-system-spacing"
+                for node in [mei_measure_1.getprevious(), mei_measure_3.getprevious()]
+            )
+        )
+        self.assertEqual(
+            [item["page_start"] for item in report["per_system_spacing"]],
+            [False, True],
+        )
+        self.assertFalse(any(
+            node.get("type") in {"scoreflow-layout", "scoreflow-system-spacing"}
+            and node is not local_2
+            for node in mei.iter() if etree.QName(node).localname == "scoreDef"
+        ))
+
+    def test_mei_system_spacing_falls_back_to_musicxml_default_distance(self):
         from lxml import etree
         from scoreflow_direct_verovio import _apply_mei_system_spacing
 
+        musicxml = XML.replace(
+            '<defaults><lyric-font font-family="Noto Sans Condensed" font-size="54" font-weight="bold"/></defaults>',
+            '<defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling>'
+            '<system-layout><system-distance>240</system-distance></system-layout>'
+            '<lyric-font font-family="Noto Sans Condensed" font-size="54" font-weight="bold"/></defaults>',
+            1,
+        ).replace(
+            '<measure number="2">',
+            '<measure number="2"><print new-system="yes"/>',
+            1,
+        )
         mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
-          <music><body><mdiv><score><scoreDef spacing.system="46"/>
+          <music><body><mdiv><score><scoreDef/>
             <section>
-              <scoreDef spacing.system="32"/>
               <measure n="1"/>
-              <section>
-                <scoreDef spacing.system="22" type="scoreflow-layout"/>
-                <measure n="2"/>
-              </section>
+              <measure n="2"/>
+              <measure n="3"/>
+              <measure n="4"/>
             </section>
           </score></mdiv></body></music>
         </mei>""")
-        report = _apply_mei_system_spacing(mei)
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "default_distance.musicxml"
+            source.write_text(musicxml, encoding="utf-8")
+            report = _apply_mei_system_spacing(
+                mei, source, lyric_font_size_pt=16.0
+            )
 
         self.assertEqual(report["status"], "PASS", report)
-        self.assertEqual(report["system_spacing_mode"], "zero_minimum_auto_expand_to_content_extents")
-        self.assertEqual(report["spacing_system_minimum_mei_units"], 0)
-        self.assertEqual(report["score_defs_updated"], 2, report)
-        self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
-        score_defs = [
-            node for node in mei.iter()
-            if etree.QName(node).localname == "scoreDef"
-        ]
-        self.assertEqual([node.get("spacing.system") for node in score_defs], ["0", "0"])
-        self.assertFalse(any(node.get("type") == "scoreflow-layout" for node in score_defs))
+        self.assertEqual(report["system_spacing_mode"], "musicxml_system_distance_residual_gap_mm")
+        receiving = next(
+            item for item in report["per_system_spacing"]
+            if item["receiving_system_start_measure_1based"] == 2
+        )
+        self.assertEqual(receiving["system_distance_source"], "defaults_system_layout")
+        self.assertAlmostEqual(receiving["encoded_system_distance_mm"], 42.0, delta=0.01)
+        mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
+        local_2 = mei_measure_2.getprevious()
+        self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
+        self.assertEqual(
+            local_2.get("spacing.system"),
+            str(receiving["spacing_system_value_mei_units"]),
+        )
+        self.assertAlmostEqual(
+            receiving["spacing_system_value_mm"],
+            receiving["spacing_system_value_mei_units"] * report["mei_unit_mm"],
+            delta=report["mei_unit_mm"] + 0.01,
+        )
+        self.assertLess(
+            receiving["spacing_system_value_mm"],
+            receiving["encoded_system_distance_mm"],
+        )
+        self.assertAlmostEqual(
+            report["spacing_system_maximum_value_mm"],
+            receiving["required_gap_after_lyrics_mm"],
+            delta=0.01,
+        )
 
     def test_font_vertical_metrics_are_relative_to_selected_size(self):
         from scoreflow_spacing_optimizer import _font_vertical_metrics
@@ -809,7 +966,7 @@ class DirectVerovioTests(unittest.TestCase):
                     source = Path(td) / "multi_verse.musicxml"
                     output = Path(td) / "multi_verse.pdf"
                     score = XML.replace(
-                        '<print new-system="yes" new-page="yes"/>',
+                        '<print new-page="yes"/>',
                         "",
                         1,
                     ).replace(
@@ -860,10 +1017,15 @@ class DirectVerovioTests(unittest.TestCase):
                         page_height_mm=page_height_mm,
                         margin_mm=6.35,
                         systems_per_page=4,
-                        target_system_count=1,
+                        target_system_count=2,
                         lyric_font_size_pt=font_size,
                     )
                     self.assertEqual(layout_report["status"], "PASS", layout_report)
+                    self.assertEqual(
+                        len(layout_report["system_starts_1based"]),
+                        2,
+                        layout_report,
+                    )
                     report = render_musicxml_to_pdf(
                         optimized,
                         output,
@@ -895,9 +1057,10 @@ class DirectVerovioTests(unittest.TestCase):
                              for value in word[:5]]
                             for word in page.get_text("words")
                         ]
-                        self.assertEqual(count, 1, {
+                        self.assertEqual(count, 2, {
                             "staff_candidates": systems,
                             "text_words": diagnostic_words,
+                            "layout_report": layout_report,
                         })
                         words = [
                             word for word in page.get_text("words")
@@ -940,6 +1103,19 @@ class DirectVerovioTests(unittest.TestCase):
                                 "mei_lyric_row_report": report.get("mei_lyric_row_report"),
                             },
                         )
+                        next_staff_top_pt = systems[1]["top_px"] / 2.0
+                        final_lyric_bottom_pt = float(by_text["Đường"][3])
+                        self.assertGreaterEqual(
+                            next_staff_top_pt - final_lyric_bottom_pt,
+                            10.0,
+                            {
+                                "font_size_pt": font_size,
+                                "final_lyric_bottom_pt": final_lyric_bottom_pt,
+                                "next_staff_top_pt": next_staff_top_pt,
+                                "staff_candidates": systems,
+                                "spacing_report": report.get("mei_system_spacing_report"),
+                            },
+                        )
 
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
@@ -947,24 +1123,23 @@ class DirectVerovioTests(unittest.TestCase):
         and importlib.util.find_spec("pypdf"),
         "Verovio/CairoSVG/pypdf not installed in this environment",
     )
-    def test_renderer_uses_compact_system_minimum_with_content_aware_spacing(self):
+    def test_renderer_applies_conservative_system_gap_from_lyric_geometry(self):
         import pymupdf as fitz
         from lxml import etree
         from pdf_visual_qa import _staff_system_count
         from scoreflow_spacing_optimizer import optimize_musicxml_layout
         from scoreflow_direct_verovio import build_verovio_options
 
-        self.assertEqual(
-            build_verovio_options(
-                page_width_mm=160.0,
-                page_height_mm=228.6,
-                margin_mm=6.35,
-                systems_per_page=4,
-                text_font_family="Noto Sans Condensed",
-                lyric_font_size_pt=16.0,
-            )["spacingSystem"],
-            0,
+        renderer_options = build_verovio_options(
+            page_width_mm=160.0,
+            page_height_mm=228.6,
+            margin_mm=6.35,
+            systems_per_page=4,
+            text_font_family="Noto Sans Condensed",
+            lyric_font_size_pt=16.0,
         )
+        self.assertNotIn("spacingSystem", renderer_options)
+        self.assertNotIn("spacingStaff", renderer_options)
 
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "input.musicxml"
@@ -1013,8 +1188,40 @@ class DirectVerovioTests(unittest.TestCase):
             )
             self.assertEqual(report["page_count"], 1)
             spacing_report = report.get("mei_system_spacing_report", {})
-            self.assertEqual(spacing_report.get("spacing_system_minimum_mei_units"), 0, spacing_report)
-            self.assertGreater(spacing_report.get("score_defs_updated", 0), 0, spacing_report)
+            self.assertEqual(spacing_report.get("status"), "PASS", spacing_report)
+            self.assertEqual(
+                spacing_report.get("system_spacing_mode"),
+                "musicxml_system_distance_residual_gap_mm",
+                spacing_report,
+            )
+            self.assertGreater(
+                max(
+                    item["spacing_system_value_mm"]
+                    for item in spacing_report.get("per_system_spacing", [])
+                    if not item["page_start"]
+                ),
+                0,
+                spacing_report,
+            )
+            self.assertGreater(spacing_report.get("score_defs_inserted", 0), 0, spacing_report)
+            # Local MEI values are retained as per-system provenance; Verovio
+            # 6.5.0 also needs the conservative toolkit minimum to make those
+            # clearances visible in the final PDF geometry.
+            self.assertGreater(
+                spacing_report.get("global_spacing_system_minimum_mei_units", 0),
+                12,
+                spacing_report,
+            )
+            self.assertEqual(
+                spacing_report.get("spacing_system_scope"),
+                "conservative_global_minimum_from_max_per_system_residual_gap",
+                spacing_report,
+            )
+            self.assertGreaterEqual(
+                spacing_report.get("global_spacing_system_minimum_mm", 0.0),
+                spacing_report.get("spacing_system_maximum_value_mm", 0.0) - 0.1,
+                spacing_report,
+            )
             with fitz.open(output) as document:
                 count, systems = _staff_system_count(document[0], dpi=144)
             self.assertEqual(count, 2, {
@@ -1023,15 +1230,30 @@ class DirectVerovioTests(unittest.TestCase):
                 "page_report": report.get("pages", [{}])[0],
             })
             top_to_top_px = systems[1]["top_px"] - systems[0]["top_px"]
-            self.assertLess(
+            first_system_plan = layout["system_distance_mm_by_system"][0]
+            expected_top_to_top_px = (
+                first_system_plan["staff_height_mm"]
+                + first_system_plan["system_distance_mm"]
+            ) * 144.0 / 25.4
+            geometry_context = {
+                "top_to_top_px": top_to_top_px,
+                "expected_top_to_top_px": expected_top_to_top_px,
+                "detected_systems": systems,
+                "spacing_report": spacing_report,
+                "svg_system_group_samples": report.get("pages", [{}])[0].get("svg_system_group_samples"),
+            }
+            self.assertGreaterEqual(
                 top_to_top_px,
-                144,
-                {
-                    "top_to_top_px": top_to_top_px,
-                    "detected_systems": systems,
-                    "spacing_report": spacing_report,
-                    "svg_system_group_samples": report.get("pages", [{}])[0].get("svg_system_group_samples"),
-                },
+                expected_top_to_top_px - 12.0,
+                geometry_context,
+            )
+            # Local MEI values and the conservative toolkit minimum must not
+            # stack into an oversized blank band between otherwise adjacent
+            # systems. Allow only rasterization/engraving rounding tolerance.
+            self.assertLessEqual(
+                top_to_top_px,
+                expected_top_to_top_px + 24.0,
+                geometry_context,
             )
 
 

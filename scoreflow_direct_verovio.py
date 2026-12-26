@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """Direct Verovio renderer that obeys encoded MusicXML system/page breaks.
 
-The layout optimizer is the sole authority for line and page breaks. This
-renderer does not run a second spacing or system-break optimizer. It converts
-each Verovio SVG page to vector PDF and records its own layout diagnostics.
+The layout optimizer remains the sole authority for line and page breaks.
+This renderer does not choose or move breaks; it applies the optimizer's
+residual inter-system clearance as a conservative Verovio spacing minimum,
+then converts each SVG page to vector PDF and records layout diagnostics.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import argparse
 from collections import Counter
 import io
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -108,10 +110,11 @@ def build_verovio_options(
         "pageMarginTop": int(round(margin_mm * 10)),
         "pageMarginBottom": int(round(margin_mm * 10)),
         "systemMaxPerPage": int(systems_per_page),
-        # Let each system's actual lyrics/notation extents determine the
-        # required gap. A global minimum of four MEI units wastes vertical
-        # space in one-line chorus systems.
-        "spacingSystem": 0,
+        # System/staff spacing is carried by the MEI scoreDef attributes
+        # inserted after MusicXML import. Do not set global spacingStaff or
+        # spacingSystem options here: Verovio gives explicit toolkit options
+        # precedence over local scoreDef spacing and would collapse per-system
+        # clearance to one global value.
         "adjustPageHeight": False,
         "adjustPageWidth": False,
         # Do not vertically stretch sparse pages: the source break plan
@@ -239,6 +242,7 @@ def _load_mei_with_registered_text_font(
     *,
     expected_canonical_family: str,
     alias: str = VEROVIO_TEXT_FONT_ALIAS,
+    options: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Register the font after selecting MEI input but BEFORE parsing its lyric.fam.
 
@@ -255,6 +259,22 @@ def _load_mei_with_registered_text_font(
             "The canonical text font changed across the MEI input transition: "
             f"{expected_canonical_family!r} -> {canonical!r}."
         )
+
+    # MEI import constructs the initial page/system tree. Break, page-size,
+    # and font options must therefore be configured before loadData(), not
+    # only re-applied after the tree has already been laid out.
+    if options:
+        preload_options = {
+            key: value
+            for key, value in options.items()
+            if key not in {"spacingStaff"}
+        }
+        options_loaded = _set_verovio_options(toolkit, preload_options)
+        if options_loaded is False:
+            raise RuntimeError(
+                "Verovio rejected pre-import MEI page/font options. "
+                f"Toolkit log: {toolkit.getLog()!r}"
+            )
 
     loaded = toolkit.loadData(mei_xml)
     if loaded is False:
@@ -885,20 +905,40 @@ def _apply_mei_lyric_row_offsets(
 def _apply_mei_system_spacing(
     mei_root: etree._Element,
     musicxml_source: str | Path | None = None,
+    *,
+    lyric_font_size_pt: float = 32.95,
+    font_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Set a compact system-spacing minimum and let content extents expand it.
+    """Transfer MusicXML inter-system geometry into the MEI layout.
 
-    Verovio's per-section scoreDef spacing.system import was not reflected in
-    rendered PDF integration measurements. A zero minimum is the supported
-    layout mode for content-aware spacing: lyric blocks and notation extents
-    still force the next system down when required, while one-row chorus
-    systems do not inherit a large fixed minimum.
+    MusicXML system-distance is measured from the previous system's bottom
+    staff line to the receiving system's top staff line. The previous system's
+    lyric block already occupies part of that vertical envelope, so the
+    remaining physical clearance is calculated in millimeters for QA and
+    converted to numeric MEI units on the receiving system's scoreDef.
+    Verovio 6.5.0 does not consistently reflect local scoreDef spacing in
+    final layout; render_musicxml_to_pdf therefore also applies a conservative
+    global spacingSystem minimum derived from the largest per-system residual
+    gap.
     """
+    from scoreflow_spacing_optimizer import (
+        _font_vertical_metrics,
+        _lyric_vertical_metrics,
+        _lowest_note_y_tenths,
+    )
+
     removed = 0
     updated = 0
+    inserted = 0
+    warnings: list[str] = []
+    per_system_spacing: list[dict[str, Any]] = []
+
     for parent in mei_root.iter():
         for node in list(parent):
-            if _local(node) == "scoreDef" and node.get("type") == "scoreflow-layout":
+            if _local(node) == "scoreDef" and node.get("type") in {
+                "scoreflow-layout",
+                "scoreflow-system-spacing",
+            }:
                 parent.remove(node)
                 removed += 1
 
@@ -907,14 +947,267 @@ def _apply_mei_system_spacing(
         score_def.set("spacing.system", "0")
         updated += 1
 
+    if musicxml_source is None:
+        return {
+            "engine": "ScoreFlow MEI Per-System Spacing",
+            "version": "1.3.0",
+            "status": "REVIEW",
+            "system_spacing_mode": "source_musicxml_required",
+            "spacing_system_maximum_value_mm": 0.0,
+            "spacing_unit": "mm",
+            "score_defs_updated": updated,
+            "score_defs_inserted": 0,
+            "stale_scoreflow_layout_defs_removed": removed,
+            "warnings": ["MusicXML source is required to map encoded system distances."],
+            "per_system_spacing": [],
+            "musicxml_content_changed": False,
+        }
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    music_root = etree.parse(str(musicxml_source), parser).getroot()
+    parts = [node for node in music_root if _local(node) == "part"]
+    part_measures = [
+        [node for node in part if _local(node) == "measure"]
+        for part in parts
+    ]
+    if not part_measures or not part_measures[0]:
+        warnings.append("MusicXML has no part/measure inventory for system-spacing mapping.")
+    elif any(len(items) != len(part_measures[0]) for items in part_measures[1:]):
+        warnings.append("MusicXML parts have different measure counts; system starts cannot be mapped safely.")
+
+    music_measures = part_measures[0] if part_measures else []
+    mei_measures = [node for node in mei_root.iter() if _local(node) == "measure"]
+    if music_measures and len(mei_measures) != len(music_measures):
+        warnings.append(
+            "MusicXML/MEI measure counts differ "
+            f"({len(music_measures)} vs {len(mei_measures)}); local spacing was not applied."
+        )
+
+    if warnings:
+        return {
+            "engine": "ScoreFlow MEI Per-System Spacing",
+            "version": "1.3.0",
+            "status": "REVIEW",
+            "system_spacing_mode": "musicxml_system_distance_residual_gap_mm",
+            "spacing_system_maximum_value_mm": 0.0,
+            "spacing_unit": "mm",
+            "score_defs_updated": updated,
+            "score_defs_inserted": 0,
+            "stale_scoreflow_layout_defs_removed": removed,
+            "warnings": warnings,
+            "per_system_spacing": [],
+            "musicxml_content_changed": False,
+        }
+
+    defaults = _child(music_root, "defaults")
+    scaling = _child(defaults, "scaling") if defaults is not None else None
+    default_system_layout = (
+        _child(defaults, "system-layout") if defaults is not None else None
+    )
+    default_system_distance_node = (
+        _child(default_system_layout, "system-distance")
+        if default_system_layout is not None else None
+    )
+    scaling_mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
+    scaling_tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
+    if (
+        not math.isfinite(scaling_mm)
+        or not math.isfinite(scaling_tenths)
+        or scaling_mm <= 0
+        or scaling_tenths <= 0
+    ):
+        warnings.append("MusicXML scaling is invalid; cannot convert system-distance to MEI units.")
+        points_per_tenth = 0.0
+        mei_unit_mm = 0.0
+    else:
+        points_per_tenth = 72.0 * (scaling_mm / scaling_tenths) / 25.4
+        # One Verovio MEI unit is half a MusicXML staff-space (five tenths).
+        mei_unit_mm = (scaling_mm / scaling_tenths) * 5.0
+
+    if warnings:
+        return {
+            "engine": "ScoreFlow MEI Per-System Spacing",
+            "version": "1.3.0",
+            "status": "REVIEW",
+            "system_spacing_mode": "musicxml_system_distance_residual_gap_mm",
+            "spacing_system_maximum_value_mm": 0.0,
+            "spacing_unit": "mm",
+            "score_defs_updated": updated,
+            "score_defs_inserted": 0,
+            "stale_scoreflow_layout_defs_removed": removed,
+            "warnings": warnings,
+            "per_system_spacing": [],
+            "musicxml_content_changed": False,
+        }
+
+    font_metrics = _font_vertical_metrics(
+        str(font_path) if font_path else None,
+        lyric_font_size_pt,
+    )
+    font_line_height_pt = float(font_metrics["line_height_pt"])
+    previous_system_start = 0
+    for measure_index, music_measure in enumerate(music_measures):
+        print_node = _musicxml_measure_start_print(music_measure)
+        if print_node is None:
+            continue
+        is_page_start = print_node.get("new-page") == "yes"
+        is_system_start = print_node.get("new-system") == "yes" or is_page_start
+        if not is_system_start:
+            continue
+        if measure_index >= len(mei_measures):
+            warnings.append(f"MEI measure missing at system start {measure_index + 1}.")
+            continue
+
+        if is_page_start:
+            spacing_system_value = "0"
+            distance_mm = None
+            terminal_below_staff_mm = 0.0
+            gap_after_mm = 0.0
+        else:
+            system_layout = _child(print_node, "system-layout")
+            distance_node = (
+                _child(system_layout, "system-distance")
+                if system_layout is not None else None
+            )
+            distance_source = "print_system_layout"
+            if distance_node is None or not _text(distance_node):
+                distance_node = default_system_distance_node
+                distance_source = "defaults_system_layout"
+            if distance_node is None or not _text(distance_node):
+                warnings.append(
+                    f"System start measure {measure_index + 1} has no per-system or default system-distance."
+                )
+                continue
+            try:
+                distance_tenths = float(_text(distance_node))
+            except (TypeError, ValueError):
+                warnings.append(
+                    f"System start measure {measure_index + 1} has an invalid system-distance."
+                )
+                continue
+            if not math.isfinite(distance_tenths) or distance_tenths < 0:
+                warnings.append(
+                    f"System start measure {measure_index + 1} has a non-finite or negative system-distance."
+                )
+                continue
+            distance_mm = distance_tenths * scaling_mm / scaling_tenths
+            verse_numbers_by_staff: dict[str, set[str]] = {}
+            for measure in music_measures[previous_system_start:measure_index]:
+                for note in (node for node in measure if _local(node) == "note"):
+                    staff_number = _text(_child(note, "staff"), "1")
+                    for lyric in (node for node in note if _local(node) == "lyric"):
+                        if _text(_child(lyric, "text")):
+                            verse_numbers_by_staff.setdefault(staff_number, set()).add(
+                                lyric.get("number", "1")
+                            )
+
+            terminal_candidates = []
+            for staff_number, verse_numbers in verse_numbers_by_staff.items():
+                lowest_note = _lowest_note_y_tenths(
+                    music_measures,
+                    previous_system_start,
+                    measure_index,
+                    staff_number=staff_number,
+                )
+                metrics = _lyric_vertical_metrics(
+                    len(verse_numbers),
+                    lyric_font_size_pt,
+                    lowest_note_y_tenths=lowest_note,
+                    points_per_tenth=points_per_tenth,
+                    font_line_height_pt=font_line_height_pt,
+                )
+                terminal_candidates.append(
+                    float(metrics["terminal_height_mm"])
+                    - float(metrics["staff_height_mm"])
+                )
+            terminal_below_staff_mm = max(terminal_candidates, default=0.0)
+            if not math.isfinite(terminal_below_staff_mm) or not math.isfinite(distance_mm):
+                warnings.append(
+                    f"System start measure {measure_index + 1} has non-finite spacing geometry."
+                )
+                continue
+            gap_after_mm = distance_mm - terminal_below_staff_mm
+            if gap_after_mm < -0.75:
+                warnings.append(
+                    "Encoded system-distance is smaller than the prior system's "
+                    f"measured lyric block at measure {measure_index + 1} "
+                    f"({distance_mm:.2f} mm vs {terminal_below_staff_mm:.2f} mm)."
+                )
+                gap_after_mm = 0.0
+            gap_after_mm = max(0.0, gap_after_mm)
+            # The remaining physical gap is reported in mm, while MEI
+            # scoreDef@spacing.system must use Verovio virtual units here.
+            # Keep both values explicit so the MEI parser does not silently
+            # reject a real-world unit suffix that this Verovio build cannot
+            # consume for this attribute.
+            spacing_system_units = max(
+                0,
+                int(math.ceil(gap_after_mm / mei_unit_mm - 1e-6)),
+            )
+            spacing_system_value = str(spacing_system_units)
+
+        # Attach the local MEI score definition at the same boundary that
+        # carries MusicXML's <print new-system/new-page>. This allows the
+        # receiving system's layout to consume the distance metadata directly.
+        spacing_owner_start = measure_index
+        if not is_page_start:
+            spacing_owner_measure = mei_measures[spacing_owner_start]
+            parent = spacing_owner_measure.getparent()
+            if parent is None:
+                warnings.append(
+                    f"MEI measure {spacing_owner_start + 1} has no parent for local scoreDef."
+                )
+            else:
+                namespace = etree.QName(mei_root).namespace
+                qname = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
+                local_score_def = etree.Element(qname)
+                local_score_def.set("type", "scoreflow-system-spacing")
+                local_score_def.set("spacing.system", spacing_system_value)
+                parent.insert(parent.index(spacing_owner_measure), local_score_def)
+                inserted += 1
+
+        per_system_spacing.append({
+            "spacing_owner_system_start_measure_1based": spacing_owner_start + 1,
+            "receiving_system_start_measure_1based": measure_index + 1,
+            "previous_system_start_measure_1based": previous_system_start + 1,
+            "page_start": is_page_start,
+            "encoded_system_distance_mm": (
+                round(distance_mm, 2) if distance_mm is not None else None
+            ),
+            "system_distance_source": (
+                distance_source if distance_mm is not None else "page_break"
+            ),
+            "previous_lyric_terminal_below_staff_mm": round(terminal_below_staff_mm, 2),
+            "required_gap_after_lyrics_mm": round(gap_after_mm, 2),
+            "spacing_system_value": spacing_system_value,
+            "spacing_system_value_mei_units": int(spacing_system_value),
+            "spacing_system_value_mm": round(gap_after_mm, 2),
+            "spacing_semantics": (
+                "residual_gap_after_previous_system_content_from_musicxml_system_distance"
+            ),
+            "spacing_owner_semantics": "scoreDef_at_receiving_system_break_controls_gap_from_previous_system",
+        })
+        previous_system_start = measure_index
+
+    maximum_spacing_mm = max(
+        (item["spacing_system_value_mm"] for item in per_system_spacing),
+        default=0.0,
+    )
     return {
-        "engine": "ScoreFlow MEI Content-Aware System Spacing",
-        "version": "1.1.0",
-        "status": "PASS" if updated else "REVIEW",
-        "system_spacing_mode": "zero_minimum_auto_expand_to_content_extents",
-        "spacing_system_minimum_mei_units": 0,
+        "engine": "ScoreFlow MEI Per-System Spacing",
+        "version": "1.3.0",
+        "status": "PASS" if not warnings else "REVIEW",
+        "system_spacing_mode": "musicxml_system_distance_residual_gap_mm",
+        "spacing_system_maximum_value_mm": round(maximum_spacing_mm, 2),
+        "spacing_unit": "mm",
+        "mei_unit_mm": round(mei_unit_mm, 4),
+        "spacing_staff_default_mei_units": 12,
         "score_defs_updated": updated,
+        "score_defs_inserted": inserted,
         "stale_scoreflow_layout_defs_removed": removed,
+        "warnings": warnings,
+        "per_system_spacing": per_system_spacing,
+        "font_metrics": font_metrics,
         "musicxml_content_changed": False,
     }
 
@@ -1254,7 +1547,57 @@ def render_musicxml_to_pdf(
         musicxml_source=source,
         font_path=resolved_font_path,
     )
-    mei_system_spacing_report = _apply_mei_system_spacing(mei_root, source)
+    mei_system_spacing_report = _apply_mei_system_spacing(
+        mei_root,
+        source,
+        lyric_font_size_pt=lyric_font_size_pt,
+        font_path=resolved_font_path,
+    )
+    # Verovio 6.5.0 does not consistently apply local scoreDef@spacing.system
+    # values to the final system tree. Keep those local physical-mm values for
+    # provenance, but set a conservative toolkit minimum from the largest
+    # residual gap required by any in-page system. This is a minimum, not a
+    # page-packing instruction; encoded breaks and PDF Visual QA still decide
+    # whether the selected page distribution fits safely.
+    music_root_for_spacing = etree.parse(
+        str(source),
+        etree.XMLParser(resolve_entities=False, no_network=True, recover=False),
+    ).getroot()
+    defaults_node = _child(music_root_for_spacing, "defaults")
+    scaling_node = _child(defaults_node, "scaling") if defaults_node is not None else None
+    scaling_mm = float(_text(_child(scaling_node, "millimeters"), "7")) if scaling_node is not None else 7.0
+    scaling_tenths = float(_text(_child(scaling_node, "tenths"), "40")) if scaling_node is not None else 40.0
+    if (
+        not math.isfinite(scaling_mm)
+        or not math.isfinite(scaling_tenths)
+        or scaling_mm <= 0
+        or scaling_tenths <= 0
+    ):
+        raise RuntimeError("MusicXML scaling is invalid; cannot configure physical Verovio spacing.")
+    mei_spacing_unit_mm = scaling_mm / scaling_tenths * 5.0
+    maximum_residual_gap_mm = float(
+        mei_system_spacing_report.get("spacing_system_maximum_value_mm", 0.0)
+    )
+    required_spacing_units = max(
+        12,
+        int(math.ceil(maximum_residual_gap_mm / mei_spacing_unit_mm - 1e-6)),
+    )
+    if required_spacing_units > 48:
+        mei_system_spacing_report["status"] = "REVIEW"
+        mei_system_spacing_report.setdefault("warnings", []).append(
+            "Required physical inter-system clearance exceeds Verovio's supported spacingSystem maximum of 48 units."
+        )
+    global_spacing_system_units = min(48, required_spacing_units)
+    options["spacingSystem"] = global_spacing_system_units
+    mei_system_spacing_report["global_spacing_system_minimum_mei_units"] = (
+        global_spacing_system_units
+    )
+    mei_system_spacing_report["global_spacing_system_minimum_mm"] = round(
+        global_spacing_system_units * mei_spacing_unit_mm, 2
+    )
+    mei_system_spacing_report["spacing_system_scope"] = (
+        "conservative_global_minimum_from_max_per_system_residual_gap"
+    )
     mei_text_syllables = [
         node for node in mei_root.iter()
         if _local(node) == "syl" and "".join(node.itertext()).strip()
@@ -1332,6 +1675,13 @@ def render_musicxml_to_pdf(
     mei_xml = etree.tostring(
         mei_root, encoding="unicode", xml_declaration=False, pretty_print=False
     )
+    # The MusicXML-import toolkit has already parsed the source and generated
+    # an MEI intermediate. Render the edited MEI with a fresh toolkit so no
+    # MusicXML-import state or cached layout survives into final engraving.
+    # The new toolkit receives only page/font options below; per-system
+    # scoreDef@spacing.system remains the source of inter-system clearance.
+    musicxml_import_toolkit_log = str(toolkit.getLog() or "")
+    toolkit = verovio.toolkit()
     # IMPORTANT: set the MEI input format, register the text font, and only
     # then call loadData(). Registration after loadData() is too late because
     # Verovio resolves scoreDef@lyric.fam while importing the MEI document.
@@ -1342,14 +1692,22 @@ def render_musicxml_to_pdf(
             resolved_font_path,
             expected_canonical_family=canonical_font_family,
             alias=VEROVIO_TEXT_FONT_ALIAS,
+            options=options,
         )
     )
 
-    # Re-apply page options after the normalized MEI import.
-    post_import_options_ok = _set_verovio_options(toolkit, options)
+    # Re-apply page/font options after MEI import. Keep spacingSystem at the
+    # same conservative global minimum configured before loadData(); setting
+    # it again after import must not change the page-break tree.
+    post_import_options = {
+        key: value
+        for key, value in options.items()
+        if key not in {"spacingStaff"}
+    }
+    post_import_options_ok = _set_verovio_options(toolkit, post_import_options)
     if post_import_options_ok is False:
         raise RuntimeError(
-            "Verovio rejected post-import text/layout options. "
+            "Verovio rejected post-import page/font options. "
             f"Toolkit log: {toolkit.getLog()!r}"
         )
 
@@ -1538,7 +1896,10 @@ def render_musicxml_to_pdf(
         target.unlink(missing_ok=True)
         raise
 
-    toolkit_log = str(toolkit.getLog() or "")
+    toolkit_log = "\n".join(
+        item for item in (musicxml_import_toolkit_log, str(toolkit.getLog() or ""))
+        if item
+    )
     unregistered_font_errors = re.findall(
         r"""Text font ['"]([^'"]+)['"] is not registered""",
         toolkit_log,
@@ -1559,7 +1920,11 @@ def render_musicxml_to_pdf(
     report = {
         "engine": "ScoreFlow Direct Verovio Renderer",
         "version": "1.0.0",
-        "status": "PASS",
+        "status": (
+            "PASS"
+            if mei_system_spacing_report.get("status") == "PASS"
+            else "REVIEW"
+        ),
         "input_file": source.name,
         "output_file": target.name,
         "title": music_title,
