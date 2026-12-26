@@ -986,7 +986,7 @@ def _apply_mei_system_spacing(
             "engine": "ScoreFlow MEI Per-System Spacing",
             "version": "1.3.0",
             "status": "REVIEW",
-            "system_spacing_mode": "encoded_musicxml_system_distance_mm",
+            "system_spacing_mode": "musicxml_system_distance_residual_gap_mm",
             "spacing_system_maximum_value_mm": 0.0,
             "spacing_unit": "mm",
             "score_defs_updated": updated,
@@ -1135,7 +1135,11 @@ def _apply_mei_system_spacing(
             # staff line to the receiving system's top staff line. Use the
             # real-world mm unit supported by MEI to preserve that geometry
             # directly instead of converting between virtual-unit scales.
-            spacing_system_value = f"{distance_mm:.2f}mm"
+            # The lyric block already occupies terminal_below_staff_mm
+            # in Verovio's system bounding box. spacing.system is the residual
+            # clearance between system content boxes, not the full MusicXML
+            # staff-bottom to next-staff-top distance.
+            spacing_system_value = f"{gap_after_mm:.2f}mm"
 
         # MEI scoreDef@spacing.system controls the gap AFTER the score
         # definition, i.e. from that system to the next one. The MusicXML
@@ -1173,10 +1177,10 @@ def _apply_mei_system_spacing(
             "previous_lyric_terminal_below_staff_mm": round(terminal_below_staff_mm, 2),
             "required_gap_after_lyrics_mm": round(gap_after_mm, 2),
             "spacing_system_value": spacing_system_value,
-            "spacing_system_value_mm": (
-                round(distance_mm, 2) if distance_mm is not None else 0.0
+            "spacing_system_value_mm": round(gap_after_mm, 2),
+            "spacing_semantics": (
+                "residual_gap_after_previous_system_content_from_musicxml_system_distance"
             ),
-            "spacing_semantics": "complete_previous_staff_bottom_to_next_staff_top_distance",
             "spacing_owner_semantics": "scoreDef_before_previous_system_controls_gap_to_next_system",
         })
         previous_system_start = measure_index
