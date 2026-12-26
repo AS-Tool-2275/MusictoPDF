@@ -478,7 +478,7 @@ class DirectVerovioTests(unittest.TestCase):
             )
 
         self.assertEqual(report["status"], "PASS", report)
-        self.assertEqual(report["system_spacing_mode"], "encoded_musicxml_system_distance_mm")
+        self.assertEqual(report["system_spacing_mode"], "musicxml_system_distance_residual_gap_mm")
         self.assertEqual(report["score_defs_updated"], 2, report)
         self.assertEqual(report["score_defs_inserted"], 1, report)
         self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
