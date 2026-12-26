@@ -1149,13 +1149,13 @@ def _add_tie_extenders(part: etree._Element, note: etree._Element, number: int) 
         else:
             lyric = etree.Element(tag("lyric"), number=str(number), placement="below")
             continuation.insert(len(continuation), lyric)
-            added += 1
         extend = next(
             (child for child in lyric if _local(child) == "extend"),
             None,
         )
         if extend is None:
             etree.SubElement(lyric, tag("extend"), type=expected_type)
+            added += 1
         else:
             extend.set("type", expected_type)
     return added
