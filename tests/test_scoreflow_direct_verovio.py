@@ -995,10 +995,15 @@ class DirectVerovioTests(unittest.TestCase):
                         page_height_mm=page_height_mm,
                         margin_mm=6.35,
                         systems_per_page=4,
-                        target_system_count=1,
+                        target_system_count=2,
                         lyric_font_size_pt=font_size,
                     )
                     self.assertEqual(layout_report["status"], "PASS", layout_report)
+                    self.assertEqual(
+                        len(layout_report["system_starts_1based"]),
+                        2,
+                        layout_report,
+                    )
                     report = render_musicxml_to_pdf(
                         optimized,
                         output,
@@ -1030,9 +1035,10 @@ class DirectVerovioTests(unittest.TestCase):
                              for value in word[:5]]
                             for word in page.get_text("words")
                         ]
-                        self.assertGreaterEqual(count, 1, {
+                        self.assertEqual(count, 2, {
                             "staff_candidates": systems,
                             "text_words": diagnostic_words,
+                            "layout_report": layout_report,
                         })
                         words = [
                             word for word in page.get_text("words")
@@ -1075,19 +1081,19 @@ class DirectVerovioTests(unittest.TestCase):
                                 "mei_lyric_row_report": report.get("mei_lyric_row_report"),
                             },
                         )
-                        if len(systems) > 1:
-                            next_staff_top_pt = systems[1]["top_px"] / 2.0
-                            final_lyric_bottom_pt = float(by_text["Đường"][3])
-                            self.assertGreaterEqual(
-                                next_staff_top_pt - final_lyric_bottom_pt,
-                                10.0,
-                                {
-                                    "font_size_pt": font_size,
-                                    "final_lyric_bottom_pt": final_lyric_bottom_pt,
-                                    "next_staff_top_pt": next_staff_top_pt,
-                                    "staff_candidates": systems,
-                                },
-                            )
+                        next_staff_top_pt = systems[1]["top_px"] / 2.0
+                        final_lyric_bottom_pt = float(by_text["Đường"][3])
+                        self.assertGreaterEqual(
+                            next_staff_top_pt - final_lyric_bottom_pt,
+                            10.0,
+                            {
+                                "font_size_pt": font_size,
+                                "final_lyric_bottom_pt": final_lyric_bottom_pt,
+                                "next_staff_top_pt": next_staff_top_pt,
+                                "staff_candidates": systems,
+                                "spacing_report": report.get("mei_system_spacing_report"),
+                            },
+                        )
 
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
