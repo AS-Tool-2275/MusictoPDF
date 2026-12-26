@@ -510,16 +510,16 @@ class DirectVerovioTests(unittest.TestCase):
         mei_measure_1 = mei.xpath("//*[local-name()='measure' and @n='1']")[0]
         mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
         mei_measure_3 = mei.xpath("//*[local-name()='measure' and @n='3']")[0]
-        local_1 = mei_measure_1.getprevious()
-        self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
+        local_2 = mei_measure_2.getprevious()
+        self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
         self.assertEqual(
-            local_1.get("spacing.system"),
+            local_2.get("spacing.system"),
             f"{actual_system['required_gap_after_lyrics_mm']:.2f}mm",
         )
         self.assertFalse(
             any(
                 node is not None and node.get("type") == "scoreflow-system-spacing"
-                for node in [mei_measure_2.getprevious(), mei_measure_3.getprevious()]
+                for node in [mei_measure_1.getprevious(), mei_measure_3.getprevious()]
             )
         )
         self.assertEqual(
@@ -528,7 +528,7 @@ class DirectVerovioTests(unittest.TestCase):
         )
         self.assertFalse(any(
             node.get("type") in {"scoreflow-layout", "scoreflow-system-spacing"}
-            and node is not local_1
+            and node is not local_2
             for node in mei.iter() if etree.QName(node).localname == "scoreDef"
         ))
 
@@ -573,11 +573,11 @@ class DirectVerovioTests(unittest.TestCase):
         )
         self.assertEqual(receiving["system_distance_source"], "defaults_system_layout")
         self.assertAlmostEqual(receiving["encoded_system_distance_mm"], 42.0, delta=0.01)
-        mei_measure_1 = mei.xpath("//*[local-name()='measure' and @n='1']")[0]
-        local_1 = mei_measure_1.getprevious()
-        self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
+        mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
+        local_2 = mei_measure_2.getprevious()
+        self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
         self.assertAlmostEqual(
-            float(local_1.get("spacing.system").removesuffix("mm")),
+            float(local_2.get("spacing.system").removesuffix("mm")),
             receiving["required_gap_after_lyrics_mm"],
             delta=0.01,
         )
