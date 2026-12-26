@@ -383,6 +383,10 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             score = XML.replace(
                 "<measure number=\"2\">",
                 "<measure number=\"2\"><print new-system=\"yes\" new-page=\"yes\"/>",
+            ).replace(
+                '<lyric number="1"><syllabic>single</syllabic><text>về</text></lyric>',
+                "",
+                1,
             )
             source.write_text(score, encoding="utf-8")
             before = etree.parse(str(source))
