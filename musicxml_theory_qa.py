@@ -43,7 +43,7 @@ def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
     level_groups: list[dict[str, Any]] = []
     issues: list[dict[str, Any]] = []
     note_type_counts: dict[str, int] = {}
-    un-beamed_short_notes: list[dict[str, Any]] = []
+    unbeamed_short_notes: list[dict[str, Any]] = []
     explicit_beamed_note_count = 0
 
     for part_index, part in enumerate((x for x in root if _local(x) == "part"), 1):
@@ -60,7 +60,7 @@ def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
                 voice = _text(_child(note, "voice"), "1")
                 beam_nodes = [x for x in note if _local(x) == "beam"]
                 if note_type in max_beam_level_by_type and not beam_nodes:
-                    un-beamed_short_notes.append({
+                    unbeamed_short_notes.append({
                         "part": part_id,
                         "measure": measure_no,
                         "note_index": note_index,
@@ -211,8 +211,8 @@ def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
         "beam_level_group_count": len(level_groups),
         "complete_beam_group_count": sum(1 for item in level_groups if item.get("status") == "complete"),
         "beam_groups": level_groups,
-        "un_beamed_short_note_count": len(un-beamed_short_notes),
-        "un_beamed_short_notes": un-beamed_short_notes[:100],
+        "un_beamed_short_note_count": len(unbeamed_short_notes),
+        "un_beamed_short_notes": unbeamed_short_notes[:100],
         "issues": issues,
         "principles": [
             "Beam level 1 is the primary eighth-note beam; level 2 is the sixteenth-note beam; each shorter written value adds one level.",
