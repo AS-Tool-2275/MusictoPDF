@@ -1004,15 +1004,10 @@ def _apply_mei_system_spacing(
         or scaling_mm <= 0
         or scaling_tenths <= 0
     ):
-        warnings.append("MusicXML scaling is invalid; cannot convert system-distance to MEI units.")
+        warnings.append("MusicXML scaling is invalid; cannot convert system-distance to millimeters.")
         points_per_tenth = 0.0
-        mei_unit_mm = 0.0
     else:
         points_per_tenth = 72.0 * (scaling_mm / scaling_tenths) / 25.4
-        # Ten MusicXML tenths span one staff-space. A Verovio MEI unit is
-        # half that interline distance, so five tenths (2 MEI units) map to
-        # this physical length.
-        mei_unit_mm = (scaling_mm / scaling_tenths) * 5.0
 
     if warnings:
         return {
@@ -1048,7 +1043,7 @@ def _apply_mei_system_spacing(
             continue
 
         if is_page_start:
-            spacing_system_units = 0
+            spacing_system_value = "0mm"
             distance_mm = None
             terminal_below_staff_mm = 0.0
             gap_after_mm = 0.0
@@ -1117,21 +1112,12 @@ def _apply_mei_system_spacing(
                 )
                 gap_after_mm = 0.0
             gap_after_mm = max(0.0, gap_after_mm)
-            target_gap_units = gap_after_mm / mei_unit_mm
-            # spacingStaff controls gaps between staves within a system;
-            # spacingSystem independently controls the gap between systems.
-            # Lyric extents are already included in terminal_below_staff_mm,
-            # so the residual physical clearance maps directly to spacing.system.
-            spacing_system_units = max(
-                0,
-                int(math.ceil(target_gap_units - 1e-6)),
-            )
-            if spacing_system_units > 48:
-                warnings.append(
-                    f"Required spacing.system {spacing_system_units} exceeds Verovio's supported maximum 48 "
-                    f"at measure {measure_index + 1}."
-                )
-                spacing_system_units = 48
+            # MusicXML system-distance and MEI spacing.system both describe
+            # the complete physical gap from the previous system's bottom
+            # staff line to the receiving system's top staff line. Use the
+            # real-world mm unit supported by MEI to preserve that geometry
+            # directly instead of converting between virtual-unit scales.
+            spacing_system_value = f"{distance_mm:.2f}mm"
 
         # MEI scoreDef@spacing.system controls the gap AFTER the score
         # definition, i.e. from that system to the next one. The MusicXML
@@ -1151,7 +1137,7 @@ def _apply_mei_system_spacing(
                 qname = f"{{{namespace}}}scoreDef" if namespace else "scoreDef"
                 local_score_def = etree.Element(qname)
                 local_score_def.set("type", "scoreflow-system-spacing")
-                local_score_def.set("spacing.system", str(spacing_system_units))
+                local_score_def.set("spacing.system", spacing_system_value)
                 parent.insert(parent.index(spacing_owner_measure), local_score_def)
                 inserted += 1
 
@@ -1165,31 +1151,34 @@ def _apply_mei_system_spacing(
             ),
             "previous_lyric_terminal_below_staff_mm": round(terminal_below_staff_mm, 2),
             "required_gap_after_lyrics_mm": round(gap_after_mm, 2),
-            "spacing_staff_mei_units": 12,
-            "spacing_system_minimum_mei_units": spacing_system_units,
+            "spacing_system_value": spacing_system_value,
+            "spacing_system_value_mm": (
+                round(distance_mm, 2) if distance_mm is not None else 0.0
+            ),
+            "spacing_semantics": "complete_previous_staff_bottom_to_next_staff_top_distance",
             "spacing_owner_semantics": "scoreDef_before_previous_system_controls_gap_to_next_system",
         })
         previous_system_start = measure_index
 
     mode = "encoded_per_system_content_gap"
-    maximum_spacing = max(
-        (item["spacing_system_minimum_mei_units"] for item in per_system_spacing),
-        default=0,
+    maximum_spacing_mm = max(
+        (item["spacing_system_value_mm"] for item in per_system_spacing),
+        default=0.0,
     )
     return {
         "engine": "ScoreFlow MEI Per-System Spacing",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "status": "PASS" if not warnings else "REVIEW",
-        "system_spacing_mode": mode,
-        "spacing_system_minimum_mei_units": maximum_spacing,
-        "spacing_staff_mei_units": 12,
+        "system_spacing_mode": "encoded_musicxml_system_distance_mm",
+        "spacing_system_maximum_value_mm": round(maximum_spacing_mm, 2),
+        "spacing_unit": "mm",
+        "spacing_staff_default_mei_units": 12,
         "score_defs_updated": updated,
         "score_defs_inserted": inserted,
         "stale_scoreflow_layout_defs_removed": removed,
         "warnings": warnings,
         "per_system_spacing": per_system_spacing,
         "font_metrics": font_metrics,
-        "mei_unit_mm": round(mei_unit_mm, 4),
         "musicxml_content_changed": False,
     }
 
