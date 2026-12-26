@@ -382,7 +382,7 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             output = Path(td) / "out.musicxml"
             score = XML.replace(
                 "<measure number=\"2\">",
-                "<measure number=\"2\"><print new-system=\"yes\" new-page=\"yes\"/>",
+                "<measure number=\"2\"><print new-page=\"yes\"/>",
             ).replace(
                 '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>',
                 '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>'
@@ -430,7 +430,10 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             )
             second_system_start = next(
                 measure for measure in tree.xpath("//*[local-name()='measure']")
-                if measure.xpath("string(./*[local-name()='print']/@new-system)") == "yes"
+                if (
+                    measure.xpath("string(./*[local-name()='print']/@new-system)") == "yes"
+                    or measure.xpath("string(./*[local-name()='print']/@new-page)") == "yes"
+                )
             )
             encoded_distance = second_system_start.xpath(
                 "string(./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance'])"
