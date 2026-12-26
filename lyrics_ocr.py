@@ -825,6 +825,17 @@ def _resolve_lyric_track_for_system(
         "scope": "system" if scope == system_measure_indices else "page_fallback",
     }
 
+def _alignment_confidence(word: dict[str, Any]) -> float:
+    """Return a finite OCR confidence in [0, 100]; malformed data is low-confidence."""
+    try:
+        confidence = float(word.get("confidence", 50.0))
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if not math.isfinite(confidence):
+        return 0.0
+    return max(0.0, min(100.0, confidence))
+
+
 def _align_words_to_anchors(
     words: list[dict[str, Any]],
     anchors: list[dict[str, Any]],
@@ -858,7 +869,7 @@ def _align_words_to_anchors(
             if base == infinity:
                 continue
             if i < n:
-                confidence = max(0.0, min(100.0, float(words[i].get("confidence", 50.0))))
+                confidence = _alignment_confidence(words[i])
                 skip_word = 0.38 + 0.002 * max(0.0, confidence - 50.0)
                 update(i + 1, j, base + skip_word, (i, j, "skip_word"))
             if j < m:
@@ -866,7 +877,7 @@ def _align_words_to_anchors(
             if i < n and j < m:
                 distance = abs(float(words[i]["x"]) - float(anchors[j]["x"]))
                 if distance <= max_distance:
-                    confidence = max(0.0, min(100.0, float(words[i].get("confidence", 50.0))))
+                    confidence = _alignment_confidence(words[i])
                     match_cost = (
                         0.55 * distance / max(max_distance, 1e-6)
                         + 0.20 * (100.0 - confidence) / 100.0
