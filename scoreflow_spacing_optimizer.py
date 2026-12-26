@@ -1529,10 +1529,12 @@ def _optimize_musicxml_layout_once(
             _set_print_system_distance(
                 print_node, distance_for_current_start_mm, scaling_ratio
             )
-            plan["system_distance_written_at_start_mm"] = round(
+            system_distance_report[-1]["distance_from_previous_system_mm"] = round(
                 distance_for_current_start_mm, 2
             )
-            plan["distance_semantics"] = "distance_from_previous_system_bottom_to_this_system_top"
+            system_distance_report[-1]["system_distance_semantics"] = (
+                "distance_from_previous_system_bottom_to_this_system_top"
+            )
             for lyric_position in _assign_lyric_positions_for_system(
                 part_measures, start, end,
                 lyric_font_size_pt=lyric_font_size_pt,
