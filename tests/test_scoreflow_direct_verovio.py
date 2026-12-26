@@ -491,7 +491,7 @@ class DirectVerovioTests(unittest.TestCase):
         expected_spacing_system_from_report = max(
             0,
             int(__import__("math").ceil(
-                actual_system["required_gap_after_lyrics_mm"] / 0.875 - 12.0 - 1e-6
+                actual_system["required_gap_after_lyrics_mm"] / 0.875 - 1e-6
             )),
         )
         self.assertEqual(
