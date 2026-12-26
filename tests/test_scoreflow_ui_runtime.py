@@ -102,6 +102,26 @@ class StreamlitRuntimeImportTests(unittest.TestCase):
                 sys.modules[module_name] = previous
 
 
+    def test_pdf_and_image_omr_fails_closed_without_confirmed_source_meter(self):
+        source_path = Path(__file__).resolve().parents[1] / "scoreflow_ui.py"
+        source = source_path.read_text(encoding="utf-8")
+        self.assertIn(
+            "or (not is_musicxml and source_meter is None)",
+            source,
+            "PDF/image OMR must be disabled until the source time signature is selected.",
+        )
+        self.assertIn(
+            "ScoreFlow không được phép dùng giá trị mặc định này như nhịp đã xác minh.",
+            source,
+            "The processing path must independently reject an unconfirmed meter.",
+        )
+        self.assertIn(
+            '"not_applicable_musicxml_or_blocked"',
+            source,
+            "Process logs must not label an unconfirmed default as verified 4/4.",
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()
