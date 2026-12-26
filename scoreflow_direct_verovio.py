@@ -109,12 +109,11 @@ def build_verovio_options(
         "pageMarginTop": int(round(margin_mm * 10)),
         "pageMarginBottom": int(round(margin_mm * 10)),
         "systemMaxPerPage": int(systems_per_page),
-        # System gaps are applied per encoded system through local MEI
-        # scoreDef spacing.system values. Keep the global fallback at zero;
-        # the standard staff-spacing contribution is explicit and included
-        # when converting the required physical gap to MEI units.
-        "spacingStaff": 12,
-        "spacingSystem": 0,
+        # System/staff spacing is carried by the MEI scoreDef attributes
+        # inserted after MusicXML import. Do not set global spacingStaff or
+        # spacingSystem options here: Verovio gives explicit toolkit options
+        # precedence over local scoreDef spacing and would collapse per-system
+        # clearance to one global value.
         "adjustPageHeight": False,
         "adjustPageWidth": False,
         # Do not vertically stretch sparse pages: the source break plan
