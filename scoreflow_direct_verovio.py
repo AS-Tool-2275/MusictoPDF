@@ -241,6 +241,7 @@ def _load_mei_with_registered_text_font(
     *,
     expected_canonical_family: str,
     alias: str = VEROVIO_TEXT_FONT_ALIAS,
+    options: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Register the font after selecting MEI input but BEFORE parsing its lyric.fam.
 
@@ -257,6 +258,22 @@ def _load_mei_with_registered_text_font(
             "The canonical text font changed across the MEI input transition: "
             f"{expected_canonical_family!r} -> {canonical!r}."
         )
+
+    # MEI import constructs the initial page/system tree. Break, page-size,
+    # and font options must therefore be configured before loadData(), not
+    # only re-applied after the tree has already been laid out.
+    if options:
+        preload_options = {
+            key: value
+            for key, value in options.items()
+            if key not in {"spacingStaff", "spacingSystem"}
+        }
+        options_loaded = _set_verovio_options(toolkit, preload_options)
+        if options_loaded is False:
+            raise RuntimeError(
+                "Verovio rejected pre-import MEI page/font options. "
+                f"Toolkit log: {toolkit.getLog()!r}"
+            )
 
     loaded = toolkit.loadData(mei_xml)
     if loaded is False:
@@ -1612,6 +1629,7 @@ def render_musicxml_to_pdf(
             resolved_font_path,
             expected_canonical_family=canonical_font_family,
             alias=VEROVIO_TEXT_FONT_ALIAS,
+            options=options,
         )
     )
 
