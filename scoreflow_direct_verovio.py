@@ -1607,11 +1607,21 @@ def render_musicxml_to_pdf(
         )
     )
 
-    # Re-apply page options after the normalized MEI import.
-    post_import_options_ok = _set_verovio_options(toolkit, options)
+    # Re-apply page/font options after the normalized MEI import, but do
+    # NOT re-apply global spacingStaff/spacingSystem. Those global options
+    # would overwrite the per-system scoreDef@spacing.system values inserted
+    # above and collapse the encoded MusicXML inter-system gaps back to the
+    # renderer default. Verovio's defaults already provide 12 units for
+    # spacingStaff; each MEI system carries its own outgoing spacing.system.
+    post_import_options = {
+        key: value
+        for key, value in options.items()
+        if key not in {"spacingStaff", "spacingSystem"}
+    }
+    post_import_options_ok = _set_verovio_options(toolkit, post_import_options)
     if post_import_options_ok is False:
         raise RuntimeError(
-            "Verovio rejected post-import text/layout options. "
+            "Verovio rejected post-import page/font options. "
             f"Toolkit log: {toolkit.getLog()!r}"
         )
 
