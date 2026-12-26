@@ -837,7 +837,7 @@ def _align_words_to_anchors(
     syllables in the same left-to-right order as the noteheads.
     """
     n, m = len(words), len(anchors)
-    if not n or not m:
+    if not n or not m or max_distance <= 0:
         return [], list(range(n))
 
     infinity = float("inf")
@@ -871,7 +871,12 @@ def _align_words_to_anchors(
                         0.55 * distance / max(max_distance, 1e-6)
                         + 0.20 * (100.0 - confidence) / 100.0
                     )
-                    update(i + 1, j + 1, base + match_cost, (i, j, "match"))
+                    # Reject a weak edge-of-gate match when skipping both the
+                    # OCR word and note anchor is the lower-cost explanation.
+                    skip_word_cost = 0.38 + 0.002 * max(0.0, confidence - 50.0)
+                    skip_anchor_cost = 0.20
+                    if match_cost < skip_word_cost + skip_anchor_cost:
+                        update(i + 1, j + 1, base + match_cost, (i, j, "match"))
 
     pairs: list[tuple[int, int]] = []
     i, j = n, m
