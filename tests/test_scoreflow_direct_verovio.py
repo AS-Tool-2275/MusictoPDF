@@ -485,7 +485,7 @@ class DirectVerovioTests(unittest.TestCase):
         self.assertEqual(report["status"], "PASS", report)
         self.assertEqual(report["system_spacing_mode"], "encoded_per_system_content_gap")
         self.assertEqual(report["score_defs_updated"], 2, report)
-        self.assertEqual(report["score_defs_inserted"], 2, report)
+        self.assertEqual(report["score_defs_inserted"], 1, report)
         self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
         actual_system = report["per_system_spacing"][0]
         expected_spacing_system_from_report = max(
@@ -503,21 +503,28 @@ class DirectVerovioTests(unittest.TestCase):
             actual_system["encoded_system_distance_mm"],
             round(distance_tenths * 7.0 / 40.0, 2),
         )
+        mei_measure_1 = mei.xpath("//*[local-name()='measure' and @n='1']")[0]
         mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
         mei_measure_3 = mei.xpath("//*[local-name()='measure' and @n='3']")[0]
-        local_2 = mei_measure_2.getprevious()
-        local_3 = mei_measure_3.getprevious()
-        self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
-        self.assertEqual(local_2.get("spacing.system"), str(expected_spacing_system_from_report))
-        self.assertEqual(local_3.get("type"), "scoreflow-system-spacing")
-        self.assertEqual(local_3.get("spacing.system"), "0")
+        local_1 = mei_measure_1.getprevious()
+        self.assertEqual(local_1.get("type"), "scoreflow-system-spacing")
+        self.assertEqual(
+            local_1.get("spacing.system"),
+            str(expected_spacing_system_from_report),
+        )
+        self.assertFalse(
+            any(
+                node.get("type") == "scoreflow-system-spacing"
+                for node in [mei_measure_2.getprevious(), mei_measure_3.getprevious()]
+            )
+        )
         self.assertEqual(
             [item["page_start"] for item in report["per_system_spacing"]],
             [False, True],
         )
         self.assertFalse(any(
             node.get("type") in {"scoreflow-layout", "scoreflow-system-spacing"}
-            and node is not local_2 and node is not local_3
+            and node is not local_1
             for node in mei.iter() if etree.QName(node).localname == "scoreDef"
         ))
 
@@ -1114,9 +1121,14 @@ class DirectVerovioTests(unittest.TestCase):
                 "page_report": report.get("pages", [{}])[0],
             })
             top_to_top_px = systems[1]["top_px"] - systems[0]["top_px"]
-            self.assertGreater(
+            first_system_plan = layout["system_distance_mm_by_system"][0]
+            expected_top_to_top_px = (
+                first_system_plan["staff_height_mm"]
+                + first_system_plan["system_distance_mm"]
+            ) * 144.0 / 25.4
+            self.assertGreaterEqual(
                 top_to_top_px,
-                120,
+                expected_top_to_top_px - 12.0,
                 {
                     "top_to_top_px": top_to_top_px,
                     "detected_systems": systems,
