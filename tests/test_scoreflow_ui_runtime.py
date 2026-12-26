@@ -120,6 +120,16 @@ class StreamlitRuntimeImportTests(unittest.TestCase):
             source,
             "Process logs must not label an unconfirmed default as verified 4/4.",
         )
+        self.assertIn(
+            "if source_meter_label in meter_labels[1:]",
+            source,
+            "Only actual numeric meter options may be parsed.",
+        )
+        self.assertNotIn(
+            'source_meter_label.startswith("Chưa xác nhận")',
+            source,
+            "Placeholder parsing must not depend on outdated display text.",
+        )
 
 
 
