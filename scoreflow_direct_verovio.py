@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """Direct Verovio renderer that obeys encoded MusicXML system/page breaks.
 
-The layout optimizer is the sole authority for line and page breaks. This
-renderer does not run a second spacing or system-break optimizer. It converts
-each Verovio SVG page to vector PDF and records its own layout diagnostics.
+The layout optimizer remains the sole authority for line and page breaks.
+This renderer does not choose or move breaks; it applies the optimizer's
+residual inter-system clearance as a conservative Verovio spacing minimum,
+then converts each SVG page to vector PDF and records layout diagnostics.
 """
 from __future__ import annotations
 
