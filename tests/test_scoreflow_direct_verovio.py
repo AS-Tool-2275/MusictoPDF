@@ -566,7 +566,7 @@ class DirectVerovioTests(unittest.TestCase):
             )
 
         self.assertEqual(report["status"], "PASS", report)
-        self.assertEqual(report["system_spacing_mode"], "encoded_musicxml_system_distance_mm")
+        self.assertEqual(report["system_spacing_mode"], "musicxml_system_distance_residual_gap_mm")
         receiving = next(
             item for item in report["per_system_spacing"]
             if item["next_system_start_measure_1based"] == 2
