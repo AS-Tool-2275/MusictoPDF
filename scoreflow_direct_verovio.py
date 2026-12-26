@@ -1548,9 +1548,51 @@ def render_musicxml_to_pdf(
         lyric_font_size_pt=lyric_font_size_pt,
         font_path=resolved_font_path,
     )
-    # Per-system spacing is encoded once, as physical mm, on the MEI
-    # scoreDef before the previous system. Do not reintroduce a toolkit-level
-    # spacingSystem override here: it would supersede the per-system geometry.
+    # Verovio 6.5.0 does not consistently apply local scoreDef@spacing.system
+    # values to the final system tree. Keep those local physical-mm values for
+    # provenance, but set a conservative toolkit minimum from the largest
+    # residual gap required by any in-page system. This is a minimum, not a
+    # page-packing instruction; encoded breaks and PDF Visual QA still decide
+    # whether the selected page distribution fits safely.
+    music_root_for_spacing = etree.parse(
+        str(source),
+        etree.XMLParser(resolve_entities=False, no_network=True, recover=False),
+    ).getroot()
+    defaults_node = _child(music_root_for_spacing, "defaults")
+    scaling_node = _child(defaults_node, "scaling") if defaults_node is not None else None
+    scaling_mm = float(_text(_child(scaling_node, "millimeters"), "7")) if scaling_node is not None else 7.0
+    scaling_tenths = float(_text(_child(scaling_node, "tenths"), "40")) if scaling_node is not None else 40.0
+    if (
+        not math.isfinite(scaling_mm)
+        or not math.isfinite(scaling_tenths)
+        or scaling_mm <= 0
+        or scaling_tenths <= 0
+    ):
+        raise RuntimeError("MusicXML scaling is invalid; cannot configure physical Verovio spacing.")
+    mei_spacing_unit_mm = scaling_mm / scaling_tenths * 5.0
+    maximum_residual_gap_mm = float(
+        mei_system_spacing_report.get("spacing_system_maximum_value_mm", 0.0)
+    )
+    required_spacing_units = max(
+        12,
+        int(math.ceil(maximum_residual_gap_mm / mei_spacing_unit_mm - 1e-6)),
+    )
+    if required_spacing_units > 48:
+        mei_system_spacing_report["status"] = "REVIEW"
+        mei_system_spacing_report.setdefault("warnings", []).append(
+            "Required physical inter-system clearance exceeds Verovio's supported spacingSystem maximum of 48 units."
+        )
+    global_spacing_system_units = min(48, required_spacing_units)
+    options["spacingSystem"] = global_spacing_system_units
+    mei_system_spacing_report["global_spacing_system_minimum_mei_units"] = (
+        global_spacing_system_units
+    )
+    mei_system_spacing_report["global_spacing_system_minimum_mm"] = round(
+        global_spacing_system_units * mei_spacing_unit_mm, 2
+    )
+    mei_system_spacing_report["spacing_system_scope"] = (
+        "conservative_global_minimum_from_max_per_system_residual_gap"
+    )
     mei_text_syllables = [
         node for node in mei_root.iter()
         if _local(node) == "syl" and "".join(node.itertext()).strip()
