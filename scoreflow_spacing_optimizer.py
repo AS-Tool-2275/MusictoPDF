@@ -330,6 +330,7 @@ def _measure_width(
         "index": index,
         "measure_number": measure.get("number", str(index + 1)),
         "width_mm": round(width, 2),
+        "rhythmic_demand_mm": round(rhythmic_demand, 2),
         "note_attacks": len(attacks),
         "visible_rests": sum(
             1 for x in notes
@@ -1493,6 +1494,17 @@ def _optimize_musicxml_layout_once(
             text_node.set("font-size", f"{lyric_font_size_pt:g}")
     _clear_layout_flags(root)
 
+    # Translate the same measured width model used by the system-break DP into
+    # per-measure MusicXML spacing hints. This makes the renderer honor lyric
+    # and chord demand instead of relying only on note-duration spacing.
+    from scoreflow_engraving_geometry import apply_measure_content_spacing
+    measure_spacing_report = apply_measure_content_spacing(
+        measures_by_part,
+        records,
+        millimeters=scaling_mm,
+        tenths=scaling_tenths,
+    )
+
     page_breaks: list[int] = []
     system_breaks: list[int] = []
     system_distance_report: list[dict[str, Any]] = []
@@ -1582,6 +1594,7 @@ def _optimize_musicxml_layout_once(
         "music_content_hash_after": after_hash,
         "music_content_changed": not content_preserved,
         "measure_widths": records,
+        "measure_content_spacing": measure_spacing_report,
         "layout_algorithm": (
             "source_system_breaks_locked_with_v2_measured_width_and_vertical_metrics"
             if fixed_starts is not None else
