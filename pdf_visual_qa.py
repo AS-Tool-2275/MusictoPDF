@@ -82,9 +82,13 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
         # candidate line positions against text geometry before accepting a
         # narrow candidate as notation.
         line_text_overlap_ratio = 0.0
+        text_band_overlap_ratio = 0.0
         if x_ranges and group:
             left_pt = left / scale
             right_pt = right / scale
+            top_pt = group[0] / scale
+            bottom_pt = group[-1] / scale
+            band_height_pt = max(1.0, bottom_pt - top_pt)
             required_text_overlap_pt = max(
                 1.0, min(4.0, (right_pt - left_pt) * 0.02)
             )
@@ -100,11 +104,32 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
                 covered_lines += int(covered)
             line_text_overlap_ratio = covered_lines / len(group)
 
+            # A single large lyric word can generate several aligned bands
+            # even though its PDF word box covers only 2-3 of the five line
+            # peaks. Measure overlap with the complete candidate envelope so
+            # the test remains stable across font sizes and page geometries.
+            for word in text_word_boxes:
+                horizontal_overlap = max(
+                    0.0,
+                    min(right_pt, float(word[2])) - max(left_pt, float(word[0])),
+                )
+                vertical_overlap = max(
+                    0.0,
+                    min(bottom_pt, float(word[3])) - max(top_pt, float(word[1])),
+                )
+                if horizontal_overlap >= required_text_overlap_pt:
+                    text_band_overlap_ratio = max(
+                        text_band_overlap_ratio,
+                        vertical_overlap / band_height_pt,
+                    )
+
         # Keep genuine short final systems: reject a narrow candidate only
-        # when most of its detected horizontal rules are actually covered by
-        # extracted text glyph boxes. The full-width real staff remains
-        # eligible, and text-free short staves remain detectable.
-        if width_ratio < 0.45 and line_text_overlap_ratio >= 0.80:
+        # when a substantial part of its five-line envelope is occupied by
+        # extractable text. A real short staff with lyrics below its bottom
+        # line remains detectable because those word boxes do not overlap it.
+        if width_ratio < 0.45 and (
+            text_band_overlap_ratio >= 0.35 or line_text_overlap_ratio >= 0.80
+        ):
             continue
 
         # True staff lines normally share almost the same horizontal extent.
@@ -126,6 +151,7 @@ def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict
             "line_extent_overlap_ratio": round(common_overlap_ratio, 4),
             "line_extent_width_cv": round(line_width_cv, 4),
             "line_text_overlap_ratio": round(line_text_overlap_ratio, 4),
+            "text_band_overlap_ratio": round(text_band_overlap_ratio, 4),
         })
     return len(systems), systems
 
