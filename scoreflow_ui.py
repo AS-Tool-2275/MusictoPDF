@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -50,6 +51,22 @@ def _target_systems_per_page(
     if profile == "standard":
         return max(2, min(10, int(standard_systems)))
     return 3 if presentation_mode == "projection" else 4
+
+
+def _safe_nonnegative_report_count(value) -> int | None:
+    """Parse an integer report count; return None for malformed/unsafe values."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+        count = int(numeric)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(numeric) or numeric < 0 or numeric != count:
+        return None
+    return count
 
 
 def _parse_measure_numbers(raw: str) -> list[str]:
@@ -1319,12 +1336,15 @@ if run and uploaded:
                                     if not omr_report:
                                         release_blockers.append("Thiếu OMR report; chưa chứng minh được kết quả nhận diện.")
                                     else:
-                                        if omr_report.get("timing_review_measures") or int(omr_report.get("timing_review_count", 0) or 0) > 0:
-                                            release_blockers.append("OMR còn ô nhịp có timing cần review.")
-                                        if int(omr_report.get("clef_inferred_count", 0) or 0) > 0:
-                                            release_blockers.append("OMR phải suy luận khóa nhạc; cần xác minh clef với source.")
-                                        if int(omr_report.get("duration_fallback_count", 0) or 0) > 0:
-                                            release_blockers.append("OMR có duration fallback; cần xác minh trường độ với source.")
+                                        timing_review_count = _safe_nonnegative_report_count(omr_report.get("timing_review_count", 0))
+                                        clef_inferred_count = _safe_nonnegative_report_count(omr_report.get("clef_inferred_count", 0))
+                                        duration_fallback_count = _safe_nonnegative_report_count(omr_report.get("duration_fallback_count", 0))
+                                        if omr_report.get("timing_review_measures") or timing_review_count is None or timing_review_count > 0:
+                                            release_blockers.append("OMR còn ô nhịp có timing cần review hoặc count không hợp lệ.")
+                                        if clef_inferred_count is None or clef_inferred_count > 0:
+                                            release_blockers.append("OMR phải suy luận khóa nhạc hoặc clef count không hợp lệ; cần xác minh với source.")
+                                        if duration_fallback_count is None or duration_fallback_count > 0:
+                                            release_blockers.append("OMR có duration fallback hoặc duration count không hợp lệ; cần xác minh trường độ với source.")
                                     if source_meter is None:
                                         release_blockers.append(
                                             "Chưa xác nhận nhịp nguồn; Score Reader 0.2.5 mặc định 4/4."
