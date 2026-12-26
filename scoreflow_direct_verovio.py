@@ -26,7 +26,7 @@ from typing import Any
 from lxml import etree
 
 
-VEROVIO_TEXT_FONT_ALIAS = "Noto Sans"
+VEROVIO_TEXT_FONT_ALIAS = "Noto Sans Condensed"
 
 
 def _local(node: etree._Element) -> str:
