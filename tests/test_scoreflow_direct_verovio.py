@@ -1009,7 +1009,7 @@ class DirectVerovioTests(unittest.TestCase):
         and importlib.util.find_spec("pypdf"),
         "Verovio/CairoSVG/pypdf not installed in this environment",
     )
-    def test_renderer_uses_compact_system_minimum_with_content_aware_spacing(self):
+    def test_renderer_applies_encoded_per_system_gap_after_lyrics(self):
         import pymupdf as fitz
         from lxml import etree
         from pdf_visual_qa import _staff_system_count
@@ -1075,8 +1075,22 @@ class DirectVerovioTests(unittest.TestCase):
             )
             self.assertEqual(report["page_count"], 1)
             spacing_report = report.get("mei_system_spacing_report", {})
-            self.assertEqual(spacing_report.get("spacing_system_minimum_mei_units"), 0, spacing_report)
-            self.assertGreater(spacing_report.get("score_defs_updated", 0), 0, spacing_report)
+            self.assertEqual(spacing_report.get("status"), "PASS", spacing_report)
+            self.assertEqual(
+                spacing_report.get("system_spacing_mode"),
+                "encoded_per_system_content_gap",
+                spacing_report,
+            )
+            self.assertGreater(
+                max(
+                    item["spacing_system_minimum_mei_units"]
+                    for item in spacing_report.get("per_system_spacing", [])
+                    if not item["page_start"]
+                ),
+                0,
+                spacing_report,
+            )
+            self.assertGreater(spacing_report.get("score_defs_inserted", 0), 0, spacing_report)
             with fitz.open(output) as document:
                 count, systems = _staff_system_count(document[0], dpi=144)
             self.assertEqual(count, 2, {
@@ -1085,7 +1099,7 @@ class DirectVerovioTests(unittest.TestCase):
                 "page_report": report.get("pages", [{}])[0],
             })
             top_to_top_px = systems[1]["top_px"] - systems[0]["top_px"]
-            self.assertLess(
+            self.assertGreater(
                 top_to_top_px,
                 144,
                 {
