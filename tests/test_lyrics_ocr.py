@@ -537,7 +537,7 @@ class LyricsOcrTests(unittest.TestCase):
         )
         part = root.xpath("//*[local-name()='part']")[0]
         notes = part.xpath(".//*[local-name()='note']")
-        added = _add_tie_extenders_for_selected_tracks([(part, ("1", "1"))], [1])
+        added = _add_tie_extenders_for_selected_tracks([(part, ("1", "1"), {0})], [1])
         self.assertEqual(added, 1)
         self.assertEqual(
             [notes[0].xpath("string(.//*[local-name()='extend']/@type)"),
@@ -608,6 +608,52 @@ class LyricsOcrTests(unittest.TestCase):
         )
         self.assertEqual(verse, 4)
         self.assertTrue(chorus_active)
+
+
+    def test_tie_postpass_only_starts_in_selected_measures_but_keeps_cross_system_ties(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1">
+              <measure number="1">
+                <note><pitch><step>C</step><octave>4</octave></pitch>
+                  <duration>5040</duration><voice>1</voice><staff>1</staff>
+                  <tie type="start"/><lyric number="1"><text>H&#7891;ng</text></lyric>
+                </note>
+              </measure>
+              <measure number="2">
+                <note><pitch><step>C</step><octave>4</octave></pitch>
+                  <duration>5040</duration><voice>1</voice><staff>1</staff><tie type="stop"/>
+                </note>
+                <note><pitch><step>G</step><octave>4</octave></pitch>
+                  <duration>5040</duration><voice>1</voice><staff>1</staff>
+                  <tie type="start"/><lyric number="1"><text>&#226;n</text></lyric>
+                </note>
+                <note><pitch><step>G</step><octave>4</octave></pitch>
+                  <duration>5040</duration><voice>1</voice><staff>1</staff><tie type="stop"/>
+                </note>
+              </measure>
+            </part></score-partwise>"""
+        )
+        part = root.xpath("//*[local-name()='part']")[0]
+        measures = part.xpath("./*[local-name()='measure']")
+        notes = [measure.xpath(".//*[local-name()='note']") for measure in measures]
+        # Only measure 1's lyric/tie start is selected. Its tied continuation
+        # in measure 2 must still receive an extender, but a separate tie
+        # beginning in unselected measure 2 must remain untouched.
+        added = _add_tie_extenders_for_selected_tracks(
+            [(part, ("1", "1"), {0})],
+            [1],
+        )
+        self.assertEqual(added, 1)
+        self.assertEqual(
+            notes[0][0].xpath("string(.//*[local-name()='extend']/@type)"),
+            "start",
+        )
+        self.assertEqual(
+            notes[1][0].xpath("string(.//*[local-name()='extend']/@type)"),
+            "stop",
+        )
+        self.assertEqual(notes[1][1].xpath("count(.//*[local-name()='extend'])"), 0.0)
+        self.assertEqual(notes[1][2].xpath("count(.//*[local-name()='lyric'])"), 0.0)
 
 if __name__ == "__main__":
     unittest.main()
