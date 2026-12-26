@@ -414,35 +414,97 @@ class DirectVerovioTests(unittest.TestCase):
                 _discover_text_font_file("Noto Sans Condensed", str(font_file.with_name("missing.ttf")))
 
 
-    def test_mei_system_spacing_sets_zero_minimum_for_content_aware_expansion(self):
+    def test_mei_system_spacing_uses_encoded_gap_after_previous_system(self):
         from lxml import etree
         from scoreflow_direct_verovio import _apply_mei_system_spacing
+        from scoreflow_spacing_optimizer import _font_vertical_metrics, _lyric_vertical_metrics
 
-        mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
-          <music><body><mdiv><score><scoreDef spacing.system="46"/>
-            <section>
-              <scoreDef spacing.system="32"/>
-              <measure n="1"/>
-              <section>
-                <scoreDef spacing.system="22" type="scoreflow-layout"/>
-                <measure n="2"/>
-              </section>
-            </section>
-          </score></mdiv></body></music>
-        </mei>""")
-        report = _apply_mei_system_spacing(mei)
+        font_metrics = _font_vertical_metrics(None, 16.0)
+        points_per_tenth = 72.0 * (7.0 / 40.0) / 25.4
+        terminal = _lyric_vertical_metrics(
+            3,
+            16.0,
+            lowest_note_y_tenths=-40.0,
+            points_per_tenth=points_per_tenth,
+            font_line_height_pt=font_metrics["line_height_pt"],
+        )
+        terminal_below_staff_mm = (
+            terminal["terminal_height_mm"] - terminal["staff_height_mm"]
+        )
+        target_gap_mm = 38.0
+        distance_tenths = round((terminal_below_staff_mm + target_gap_mm) * 40.0 / 7.0)
+        expected_gap_mm = distance_tenths * 7.0 / 40.0 - terminal_below_staff_mm
+        expected_spacing_system = max(
+            0,
+            int(__import__("math").ceil(expected_gap_mm / 0.875 - 12.0 - 1e-6)),
+        )
+        musicxml = f"""<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <defaults><scaling><millimeters>7</millimeters><tenths>40</tenths></scaling></defaults>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1">
+            <measure number="1">
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type>
+                <lyric number="1"><text>one</text></lyric>
+                <lyric number="2"><text>two</text></lyric>
+                <lyric number="3"><text>three</text></lyric>
+              </note>
+            </measure>
+            <measure number="2">
+              <print new-system="yes"><system-layout><system-distance>{distance_tenths}</system-distance></system-layout></print>
+              <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+            </measure>
+            <measure number="3">
+              <print new-system="yes" new-page="yes"/>
+              <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+            </measure>
+          </part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.musicxml"
+            source.write_text(musicxml, encoding="utf-8")
+            mei = etree.fromstring(b"""<mei xmlns="http://www.music-encoding.org/ns/mei">
+              <music><body><mdiv><score><scoreDef spacing.system="46"/>
+                <section>
+                  <scoreDef spacing.system="32"/>
+                  <measure n="1"/>
+                  <measure n="2"/>
+                  <section>
+                    <scoreDef spacing.system="22" type="scoreflow-layout"/>
+                    <measure n="3"/>
+                  </section>
+                </section>
+              </score></mdiv></body></music>
+            </mei>""")
+            report = _apply_mei_system_spacing(
+                mei,
+                source,
+                lyric_font_size_pt=16.0,
+            )
 
         self.assertEqual(report["status"], "PASS", report)
-        self.assertEqual(report["system_spacing_mode"], "zero_minimum_auto_expand_to_content_extents")
-        self.assertEqual(report["spacing_system_minimum_mei_units"], 0)
+        self.assertEqual(report["system_spacing_mode"], "encoded_per_system_content_gap")
         self.assertEqual(report["score_defs_updated"], 2, report)
+        self.assertEqual(report["score_defs_inserted"], 2, report)
         self.assertEqual(report["stale_scoreflow_layout_defs_removed"], 1, report)
-        score_defs = [
-            node for node in mei.iter()
-            if etree.QName(node).localname == "scoreDef"
-        ]
-        self.assertEqual([node.get("spacing.system") for node in score_defs], ["0", "0"])
-        self.assertFalse(any(node.get("type") == "scoreflow-layout" for node in score_defs))
+        self.assertEqual(report["spacing_system_minimum_mei_units"], expected_spacing_system)
+        mei_measure_2 = mei.xpath("//*[local-name()='measure' and @n='2']")[0]
+        mei_measure_3 = mei.xpath("//*[local-name()='measure' and @n='3']")[0]
+        local_2 = mei_measure_2.getprevious()
+        local_3 = mei_measure_3.getprevious()
+        self.assertEqual(local_2.get("type"), "scoreflow-system-spacing")
+        self.assertEqual(local_2.get("spacing.system"), str(expected_spacing_system))
+        self.assertEqual(local_3.get("type"), "scoreflow-system-spacing")
+        self.assertEqual(local_3.get("spacing.system"), "0")
+        self.assertEqual(
+            [item["page_start"] for item in report["per_system_spacing"]],
+            [False, True],
+        )
+        self.assertFalse(any(
+            node.get("type") in {"scoreflow-layout", "scoreflow-system-spacing"}
+            and node is not local_2 and node is not local_3
+            for node in mei.iter() if etree.QName(node).localname == "scoreDef"
+        ))
 
     def test_font_vertical_metrics_are_relative_to_selected_size(self):
         from scoreflow_spacing_optimizer import _font_vertical_metrics
