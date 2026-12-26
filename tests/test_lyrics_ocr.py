@@ -675,7 +675,7 @@ class LyricsOcrTests(unittest.TestCase):
         self.assertEqual(marker_index, 1)
         self.assertTrue(chorus_active)
 
-    def test_recover_lyrics_from_source_handles_chorus_marker_without_unbound_state(self):
+    def test_recover_lyrics_from_source_handles_standalone_and_inline_chorus_markers(self):
         with tempfile.TemporaryDirectory() as temporary:
             root_dir = Path(temporary)
             source_path = root_dir / "source.pdf"
@@ -702,18 +702,34 @@ class LyricsOcrTests(unittest.TestCase):
                 </measure></part></score-partwise>""",
                 encoding="utf-8",
             )
-            line_words = [
-                {"text": "ĐK.", "x": 0.05, "confidence": 99.0},
-                {"text": "Chúa", "x": 0.20, "confidence": 99.0},
-                {"text": "ơi", "x": 0.40, "confidence": 99.0},
-                {"text": "Chúa", "x": 0.60, "confidence": 99.0},
-                {"text": "đưa", "x": 0.80, "confidence": 99.0},
-            ]
-            ocr_line = {
+            verse_line = {
+                "text": "Ngài đến bên tôi",
+                "y": 0.40,
+                "confidence": 99.0,
+                "words": [
+                    {"text": "Ngài", "x": 0.20, "confidence": 99.0},
+                    {"text": "đến", "x": 0.40, "confidence": 99.0},
+                    {"text": "bên", "x": 0.60, "confidence": 99.0},
+                    {"text": "tôi", "x": 0.80, "confidence": 99.0},
+                ],
+            }
+            standalone_marker = {
+                "text": "ĐK.",
+                "y": 0.60,
+                "confidence": 99.0,
+                "words": [{"text": "ĐK.", "x": 0.05, "confidence": 99.0}],
+            }
+            chorus_line = {
                 "text": "ĐK. Chúa ơi Chúa đưa",
                 "y": 0.70,
                 "confidence": 99.0,
-                "words": line_words,
+                "words": [
+                    {"text": "ĐK.", "x": 0.05, "confidence": 99.0},
+                    {"text": "Chúa", "x": 0.20, "confidence": 99.0},
+                    {"text": "ơi", "x": 0.40, "confidence": 99.0},
+                    {"text": "Chúa", "x": 0.60, "confidence": 99.0},
+                    {"text": "đưa", "x": 0.80, "confidence": 99.0},
+                ],
             }
 
             def resolve_track(parts, score, offset, total_regions, system):
@@ -746,7 +762,10 @@ class LyricsOcrTests(unittest.TestCase):
                     "lyrics_ocr._lyric_lanes_for_systems",
                     return_value=[{"top": 0, "bottom": 1000, "staff_bottom": 500, "spacing": 10}],
                 ),
-                patch("lyrics_ocr._ocr_lines", return_value=[ocr_line]),
+                patch(
+                    "lyrics_ocr._ocr_lines",
+                    return_value=[verse_line, standalone_marker, chorus_line],
+                ),
                 patch("lyrics_ocr._resolve_lyric_track_for_system", side_effect=resolve_track),
                 patch("lyrics_ocr._source_metadata", return_value=(None, None)),
             ):
@@ -759,17 +778,20 @@ class LyricsOcrTests(unittest.TestCase):
                 )
 
             self.assertEqual(report["status"], "PASS")
-            self.assertEqual(report["lyric_words_inserted"], 4)
+            self.assertEqual(report["lyric_words_inserted"], 8)
             output_root = etree.parse(str(output_path)).getroot()
             lyrics = output_root.xpath("//*[local-name()='lyric']")
+            by_verse = {}
+            for node in lyrics:
+                by_verse.setdefault(node.get("number"), []).append(
+                    node.xpath("string(./*[local-name()='text'])")
+                )
             self.assertEqual(
-                [node.xpath("string(./*[local-name()='text'])") for node in lyrics],
-                ["Chúa", "ơi", "Chúa", "đưa"],
+                by_verse,
+                {
+                    "1": ["Ngài", "đến", "bên", "tôi"],
+                    "4": ["Chúa", "ơi", "Chúa", "đưa"],
+                },
             )
-            self.assertEqual(
-                {node.get("number") for node in lyrics},
-                {"4"},
-            )
-
 if __name__ == "__main__":
     unittest.main()
