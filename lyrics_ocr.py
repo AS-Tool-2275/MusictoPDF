@@ -1493,7 +1493,6 @@ def recover_lyrics_from_source(
                     anchors,
                     max_alignment_distance,
                 )
-                matched_word_indices = {word_index for word_index, _ in pairs}
                 unaligned_words = invalid_words + low_confidence_words + [
                     alignable_words[index] for index in skipped_indices
                 ]
