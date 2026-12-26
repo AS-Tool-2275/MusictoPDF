@@ -123,8 +123,10 @@ class ScoreFlowProcessLogTests(unittest.TestCase):
         self.assertIn('_safe_nonnegative_report_count(omr_report.get("timing_review_count"))', source)
         self.assertIn('_safe_nonnegative_report_count(omr_report.get("clef_inferred_count"))', source)
         self.assertIn('_safe_nonnegative_report_count(omr_report.get("duration_fallback_count"))', source)
+        self.assertIn('_safe_nonnegative_report_count(omr_report.get("warning_count"))', source)
         self.assertIn("OMR phải suy luận khóa nhạc", source)
         self.assertIn("OMR có duration fallback", source)
+        self.assertIn("Score Reader còn cảnh báo nhận diện", source)
 
     def test_command_toggle_is_removed_and_process_log_is_the_run_output(self):
         source = UI_SOURCE.read_text(encoding="utf-8")
