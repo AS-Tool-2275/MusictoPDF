@@ -999,6 +999,13 @@ def _apply_mei_system_spacing(
 
     defaults = _child(music_root, "defaults")
     scaling = _child(defaults, "scaling") if defaults is not None else None
+    default_system_layout = (
+        _child(defaults, "system-layout") if defaults is not None else None
+    )
+    default_system_distance_node = (
+        _child(default_system_layout, "system-distance")
+        if default_system_layout is not None else None
+    )
     scaling_mm = float(_text(_child(scaling, "millimeters"), "7")) if scaling is not None else 7.0
     scaling_tenths = float(_text(_child(scaling, "tenths"), "40")) if scaling is not None else 40.0
     if (
@@ -1053,10 +1060,17 @@ def _apply_mei_system_spacing(
             gap_after_mm = 0.0
         else:
             system_layout = _child(print_node, "system-layout")
-            distance_node = _child(system_layout, "system-distance") if system_layout is not None else None
+            distance_node = (
+                _child(system_layout, "system-distance")
+                if system_layout is not None else None
+            )
+            distance_source = "print_system_layout"
+            if distance_node is None or not _text(distance_node):
+                distance_node = default_system_distance_node
+                distance_source = "defaults_system_layout"
             if distance_node is None or not _text(distance_node):
                 warnings.append(
-                    f"System start measure {measure_index + 1} has no encoded system-distance."
+                    f"System start measure {measure_index + 1} has no per-system or default system-distance."
                 )
                 continue
             try:
@@ -1152,6 +1166,9 @@ def _apply_mei_system_spacing(
             "page_start": is_page_start,
             "encoded_system_distance_mm": (
                 round(distance_mm, 2) if distance_mm is not None else None
+            ),
+            "system_distance_source": (
+                distance_source if distance_mm is not None else "page_break"
             ),
             "previous_lyric_terminal_below_staff_mm": round(terminal_below_staff_mm, 2),
             "required_gap_after_lyrics_mm": round(gap_after_mm, 2),
