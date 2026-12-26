@@ -326,7 +326,21 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             second_system_layout = measures[second_start].xpath("./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance']")
             self.assertEqual(len(first_system_layout), 1)
             self.assertEqual(len(second_system_layout), 1)
-            self.assertGreater(float(first_system_layout[0].text), float(second_system_layout[0].text))
+            # MusicXML system-distance on system N describes the gap after
+            # system N-1; it is therefore the preceding plan's value.
+            expected_second_distance_tenths = (
+                distances[0]["system_distance_mm"] * 40.0 / 7.0
+            )
+            self.assertAlmostEqual(
+                float(second_system_layout[0].text),
+                expected_second_distance_tenths,
+                delta=1.0,
+            )
+            self.assertNotAlmostEqual(
+                float(second_system_layout[0].text),
+                distances[1]["system_distance_mm"] * 40.0 / 7.0,
+                delta=1.0,
+            )
 
             default_distance = float(tree.xpath(
                 "string((//*[local-name()='defaults']/*[local-name()='system-layout']/*[local-name()='system-distance'])[1])"
