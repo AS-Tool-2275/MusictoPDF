@@ -435,6 +435,36 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         )
         self.assertEqual(_harmony_text(harmony), "Bbmaj7")
 
+    def test_layout_optimizer_preserves_both_beam_levels_for_two_sixteenth_notes(self):
+        source_xml = """<score-partwise version="4.0">
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+              <clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>
+              <beam number="1">begin</beam><beam number="2">begin</beam></note>
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>
+              <beam number="1">end</beam><beam number="2">end</beam></note>
+          </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            input_path = Path(tmp) / "sixteenths.musicxml"
+            output_path = Path(tmp) / "sixteenths.layout.musicxml"
+            input_path.write_text(source_xml, encoding="utf-8")
+            report = optimize_musicxml_layout(
+                input_path, output_path, target_system_count=1, lyric_font_size_pt=14.0
+            )
+            self.assertEqual(report["status"], "PASS")
+            tree = etree.parse(str(output_path))
+            beams = [
+                [(beam.get("number"), (beam.text or "").strip()) for beam in note if etree.QName(beam).localname == "beam"]
+                for note in tree.xpath("//*[local-name()='note']")
+            ]
+            self.assertEqual(beams, [
+                [("1", "begin"), ("2", "begin")],
+                [("1", "end"), ("2", "end")],
+            ])
+            self.assertFalse(report["music_content_changed"])
+
     def test_optimizer_preserves_existing_rest_count(self):
         with tempfile.TemporaryDirectory() as td:
             source = Path(td) / "in.musicxml"
