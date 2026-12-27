@@ -7,6 +7,7 @@ from scoreflow_agents.adapters import (
     build_runtime_handlers, _musicxml_integrity_report,
     _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
     _protected_music_event_signature, _engraving_annotation_signature,
+    _lyric_assignment_signature,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -219,6 +220,53 @@ class RuntimeAdapterTests(unittest.TestCase):
             for changed in mutations:
                 candidate.write_text(changed, encoding="utf-8")
                 self.assertNotEqual(_engraving_annotation_signature(candidate), baseline, changed)
+
+    def test_lyric_text_verse_syllables_extenders_and_note_assignment_are_protected(self):
+        lyric = (
+            '<lyric number="1" placement="below" default-y="-10">'
+            '<syllabic>begin</syllabic><text default-x="2">Hồng</text>'
+            '<extend type="start"/></lyric>'
+        )
+        note_one = (
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>1</duration><voice>1</voice><staff>1</staff>'
+            + lyric + '</note>'
+        )
+        note_two = (
+            '<note><pitch><step>D</step><octave>4</octave></pitch>'
+            '<duration>1</duration><voice>1</voice><staff>1</staff></note>'
+        )
+        prefix = (
+            '<score-partwise version="4.0"><part-list/>'
+            '<part id="P1"><measure number="1">'
+        )
+        suffix = '</measure></part></score-partwise>'
+        source_xml = prefix + note_one + note_two + suffix
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            baseline = _lyric_assignment_signature(source)
+
+            moved_display = source_xml.replace('default-y="-10"', 'default-y="-16"').replace(
+                'default-x="2"', 'default-x="8"'
+            )
+            candidate.write_text(moved_display, encoding="utf-8")
+            self.assertEqual(_lyric_assignment_signature(candidate), baseline)
+
+            moved_to_next_note = prefix + note_one.replace(lyric, "") + note_two.replace(
+                '</note>', lyric + '</note>'
+            ) + suffix
+            mutations = (
+                source_xml.replace(">Hồng</text>", ">Hôn</text>"),
+                source_xml.replace("<syllabic>begin</syllabic>", "<syllabic>single</syllabic>"),
+                source_xml.replace('<extend type="start"/>', '<extend type="stop"/>'),
+                source_xml.replace('number="1"', 'number="2"'),
+                moved_to_next_note,
+            )
+            for changed in mutations:
+                candidate.write_text(changed, encoding="utf-8")
+                self.assertNotEqual(_lyric_assignment_signature(candidate), baseline, changed)
 
     def test_unconfirmed_image_source_requires_review(self):
         with tempfile.TemporaryDirectory() as directory:
