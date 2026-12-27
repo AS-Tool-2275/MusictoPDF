@@ -54,7 +54,7 @@ TASK_DESCRIPTIONS = {
     "musicxml_integrity_qa": "Độc lập sau MusicXML QA · so sánh cấu trúc âm nhạc trước/sau QA.",
     "render_pdf": "Tiếp sức sau cả hai QA · render đúng MusicXML đã được kiểm tra; không tự dàn trang lại.",
     "pdf_visual_qa": "Tiếp sức sau Render · kiểm tra PDF thực tế, khoảng cách chữ/nốt và phân bổ trang.",
-    "independent_validator": "Tiếp sức · tổng hợp bất biến âm nhạc, QA và PDF để quyết định PASS/REVIEW/FAIL.",
+    "independent_validator": "Tiếp sức · so sánh nội dung âm nhạc đã được đối chiếu sau rest reconciliation với MusicXML cuối, kiểm tra QA và PDF để quyết định PASS/REVIEW/FAIL.",
     "knowledge_curator": "Tiếp sức cuối · chờ kiểm định, loại trùng/mâu thuẫn và lưu tri thức/kinh nghiệm đã kiểm chứng.",
 }
 
