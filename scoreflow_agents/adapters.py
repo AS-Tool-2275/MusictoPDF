@@ -245,7 +245,7 @@ def build_runtime_handlers(
     *,
     omr_runner: Callable[..., Mapping[str, Any]] | None,
 ) -> dict[str, Callable[[AgentContext], dict[str, Any]]]:
-    """Build all 15 real stage handlers.
+    """Build all 16 real stage handlers.
 
     Required context input:
       scoreflow = {
@@ -599,7 +599,7 @@ def build_runtime_handlers(
         options = dict(cfg.get("pdf_qa_options") or {})
         options.pop("lyric_tokens", None)
         options.pop("chord_tokens", None)
-        options["expected_page_size_mm"] = (406.4, 228.6)
+        options["expected_page_size_mm"] = modules["pdf_visual_qa"].TARGET_PAGE_SIZE_MM
         layout_result = _dep(context, "layout")
         layout_report = layout_result.get("report") or {}
         expected_system_count = (

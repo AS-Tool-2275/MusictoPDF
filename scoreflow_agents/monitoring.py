@@ -39,7 +39,6 @@ STATUS_LABELS = {
     "REVIEW": "Review",
     "FAIL": "Fail",
     "BLOCKED": "Blocked",
-    "SKIPPED": "Skipped",
 }
 
 
