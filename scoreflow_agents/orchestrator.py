@@ -1,4 +1,4 @@
-"""Concurrent DAG scheduler with isolated payloads and resumable checkpoints."""
+"""Concurrent DAG scheduler with isolated payloads and atomic checkpoints."""
 from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
@@ -12,7 +12,6 @@ from time import perf_counter
 from types import MappingProxyType
 from typing import Any, Mapping
 import uuid
-
 from .contracts import AgentContext, AgentResult, AgentStatus, TaskSpec
 
 @dataclass
@@ -29,20 +28,14 @@ class PipelineResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "run_id": self.run_id,
-            "status": self.status.value,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
+            "run_id": self.run_id, "status": self.status.value,
+            "started_at": self.started_at, "finished_at": self.finished_at,
             "tasks": {
                 name: {
-                    "status": result.status.value,
-                    "output": result.output,
-                    "error": result.error,
-                    "started_at": result.started_at,
-                    "finished_at": result.finished_at,
-                    "duration_ms": result.duration_ms,
-                }
-                for name, result in self.results.items()
+                    "status": result.status.value, "output": result.output,
+                    "error": result.error, "started_at": result.started_at,
+                    "finished_at": result.finished_at, "duration_ms": result.duration_ms,
+                } for name, result in self.results.items()
             },
         }
 
@@ -64,9 +57,7 @@ class AgentOrchestrator:
         for task in self.tasks.values():
             missing = set(task.depends_on) - self.tasks.keys()
             if missing:
-                raise ValueError(
-                    f"Task {task.name!r} depends on unknown tasks: {sorted(missing)}"
-                )
+                raise ValueError(f"Task {task.name!r} depends on unknown tasks: {sorted(missing)}")
         visiting: set[str] = set()
         visited: set[str] = set()
         def visit(name: str) -> None:
@@ -88,26 +79,18 @@ class AgentOrchestrator:
         result = AgentResult(task_name=task.name, status=AgentStatus.RUNNING)
         try:
             output = task.handler(context)
-            raw_status = (
-                str(output.get("status", "")).upper()
-                if isinstance(output, Mapping) else ""
-            )
+            raw_status = str(output.get("status", "")).upper() if isinstance(output, Mapping) else ""
             if raw_status in {AgentStatus.FAIL.value, AgentStatus.BLOCKED.value}:
                 status = AgentStatus.FAIL
             elif raw_status == AgentStatus.REVIEW.value:
                 status = AgentStatus.REVIEW
             else:
-                # Unknown/absent status does not imply failure; worker exceptions
-                # are captured separately and explicit QA FAIL is always honored.
                 status = AgentStatus.PASS
             result.finish(status, output=output,
                           duration_ms=round((perf_counter() - started) * 1000, 3))
         except Exception as exc:
-            result.finish(
-                AgentStatus.FAIL,
-                error=f"{type(exc).__name__}: {exc}",
-                duration_ms=round((perf_counter() - started) * 1000, 3),
-            )
+            result.finish(AgentStatus.FAIL, error=f"{type(exc).__name__}: {exc}",
+                          duration_ms=round((perf_counter() - started) * 1000, 3))
         return result
 
     def run(self, inputs: Mapping[str, Any] | None = None, *,
@@ -125,19 +108,14 @@ class AgentOrchestrator:
             target = Path(checkpoint_path)
             target.parent.mkdir(parents=True, exist_ok=True)
             payload = {
-                "run_id": run_id,
-                "started_at": started_at,
+                "run_id": run_id, "started_at": started_at,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "tasks": {
                     name: {
-                        "status": item.status.value,
-                        "output": item.output,
-                        "error": item.error,
-                        "started_at": item.started_at,
-                        "finished_at": item.finished_at,
-                        "duration_ms": item.duration_ms,
-                    }
-                    for name, item in results.items()
+                        "status": item.status.value, "output": item.output,
+                        "error": item.error, "started_at": item.started_at,
+                        "finished_at": item.finished_at, "duration_ms": item.duration_ms,
+                    } for name, item in results.items()
                 },
             }
             fd, temporary = tempfile.mkstemp(
@@ -169,7 +147,6 @@ class AgentOrchestrator:
                     pending.remove(name)
                 if blocked:
                     persist()
-
                 ready = [
                     name for name in pending
                     if all(dep in results and results[dep].status in
@@ -185,13 +162,10 @@ class AgentOrchestrator:
                         pending.clear()
                         persist()
                     break
-
                 futures = {}
                 for name in sorted(ready):
                     task = self.tasks[name]
-                    dependency_outputs = {
-                        dep: deepcopy(results[dep].output) for dep in task.depends_on
-                    }
+                    dependency_outputs = {dep: deepcopy(results[dep].output) for dep in task.depends_on}
                     context = AgentContext(
                         run_id=run_id, task_name=name,
                         inputs=MappingProxyType(deepcopy(base_inputs)),
@@ -212,6 +186,5 @@ class AgentOrchestrator:
         )
         return PipelineResult(
             run_id=run_id, status=overall, results=results,
-            started_at=started_at,
-            finished_at=datetime.now(timezone.utc).isoformat(),
+            started_at=started_at, finished_at=datetime.now(timezone.utc).isoformat(),
         )

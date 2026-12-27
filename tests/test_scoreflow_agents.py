@@ -4,9 +4,8 @@ import threading
 import time
 import unittest
 from pathlib import Path
-
 from scoreflow_agents import AgentOrchestrator, AgentStatus, TaskSpec, build_scoreflow_orchestrator
-from scoreflow_agents.pipeline import SCORE_FLOW_TASKS
+from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, TASK_DEPENDENCIES
 
 class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
     def test_independent_tasks_run_in_parallel_and_dependants_wait(self):
@@ -89,7 +88,19 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
     def test_pipeline_requires_every_real_handler(self):
         with self.assertRaises(ValueError):
             build_scoreflow_orchestrator({})
-        self.assertEqual(len(SCORE_FLOW_TASKS), 9)
+        self.assertEqual(len(SCORE_FLOW_TASKS), 15)
+
+    def test_musicxml_writers_are_serialized_and_read_only_qa_is_parallel(self):
+        dependencies = dict(TASK_DEPENDENCIES)
+        self.assertIn("omr", dependencies["lyrics_ocr"])
+        self.assertIn("lyrics_ocr", dependencies["omr_rest_reconciliation"])
+        self.assertIn("section_lyric_normalization", dependencies["source_metadata_apply"])
+        self.assertIn("source_metadata", dependencies["source_metadata_apply"])
+        self.assertIn("chord_ocr", dependencies["typography_resolution"])
+        self.assertIn("musicxml_qa", dependencies["render_pdf"])
+        self.assertIn("musicxml_theory_qa", dependencies["render_pdf"])
+        self.assertEqual(dependencies["musicxml_qa"], ("layout",))
+        self.assertEqual(dependencies["musicxml_theory_qa"], ("layout",))
 
 if __name__ == "__main__":
     unittest.main()
