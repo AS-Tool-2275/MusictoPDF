@@ -1,7 +1,8 @@
 """Evidence-gated knowledge store. It never edits scores or promotes unverified claims."""
 from __future__ import annotations
 from datetime import datetime, timezone
-import hashlib, json, os, re, tempfile
+from contextlib import contextmanager
+import hashlib, json, os, re, tempfile, time
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlparse
@@ -140,7 +141,44 @@ def _assess_experience(raw: Mapping[str,Any]) -> dict[str,Any]:
                 assessed_at=_now())
     return item
 
-def curate_knowledge(store_path: str|Path, findings: list[Mapping[str,Any]]|None, *,
+
+@contextmanager
+def _knowledge_store_lock(path: Path, timeout_seconds: float = 60.0):
+    """Serialize read-modify-write curation across concurrent Streamlit runs."""
+    lock_path = path.with_name(path.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as stream:
+        if os.name == "nt":
+            import msvcrt
+            stream.seek(0)
+            if stream.read(1) == b"":
+                stream.seek(0)
+                stream.write(b"0")
+                stream.flush()
+            deadline = time.monotonic() + timeout_seconds
+            while True:
+                try:
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for knowledge-store lock: {lock_path}")
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+def _curate_knowledge_locked(store_path: str|Path, findings: list[Mapping[str,Any]]|None, *,
     run_id: str, validator_report: Mapping[str,Any], integrity_report: Mapping[str,Any],
     experience_candidates: list[Mapping[str,Any]]|None=None,
     final_musicxml_path: str|Path|None=None) -> dict[str,Any]:
@@ -208,3 +246,18 @@ def curate_knowledge(store_path: str|Path, findings: list[Mapping[str,Any]]|None
         "experience_recorded":recorded,"experience_rules_promoted":promoted,
         "experience_rules_pending":waiting,"verified_knowledge_count":len(store["items"]),
         "experience_record_count":len(store["experiences"])}
+
+
+def curate_knowledge(store_path: str|Path, findings: list[Mapping[str,Any]]|None, *,
+    run_id: str, validator_report: Mapping[str,Any], integrity_report: Mapping[str,Any],
+    experience_candidates: list[Mapping[str,Any]]|None=None,
+    final_musicxml_path: str|Path|None=None) -> dict[str,Any]:
+    """Atomically serialize the complete knowledge-store read/curate/write cycle."""
+    path = Path(store_path).expanduser().resolve()
+    with _knowledge_store_lock(path):
+        return _curate_knowledge_locked(
+            path, findings, run_id=run_id, validator_report=validator_report,
+            integrity_report=integrity_report,
+            experience_candidates=experience_candidates,
+            final_musicxml_path=final_musicxml_path,
+        )
