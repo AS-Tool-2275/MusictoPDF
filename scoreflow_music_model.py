@@ -58,11 +58,57 @@ class HarmonyData:
 
 
 @dataclass(frozen=True)
+class KeySignature:
+    fifths: str | None
+    mode: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class TimeSignature:
+    beats: tuple[str, ...]
+    beat_types: tuple[str, ...]
+    symbol: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class Clef:
+    sign: str | None
+    line: str | None
+    octave_change: str | None
+    number: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class AttributesData:
+    divisions: str | None
+    keys: tuple[KeySignature, ...]
+    times: tuple[TimeSignature, ...]
+    clefs: tuple[Clef, ...]
+    staves: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class DirectionData:
+    words: tuple[str, ...]
+    dynamics: tuple[str, ...]
+    tempo: str | None
+    offset: str | None
+    placement: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
 class MusicEvent:
     kind: str
     source_xml: str
     note: NoteData | None = None
     harmony: HarmonyData | None = None
+    attributes: AttributesData | None = None
+    direction: DirectionData | None = None
 
 
 @dataclass(frozen=True)
@@ -171,6 +217,66 @@ def _harmony_data(element: etree._Element) -> HarmonyData:
     )
 
 
+
+def _attributes_data(element: etree._Element) -> AttributesData:
+    keys = []
+    for node in (child for child in element if _tag(child) == "key"):
+        keys.append(KeySignature(
+            fifths=_value(_first(node, "fifths")),
+            mode=_value(_first(node, "mode")),
+            source_xml=_xml(node),
+        ))
+    times = []
+    for node in (child for child in element if _tag(child) == "time"):
+        times.append(TimeSignature(
+            beats=tuple(_value(child) or "" for child in node if _tag(child) == "beats"),
+            beat_types=tuple(_value(child) or "" for child in node if _tag(child) == "beat-type"),
+            symbol=node.get("symbol"),
+            source_xml=_xml(node),
+        ))
+    clefs = []
+    for node in (child for child in element if _tag(child) == "clef"):
+        clefs.append(Clef(
+            sign=_value(_first(node, "sign")),
+            line=_value(_first(node, "line")),
+            octave_change=_value(_first(node, "clef-octave-change")),
+            number=node.get("number"),
+            source_xml=_xml(node),
+        ))
+    return AttributesData(
+        divisions=_value(_first(element, "divisions")),
+        keys=tuple(keys),
+        times=tuple(times),
+        clefs=tuple(clefs),
+        staves=_value(_first(element, "staves")),
+        source_xml=_xml(element),
+    )
+
+
+def _direction_data(element: etree._Element) -> DirectionData:
+    words = []
+    dynamics = []
+    for direction_type in (child for child in element if _tag(child) == "direction-type"):
+        for child in direction_type:
+            kind = _tag(child)
+            if kind == "words":
+                value = _value(child)
+                if value:
+                    words.append(value)
+            elif kind == "dynamics":
+                dynamics.extend(_tag(mark) for mark in child)
+    sound = _first(element, "sound")
+    tempo = sound.get("tempo") if sound is not None else None
+    return DirectionData(
+        words=tuple(words),
+        dynamics=tuple(dynamics),
+        tempo=tempo,
+        offset=_value(_first(element, "offset")),
+        placement=element.get("placement"),
+        source_xml=_xml(element),
+    )
+
+
 def parse_musicxml(source: str | Path | bytes) -> Score:
     """Parse a MusicXML score-partwise document without altering its events.
 
@@ -255,7 +361,11 @@ def parse_musicxml(source: str | Path | bytes) -> Score:
                 kind = _tag(child)
                 note = _note_data(child) if kind == "note" else None
                 harmony = _harmony_data(child) if kind == "harmony" else None
-                events.append(MusicEvent(kind, _xml(child), note, harmony))
+                attributes = _attributes_data(child) if kind == "attributes" else None
+                direction = _direction_data(child) if kind == "direction" else None
+                events.append(MusicEvent(
+                    kind, _xml(child), note, harmony, attributes, direction
+                ))
             measures.append(Measure(
                 number=measure_node.get("number", ""),
                 implicit=measure_node.get("implicit", "no") == "yes",
