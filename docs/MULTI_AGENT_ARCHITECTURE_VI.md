@@ -1,101 +1,80 @@
 # ScoreFlow Multi-Agent Foundation
 
-## Mục tiêu
+## Mục tiêu và mô hình phối hợp
 
-Tách các công đoạn thành worker có hợp đồng dữ liệu rõ ràng, cho phép chạy song
-song ở những nhánh độc lập, lưu checkpoint và cô lập lỗi. Bộ điều phối không
-thay thế các thuật toán OMR, lyric OCR, chord OCR, Unified Layout Controller,
-MusicXML QA hoặc renderer đang có.
+ScoreFlow dùng DAG có điều phối, không phải các Agent tự ý sửa cùng một file.
+Mỗi stage có input/output artifact riêng và hợp đồng dữ liệu rõ ràng.
 
-## Task graph theo luồng runtime
+- **Độc lập (parallel):** chỉ chạy song song khi cùng đọc input bất biến và ghi
+  artifact khác nhau; không có phụ thuộc dữ liệu giữa chúng.
+- **Tiếp sức (sequential):** phải chờ đủ dependency PASS hoặc REVIEW rồi mới
+  nhận artifact đầu ra của bước trước. REVIEW chỉ cho phép đi tiếp để hoàn tất
+  chẩn đoán/preview; kết quả cuối vẫn REVIEW và không phải bản phát hành.
+- **Không chia sẻ writer:** hai Agent không được cùng sửa một MusicXML/PDF.
+  Muốn song song hai nhánh ghi dữ liệu thì phải có artifact nhánh riêng và một
+  bước merge xác định, có kiểm tra xung đột.
+- **FAIL/BLOCKED:** chặn các bước phụ thuộc; nhánh độc lập không liên quan vẫn
+  được chạy để lưu thêm chẩn đoán.
+- Mọi stage phải có đường phụ thuộc tới `independent_validator`; builder từ
+  chối DAG có stage mồ côi.
+
+## Task graph hiện tại
 
 ```text
-source_metadata     source_preprocess
-       \                 /
-        \               /
-                OMR
-                 |
-             lyrics_ocr
-                 |
-       omr_rest_reconciliation
-                 |
-      section_lyric_normalization
-                 |
-        source_metadata_apply
-                 |
-              chord_ocr
-                 |
-       typography_resolution
-                 |
-               layout
-              /      \
-     musicxml_qa   musicxml_theory_qa
-              \      /
-              render_pdf
-                  |
-             pdf_visual_qa
-                  |
-        independent_validator
+ĐỘC LẬP (cùng đọc source, ghi artifact riêng)
+  source_metadata ───────────────────────────────┐
+  source_preprocess → OMR → lyrics_ocr            │
+                           ↓                      │
+                    rest_reconciliation           │
+                           ↓                      │
+                  section_lyric_normalization      │
+                           ↓                      │
+  metadata_apply ←────────────────────────────────┘
+        ↓
+    chord_ocr → typography_resolution → layout
+                                      ↓
+                                  musicxml_qa
+                                  /         \
+                   ĐỘC LẬP sau QA             ĐỘC LẬP sau QA
+                 musicxml_theory_qa       musicxml_integrity_qa
+                                  \         /
+                                     ↓
+                                  render_pdf
+                                     ↓
+                                 pdf_visual_qa
+                                     ↓
+                            independent_validator
 ```
 
-Chỉ Source Metadata OCR và Source Preprocessing được khởi chạy song song vì
-chúng cùng đọc source nhưng ghi artifact riêng. Các bước ghi MusicXML tiếp theo
-được tuần tự hóa. Sau layout, semantic QA và read-only Theory QA có thể chạy
-song song; renderer chờ cả hai hoàn tất.
+| Agent / stage | Phối hợp | Nhiệm vụ và ranh giới |
+|---|---|---|
+| `source_metadata` | Độc lập | Đọc tiêu đề, tác giả, metadata nguồn; không sửa nốt. |
+| `source_preprocess` | Độc lập | Xử lý trang, ảnh, vùng nguồn; ghi artifact riêng. |
+| `omr` | Tiếp sức | Nhận diện khuông, nốt, rest và cấu trúc; không tự sửa nội dung. |
+| `lyrics_ocr` | Tiếp sức | Nhận diện lời, ánh xạ âm tiết; melisma dùng extender MusicXML. |
+| `omr_rest_reconciliation` | Tiếp sức | Chỉ đối chiếu rest biên bằng chứng; không thêm rest để lấp nhịp. |
+| `section_lyric_normalization` | Tiếp sức | Chuẩn hóa số khổ/section, không đổi lời hoặc nốt. |
+| `source_metadata_apply` | Tiếp sức | Áp dụng metadata sau khi có cả metadata và MusicXML đã chuẩn hóa. |
+| `chord_ocr` | Tiếp sức | Nhận diện hợp âm từ source và ghi artifact mới. |
+| `typography_resolution` | Tiếp sức | Chuẩn hóa cách hiển thị hợp âm, không thay đổi định danh hợp âm. |
+| `layout` | Tiếp sức | Một layout authority; điều chỉnh tọa độ/ngắt hệ/trang, không đổi giá trị âm nhạc. |
+| `musicxml_qa` | Tiếp sức | Kiểm tra MusicXML; chỉ cho phép sửa type/dot nếu suy ra chính xác từ duration. |
+| `musicxml_theory_qa` | Độc lập sau QA | Read-only; kiểm tra lý thuyết, ký hiệu trên đúng artifact QA đầu ra. |
+| `musicxml_integrity_qa` | Độc lập sau QA | Read-only; đối chiếu cấu trúc trước/sau QA, tie, slur, accidental, lyric extender, repeat, pickup, note/rest và duration. |
+| `render_pdf` | Tiếp sức | Chờ cả hai QA; chỉ render MusicXML đã kiểm tra, không có layout thứ hai. |
+| `pdf_visual_qa` | Tiếp sức | Đọc PDF thật; kiểm tra text/staff geometry, overflow, khoảng cách lời-nốt. |
+| `independent_validator` | Tiếp sức cuối | Tổng hợp integrity, pitched-event signature, QA và PDF để quyết định cuối. |
+
+Các stage sau MusicXML QA được thiết kế chạy song song vì chúng đều chỉ đọc
+cùng một artifact bất biến: Theory QA kiểm tra logic/ký hiệu; Integrity QA so
+sánh file trước và sau QA. Renderer phải chờ cả hai.
 
 ## Runtime adapters
 
-`build_runtime_handlers(omr_runner=...)` tạo handler thật cho đủ 15 stage.
+`build_runtime_handlers(omr_runner=...)` tạo các handler cho đủ 16 stage.
 Adapter không import Streamlit. OMR runner được inject vì wrapper hiện tại
 `_recognize_with_source_notation` nằm trong `scoreflow_ui.py` và phụ thuộc
 vào cách app truyền source meter/key.
-
-Ví dụ khung cấu hình:
-
-```python
-from scoreflow_agents import build_runtime_handlers, build_scoreflow_orchestrator
-
-handlers = build_runtime_handlers(omr_runner=omr_runner)
-pipeline = build_scoreflow_orchestrator(handlers, max_workers=4)
-
-result = pipeline.run(
-    inputs={
-        "scoreflow": {
-            "source_paths": ["/work/source.pdf"],
-            "workdir": "/work/run-001",
-            "selected_pdf_pages": None,
-            "language": "vie+eng",
-            "dpi": 300,
-            "omr_options": {
-                "page_layout": "auto",
-                "pages": None,
-                "source_meter": None,
-                "source_key_fifths": None,
-            },
-            "layout_options": {
-                "page_width_mm": 406.4,
-                "page_height_mm": 228.6,
-                "margin_mm": 6.35,
-                "systems_per_page": 4,
-                "lyric_font_size_pt": 14.0,
-            },
-            "render_options": {
-                "page_width_mm": 406.4,
-                "page_height_mm": 228.6,
-                "margin_mm": 6.35,
-                "systems_per_page": 4,
-                "lyric_font_size_pt": 32.95,
-            },
-        }
-    },
-    checkpoint_path="/work/run-001/checkpoint.json",
-)
-```
-
-Các thông số page/font trong ví dụ chỉ minh họa cấu trúc API, không phải profile
-mặc định của sản phẩm. Khi nối Streamlit phải truyền đúng các giá trị đã chọn
-trong giao diện, bao gồm font file, profile trang, meter/key override và các
-ô partial được người dùng xác nhận.
 
 OMR runner phải có chữ ký tương thích với
 `scoreflow_ui._recognize_with_source_notation`:
@@ -104,31 +83,66 @@ progress_callback, source_meter, source_key_fifths)`.
 
 ### Quy tắc artifact
 
-- Mỗi writer tạo một artifact mới; không sửa đè MusicXML đầu vào của stage.
-- Manifest trả về đường dẫn artifact và report để stage phụ thuộc dùng chính xác.
-- Stage không áp dụng cho loại đầu vào (ví dụ OMR với MusicXML upload) trả
-  `SKIPPED`; trạng thái này không chặn pipeline.
-- REVIEW được truyền tiếp và làm trạng thái pipeline cuối thành REVIEW.
-- FAIL chặn các stage phụ thuộc; nhánh độc lập vẫn có thể hoàn tất.
-- .mxl hiện bị từ chối rõ ràng cho đến khi có adapter giải nén an toàn.
-- Independent Validator so sánh chuỗi sự kiện pitched (pitch, duration, voice,
-  staff) giữa MusicXML đầu vào OMR và bản QA cuối. Rest biên có thể được xử lý
-  bởi stage reconciliation, nhưng pitched events không được tự ý thay đổi.
+- Mỗi writer tạo artifact mới; không sửa đè MusicXML đầu vào của stage.
+- Manifest trả về đường dẫn artifact và report để stage phụ thuộc dùng đúng file.
+- Stage không áp dụng cho loại đầu vào trả `SKIPPED`; trạng thái này không chặn pipeline.
+- REVIEW có thể đi tiếp để chẩn đoán/preview nhưng phải giữ REVIEW ở kết quả cuối;
+  không được coi là PASS/release-ready.
+- FAIL chặn các stage phụ thuộc; nhánh độc lập không liên quan vẫn hoàn tất.
+- `.mxl` bị từ chối rõ ràng cho đến khi có adapter giải nén an toàn.
 
-## An toàn âm nhạc
+## Acceptance contract đã xác nhận
 
-Không được tự suy đoán pitch, duration, tie, lyric extender hoặc system break.
-Melisma vẫn phải giữ một lyric text ở nốt đầu và extender start/continue/stop
-trên các nốt kéo dài. Các báo cáo không chắc chắn phải là REVIEW, không tự
-chuyển thành PASS.
+- Output 16:9 landscape (16 x 9 inch; 406.4 x 228.6 mm) cho màn hình TV.
+- Pitch và duration bảo toàn 100% so với nguồn được xác nhận.
+- Có thể đổi vị trí hình học nhưng không được đổi giá trị nốt.
+- Không tự thêm note/rest để làm đủ nhịp; không tự xóa sự kiện âm nhạc không có bằng chứng.
+- Tie, slur, accidental, repeat, pickup và measure boundary phải được bảo toàn.
+- Một âm tiết có thể ứng với một nốt hoặc nhiều nốt; melisma dùng lyric extender
+  `start/continue/stop`, không lặp chữ trên từng nốt.
+- Khi lời dài, ưu tiên giảm đồng bộ tối đa 15% trước khi cho phép wrap.
+- Lời không được chạm/gần nốt; tránh trang cuối hoặc trang bất kỳ có khoảng trắng lớn.
 
-## Giới hạn hiện tại
+## Quy tắc sửa lỗi
 
-- Checkpoint hiện ghi trạng thái nguyên tử; khôi phục/resume từ checkpoint chưa
-  được triển khai.
-- Runtime adapters đã có, nhưng chưa được nối vào Streamlit production.
+Không có Agent nào được phép “tự đoán” nội dung nhạc. Repair hook chỉ được
+dùng cho lỗi xác định, có mã lỗi, có phép sửa xác định và có QA chạy lại.
+Không chạy repair hook sau exception/infrastructure error. Không bật tự sửa
+pitch, duration, tie, slur, accidental, repeat hoặc lyric mapping khi chưa có
+bằng chứng và xác nhận.
+
+## Kết quả rà soát flow hiện tại
+
+1. DAG ban đầu có 15 stage, chưa được nối vào nút xử lý chính trong
+   `scoreflow_ui.py`; production Streamlit vẫn dùng pipeline legacy.
+2. Theory QA trước đây đọc artifact từ Layout, trong khi Renderer nhận artifact
+   sau MusicXML QA. Đây là sai khác phiên bản kiểm tra; graph mới buộc Theory QA
+   đọc đúng artifact mà Renderer sử dụng.
+3. Đã thêm MusicXML Integrity QA để so sánh artifact trước/sau MusicXML QA.
+   Chỉ cho phép khác biệt note-level `type/dot` khi duration không đổi; các
+   khác biệt trong pitch, duration, tie, slur, accidental, lyrics/extenders,
+   key/time/clef, repeat/endings, rest và cấu trúc measure sẽ FAIL.
+4. Đã thêm kiểm tra kết nối để từ chối task không có đường tới final validator.
+5. Các bước ghi MusicXML vẫn tuần tự. Không tách Chord OCR/Lyrics OCR song song
+   vì hiện chúng sử dụng chuỗi artifact tích lũy; muốn tách phải thiết kế
+   branch-local MusicXML và deterministic merge, tránh writer race.
+6. Vẫn còn hai orchestration paths: DAG adapters và pipeline monolithic trong
+   `scoreflow_ui.py`. Chúng cùng gọi các module xử lý nhưng chưa cùng một
+   coordinator. Không xóa legacy path trước khi DAG được nối, backtest và đối
+   chiếu output thật để tránh làm hỏng production.
+7. DAG runtime/dashboard chưa chứng minh end-to-end: vẫn cần nối vào process
+   button, truyền đúng lựa chọn UI, đồng bộ 16:9 cho Layout/Renderer, rồi chạy
+   backtest trên bộ PDF/ảnh/MusicXML đại diện và so sánh PDF thật.
+
+## Giới hạn còn lại
+
+- Checkpoint ghi trạng thái nguyên tử; resume từ checkpoint chưa được triển khai.
+- REVIEW vẫn cho phép các bước sau chạy để tạo preview/diagnostic, nhưng kết quả
+  cuối không được đánh dấu release-ready.
 - Chưa có backtest end-to-end được xác nhận trên bộ source đại diện.
-- Cần kiểm tra cấu hình layout/font thực tế từ UI trước khi bật pipeline mới.
+- Tỷ lệ trang 16:9 phải được kiểm tra ở tầng PDF QA trước khi bật DAG production.
+- Bounded post-render auto-correction loop chưa triển khai; lỗi geometry hiện
+  phải REVIEW/block thay vì tuyên bố tự sửa xong.
 
 ## Kiểm thử
 

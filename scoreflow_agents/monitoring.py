@@ -18,9 +18,17 @@ STAGE_LABELS = {
     "layout": "Unified layout",
     "musicxml_qa": "MusicXML QA",
     "musicxml_theory_qa": "Music theory QA",
+    "musicxml_integrity_qa": "MusicXML integrity QA",
     "render_pdf": "PDF rendering",
     "pdf_visual_qa": "PDF visual QA",
     "independent_validator": "Independent validation",
+}
+
+STAGE_MODES = {
+    "source_metadata": "Độc lập",
+    "source_preprocess": "Độc lập",
+    "musicxml_theory_qa": "Độc lập sau QA",
+    "musicxml_integrity_qa": "Độc lập sau QA",
 }
 
 STATUS_LABELS = {
@@ -67,6 +75,7 @@ def render_agent_dashboard(st, checkpoint_path: str | Path) -> None:
             duration = item.get("duration_ms")
             rows.append({
                 "Agent / Stage": label,
+                "Coordination": STAGE_MODES.get(name, "Tiếp sức"),
                 "Status": STATUS_LABELS[status],
                 "Duration (s)": round(float(duration) / 1000, 2) if duration is not None else "—",
                 "Error": item.get("error") or "",

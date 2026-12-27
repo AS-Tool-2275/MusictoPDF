@@ -161,7 +161,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
     def test_pipeline_requires_every_real_handler(self):
         with self.assertRaises(ValueError):
             build_scoreflow_orchestrator({})
-        self.assertEqual(len(SCORE_FLOW_TASKS), 15)
+        self.assertEqual(len(SCORE_FLOW_TASKS), 16)
 
     def test_pipeline_accepts_only_known_repair_routes(self):
         handlers = {name: (lambda _ctx: {"status": "PASS"}) for name in SCORE_FLOW_TASKS}
@@ -175,10 +175,25 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertIn("section_lyric_normalization", dependencies["source_metadata_apply"])
         self.assertIn("source_metadata", dependencies["source_metadata_apply"])
         self.assertIn("chord_ocr", dependencies["typography_resolution"])
-        self.assertIn("musicxml_qa", dependencies["render_pdf"])
-        self.assertIn("musicxml_theory_qa", dependencies["render_pdf"])
         self.assertEqual(dependencies["musicxml_qa"], ("layout",))
-        self.assertEqual(dependencies["musicxml_theory_qa"], ("layout",))
+        self.assertEqual(dependencies["musicxml_theory_qa"], ("musicxml_qa",))
+        self.assertEqual(dependencies["musicxml_integrity_qa"], ("musicxml_qa",))
+        self.assertIn("musicxml_theory_qa", dependencies["render_pdf"])
+        self.assertIn("musicxml_integrity_qa", dependencies["render_pdf"])
+        self.assertEqual(
+            dependencies["independent_validator"],
+            ("musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"),
+        )
+
+    def test_graph_rejects_orphan_stage_that_cannot_reach_final_validator(self):
+        from scoreflow_agents.pipeline import _validate_terminal_connectivity
+        graph = (
+            ("input", ()),
+            ("orphan", ()),
+            ("final", ("input",)),
+        )
+        with self.assertRaisesRegex(ValueError, "orphan"):
+            _validate_terminal_connectivity(graph, "final")
 
 if __name__ == "__main__":
     unittest.main()

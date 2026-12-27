@@ -1,12 +1,16 @@
-"""Declared ScoreFlow task graph matching the current single-writer flow."""
+"""Declared ScoreFlow task graph with explicit independent and relay stages."""
 from __future__ import annotations
+
 from typing import Any, Callable, Mapping
+
 from .contracts import AgentContext, TaskSpec
 from .orchestrator import AgentOrchestrator
 
 TASK_DEPENDENCIES = (
+    # Independent source readers: same input, separate output artifacts.
     ("source_metadata", ()),
     ("source_preprocess", ()),
+    # Relay: OMR needs preprocessed pages; lyric OCR needs both OMR and source crops.
     ("omr", ("source_preprocess",)),
     ("lyrics_ocr", ("omr", "source_preprocess")),
     ("omr_rest_reconciliation", ("lyrics_ocr", "omr")),
@@ -15,20 +19,76 @@ TASK_DEPENDENCIES = (
     ("chord_ocr", ("source_metadata_apply", "omr")),
     ("typography_resolution", ("chord_ocr",)),
     ("layout", ("typography_resolution",)),
+    # QA writer first. All following QA readers inspect this exact immutable output.
     ("musicxml_qa", ("layout",)),
-    ("musicxml_theory_qa", ("layout",)),
-    ("render_pdf", ("musicxml_qa", "musicxml_theory_qa")),
+    ("musicxml_theory_qa", ("musicxml_qa",)),
+    ("musicxml_integrity_qa", ("musicxml_qa",)),
+    # Renderer waits for both independent QA agents.
+    ("render_pdf", ("musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa")),
     ("pdf_visual_qa", ("render_pdf",)),
-    ("independent_validator", ("musicxml_qa", "musicxml_theory_qa", "pdf_visual_qa")),
+    ("independent_validator", (
+        "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"
+    )),
 )
 SCORE_FLOW_TASKS = tuple(name for name, _ in TASK_DEPENDENCIES)
+FINAL_TASK = "independent_validator"
+
+TASK_DESCRIPTIONS = {
+    "source_metadata": "Độc lập · đọc tiêu đề/tác giả/thông tin nguồn; không sửa nội dung khuông nhạc.",
+    "source_preprocess": "Độc lập · phân trang, xoay/cắt và tạo ảnh đầu vào; ghi artifact riêng.",
+    "omr": "Tiếp sức sau Preprocess · nhận diện khuông, nốt, dấu lặng và cấu trúc nguồn.",
+    "lyrics_ocr": "Tiếp sức sau OMR + Preprocess · nhận diện lời và ánh xạ âm tiết lên nốt.",
+    "omr_rest_reconciliation": "Tiếp sức sau OMR + Lyrics · chỉ đối chiếu dấu lặng biên bằng chứng nguồn; không tự thêm.",
+    "section_lyric_normalization": "Tiếp sức · chuẩn hóa số khổ/phiên khúc, không đổi lời hoặc nốt.",
+    "source_metadata_apply": "Tiếp sức sau Metadata + Lyric · áp dụng metadata đã đọc lên MusicXML.",
+    "chord_ocr": "Tiếp sức sau Metadata + OMR · nhận diện hợp âm và ghi vào artifact mới.",
+    "typography_resolution": "Tiếp sức · chuẩn hóa cách hiển thị hợp âm, giữ nguyên định danh hợp âm.",
+    "layout": "Tiếp sức · một layout authority; chỉ đổi hình học, không đổi nội dung âm nhạc.",
+    "musicxml_qa": "Tiếp sức · kiểm tra MusicXML và chỉ sửa metadata hiển thị suy ra chính xác.",
+    "musicxml_theory_qa": "Độc lập sau MusicXML QA · đọc-only, kiểm tra lý thuyết/ký hiệu trên đúng file QA.",
+    "musicxml_integrity_qa": "Độc lập sau MusicXML QA · so sánh cấu trúc âm nhạc trước/sau QA.",
+    "render_pdf": "Tiếp sức sau cả hai QA · render đúng MusicXML đã được kiểm tra; không tự dàn trang lại.",
+    "pdf_visual_qa": "Tiếp sức sau Render · kiểm tra PDF thực tế, khoảng cách chữ/nốt và phân bổ trang.",
+    "independent_validator": "Tiếp sức cuối · tổng hợp bất biến âm nhạc, QA và PDF để quyết định PASS/REVIEW/FAIL.",
+}
+
+
+def _validate_terminal_connectivity(
+    dependencies: tuple[tuple[str, tuple[str, ...]], ...],
+    terminal: str,
+) -> None:
+    """Reject declared tasks that cannot influence the final release decision."""
+    names = {name for name, _ in dependencies}
+    if terminal not in names:
+        raise ValueError(f"Final task {terminal!r} is not declared.")
+    parents: dict[str, set[str]] = {name: set() for name in names}
+    for name, deps in dependencies:
+        for dependency in deps:
+            if dependency not in names:
+                raise ValueError(f"Task {name!r} depends on unknown task {dependency!r}.")
+            parents[name].add(dependency)
+    required = {terminal}
+    frontier = [terminal]
+    while frontier:
+        current = frontier.pop()
+        for dependency in parents[current]:
+            if dependency not in required:
+                required.add(dependency)
+                frontier.append(dependency)
+    orphaned = names - required
+    if orphaned:
+        raise ValueError(
+            f"Tasks do not contribute to final task {terminal!r}: {sorted(orphaned)}"
+        )
+
 
 def build_scoreflow_orchestrator(
     handlers: Mapping[str, Callable[[AgentContext], Any]], *, max_workers: int = 4,
     repair_handlers: Mapping[str, Callable[[AgentContext, Any], Any]] | None = None,
     max_repair_attempts: int = 1,
 ) -> AgentOrchestrator:
-    """Build the 15-stage DAG and optionally inject bounded per-stage repair agents."""
+    """Build the 16-stage DAG and optional bounded, task-specific repair hooks."""
+    _validate_terminal_connectivity(TASK_DEPENDENCIES, FINAL_TASK)
     missing = set(SCORE_FLOW_TASKS) - set(handlers)
     extra = set(handlers) - set(SCORE_FLOW_TASKS)
     if missing or extra:
@@ -44,7 +104,7 @@ def build_scoreflow_orchestrator(
     tasks = [
         TaskSpec(
             name=name, handler=handlers[name], depends_on=dependencies,
-            description=f"ScoreFlow stage: {name}",
+            description=TASK_DESCRIPTIONS[name],
             repair_handler=repairs.get(name),
             max_repair_attempts=max_repair_attempts if name in repairs else 0,
         )

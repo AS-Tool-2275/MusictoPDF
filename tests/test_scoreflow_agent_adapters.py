@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scoreflow_agents import AgentContext
-from scoreflow_agents.adapters import build_runtime_handlers
+from scoreflow_agents.adapters import build_runtime_handlers, _musicxml_integrity_report
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
 
@@ -13,6 +13,79 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(set(handlers), set(SCORE_FLOW_TASKS))
         orchestrator = build_scoreflow_orchestrator(handlers)
         self.assertEqual(set(orchestrator.tasks), set(SCORE_FLOW_TASKS))
+
+
+    def test_integrity_qa_allows_only_exact_note_type_and_dot_metadata_repairs(self):
+        source_xml = """<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>1</divisions><key><fifths>-1</fifths></key>
+              <time><beats>3</beats><beat-type>4</beat-type></time>
+              <clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+              <voice>1</voice><type>2048</type><notations><slur type="start" number="1"/></notations>
+              <lyric><syllabic>single</syllabic><text>Hồng</text></lyric></note>
+            <note><rest/><duration>1</duration><voice>1</voice><type>quarter</type></note>
+            <barline location="right"><bar-style>light-heavy</bar-style>
+              <repeat direction="backward" times="2"/></barline>
+          </measure></part>
+        </score-partwise>"""
+        candidate_xml = source_xml.replace(
+            "<type>2048</type>", "<type>eighth</type><dot/>", 1
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(candidate_xml, encoding="utf-8")
+            result = _musicxml_integrity_report(source, candidate)
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["structural_signature_preserved"])
+        self.assertTrue(result["pickup_flags_preserved"])
+
+    def test_integrity_qa_rejects_duration_rest_repeat_slur_and_accidental_changes(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+        <part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions><key><fifths>0</fifths></key></attributes>
+          <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch>
+            <duration>2</duration><voice>1</voice><accidental>sharp</accidental>
+            <notations><slur type="start" number="1"/></notations></note>
+          <note><rest/><duration>1</duration><voice>1</voice></note>
+          <barline location="right"><repeat direction="backward"/></barline>
+        </measure></part></score-partwise>"""
+        mutations = [
+            source_xml.replace("<duration>2</duration>", "<duration>3</duration>", 1),
+            source_xml.replace("<rest/>", "<pitch><step>G</step><octave>4</octave></pitch>", 1),
+            source_xml.replace('direction="backward"', 'direction="forward"', 1),
+            source_xml.replace('type="start"', 'type="stop"', 1),
+            source_xml.replace("<accidental>sharp</accidental>", "<accidental>natural</accidental>", 1),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            for changed in mutations:
+                candidate.write_text(changed, encoding="utf-8")
+                result = _musicxml_integrity_report(source, candidate)
+                self.assertEqual(result["status"], "FAIL", result)
+
+    def test_integrity_qa_allows_pickup_annotation_only_on_user_declared_partial(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+        <part id="P1"><measure number="1"><note><rest/><duration>1</duration></note></measure></part>
+        </score-partwise>"""
+        candidate_xml = source_xml.replace(
+            '<measure number="1">', '<measure number="1" implicit="yes" non-controlling="yes">'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(candidate_xml, encoding="utf-8")
+            allowed = _musicxml_integrity_report(source, candidate, allow_partial_measure_flags=["1"])
+            denied = _musicxml_integrity_report(source, candidate)
+        self.assertEqual(allowed["status"], "PASS")
+        self.assertEqual(denied["status"], "FAIL")
 
     def test_factory_does_not_require_omr_until_an_omr_stage_runs(self):
         handlers = build_runtime_handlers(omr_runner=None)
