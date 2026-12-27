@@ -190,8 +190,12 @@ class RuntimeAdapterTests(unittest.TestCase):
                 )
 
     def test_engraving_annotations_ignore_layout_coordinates_but_preserve_source_meaning(self):
-        source_xml = """<score-partwise version="4.0"><part-list>
-          <score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+        source_xml = """<score-partwise version="4.0">
+        <work><work-title>Hồng ân Chúa</work-title></work>
+        <movement-title>Hồng ân Chúa</movement-title>
+        <identification><creator type="composer">Fa lê</creator><encoding><software>Old Editor</software></encoding></identification>
+        <credit page="1"><credit-words default-y="10" font-size="12">Hồng ân Chúa</credit-words></credit>
+        <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
         <part id="P1"><measure number="1">
           <direction placement="above"><direction-type>
             <words default-x="10" font-size="11">Allegro</words>
@@ -213,11 +217,15 @@ class RuntimeAdapterTests(unittest.TestCase):
                 'font-size="11"', 'font-size="14"'
             ).replace('default-y="12"', 'default-y="-8"').replace(
                 'placement="above"', 'placement="below"'
+            ).replace('default-y="10"', 'default-y="20"').replace(
+                'font-size="12"', 'font-size="14"'
             )
             candidate.write_text(moved, encoding="utf-8")
             self.assertEqual(_engraving_annotation_signature(candidate), baseline)
 
             mutations = (
+                source_xml.replace("Hồng ân Chúa", "Ân tình Chúa", 1),
+                source_xml.replace("Fa lê", "Nguyễn Văn A"),
                 source_xml.replace("Allegro", "Adagio"),
                 source_xml.replace('tempo="120"', 'tempo="100"'),
                 source_xml.replace("<root-step>C</root-step>", "<root-step>D</root-step>"),
