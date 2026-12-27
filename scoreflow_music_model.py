@@ -7,8 +7,9 @@ not infer notation, rewrite events, or normalize musical semantics.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Mapping
+from pathlib import Path, PurePosixPath
+from io import BytesIO
+from zipfile import BadZipFile, ZipFile, is_zipfile
 from lxml import etree
 
 
@@ -173,8 +174,9 @@ def _harmony_data(element: etree._Element) -> HarmonyData:
 def parse_musicxml(source: str | Path | bytes) -> Score:
     """Parse a MusicXML score-partwise document without altering its events.
 
-    File paths, XML bytes, and XML text are accepted. Compressed .mxl archives
-    and score-timewise documents are deliberately rejected until implemented.
+    File paths, XML bytes, XML text, and compressed .mxl archives are accepted.
+    The archive manifest is followed without extracting files to disk. Unsafe
+    paths and oversized score payloads are rejected.
     """
     if isinstance(source, Path):
         data = source.read_bytes()
@@ -186,13 +188,38 @@ def parse_musicxml(source: str | Path | bytes) -> Score:
     else:
         raise TypeError("source must be a path, XML string, or bytes")
 
+    if is_zipfile(BytesIO(data)):
+        try:
+            with ZipFile(BytesIO(data)) as archive:
+                try:
+                    manifest = archive.read("META-INF/container.xml")
+                except KeyError as exc:
+                    raise ValueError("Compressed MXL is missing META-INF/container.xml") from exc
+                parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+                container = etree.fromstring(manifest, parser=parser)
+                rootfiles = container.xpath("//*[local-name()='rootfile' and @full-path]/@full-path")
+                if not rootfiles:
+                    raise ValueError("Compressed MXL manifest contains no rootfile")
+                root_path = PurePosixPath(rootfiles[0])
+                if root_path.is_absolute() or ".." in root_path.parts:
+                    raise ValueError("Compressed MXL rootfile path is unsafe")
+                try:
+                    info = archive.getinfo(root_path.as_posix())
+                except KeyError as exc:
+                    raise ValueError("Compressed MXL rootfile is missing from archive") from exc
+                if info.file_size > 50 * 1024 * 1024:
+                    raise ValueError("Compressed MXL score payload exceeds 50 MiB")
+                data = archive.read(info)
+        except BadZipFile as exc:
+            raise ValueError("Invalid compressed MXL archive") from exc
+
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
     root = etree.fromstring(data, parser=parser)
     root_kind = _tag(root)
     if root_kind != "score-partwise":
         raise ValueError(
             f"Expected MusicXML score-partwise, received {root_kind!r}; "
-            "score-timewise and compressed MXL are not supported yet"
+            "score-timewise is not supported yet"
         )
 
     part_names: dict[str, str] = {}
