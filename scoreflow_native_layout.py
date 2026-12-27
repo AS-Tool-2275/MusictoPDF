@@ -12,6 +12,7 @@ MusicXML model, glyph renderer, PDF backend, and visual regression suite exist.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Iterable
 
 
@@ -36,6 +37,8 @@ class SystemBlock:
             self.gap_after_mm,
             *self.lyric_row_heights_mm,
         )
+        if any(not isfinite(value) for value in values):
+            raise ValueError("System dimensions and gaps must be finite numbers")
         if any(value < 0 for value in values):
             raise ValueError("System dimensions and gaps must be non-negative")
         if self.staff_height_mm <= 0:
@@ -100,16 +103,19 @@ def layout_systems_sequentially(
     the next page. A block taller than the usable page is reported as a warning
     rather than clipped or silently altered.
     """
+    page_geometry = (page_height_mm, top_margin_mm, bottom_margin_mm)
+    if any(not isfinite(value) for value in page_geometry):
+        raise ValueError("Page dimensions and margins must be finite numbers")
     if page_height_mm <= 0:
         raise ValueError("page_height_mm must be positive")
     if min(top_margin_mm, bottom_margin_mm) < 0:
         raise ValueError("Page margins must be non-negative")
     if top_margin_mm + bottom_margin_mm >= page_height_mm:
         raise ValueError("Page margins leave no usable vertical area")
-    if not 0 < minimum_lyric_scale <= 1:
-        raise ValueError("minimum_lyric_scale must be in (0, 1]")
-    if not 0 < scale_step < 1:
-        raise ValueError("scale_step must be in (0, 1)")
+    if not isfinite(minimum_lyric_scale) or not 0 < minimum_lyric_scale <= 1:
+        raise ValueError("minimum_lyric_scale must be finite and in (0, 1]")
+    if not isfinite(scale_step) or not 0 < scale_step < 1:
+        raise ValueError("scale_step must be finite and in (0, 1)")
 
     blocks = tuple(systems)
     if not blocks:
