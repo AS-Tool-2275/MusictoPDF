@@ -686,6 +686,7 @@ if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
                 process_log.append(
                     "[INTEGRITY] "
                     f"pitch/duration={validator_report.get('pitched_event_signature_preserved')} · "
+                    f"lyrics/note mapping={validator_report.get('lyric_assignment_preserved')} · "
                     f"protected semantics={validator_report.get('protected_music_semantics_preserved')} · "
                     f"chord/direction semantics={validator_report.get('engraving_annotations_preserved')} · "
                     f"source confirmed={validator_report.get('source_content_confirmed')}"
