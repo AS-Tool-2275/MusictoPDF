@@ -228,6 +228,7 @@ def _protected_music_event_signature(path: str | Path) -> tuple[Any, ...]:
     them. Measure attributes, cursor movement, rests, pitched events, accidentals,
     ties, slurs, tuplets, beams and barline repeat/ending structures are retained.
     """
+    import copy
     from lxml import etree
 
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
@@ -237,8 +238,19 @@ def _protected_music_event_signature(path: str | Path) -> tuple[Any, ...]:
         return etree.QName(node).localname
 
     def canonical(node: Any) -> str:
+        clone = copy.deepcopy(node)
+        display_attributes = {
+            "default-x", "default-y", "relative-x", "relative-y",
+            "font-family", "font-size", "font-style", "font-weight",
+            "color", "underline", "overline", "line-through", "enclosure",
+            "placement", "justify", "print-object", "print-spacing",
+        }
+        for element in clone.iter():
+            for attribute in list(element.attrib):
+                if attribute.rsplit("}", 1)[-1] in display_attributes:
+                    del element.attrib[attribute]
         return etree.tostring(
-            node, method="c14n", exclusive=True, with_comments=False
+            clone, method="c14n", exclusive=True, with_comments=False
         ).decode("utf-8")
 
     protected_note_children = {
