@@ -77,9 +77,9 @@ sánh file trước và sau QA. Renderer phải chờ cả hai.
 
 - `knowledge_research` là nhánh độc lập, chạy song song với Source Metadata/Preprocess. Agent nhận provider được inject; không giả lập Internet khi provider vắng mặt.
 - `knowledge_curator` tiếp sức sau Research, Independent Validator và Integrity QA. Curator loại trùng, cách ly mâu thuẫn, lưu bằng chứng và kinh nghiệm.
-- Tri thức chuẩn nằm trong `knowledge/verified_principles.json`; danh mục nguồn trong `knowledge/sources.json`. Knowledge Base theo run được ghi nguyên tử vào `workdir/knowledge/knowledge_base.json`.
+- Tri thức chuẩn nằm trong `knowledge/verified_principles.json`; danh mục nguồn trong `knowledge/sources.json`. Knowledge Base theo run được ghi nguyên tử vào `knowledge/knowledge_base.json` (hoặc đường dẫn bền vững từ biến môi trường `SCOREFLOW_KNOWLEDGE_STORE`). Mọi adapter nạp riêng các mục VERIFIED vào context; PENDING không được dùng như quy tắc.
 - Một nguồn W3C quy phạm có thể xác nhận quy tắc chuẩn; tài liệu chính thức cần hai host độc lập. Thiếu nguồn/bằng chứng chỉ ở PENDING.
-- Một lần chạy thành công chỉ là quan sát, không thành quy tắc tổng quát. Promotion heuristic cần tối thiểu 3 run, 3 backtest PASS và regression test ID. Không cập nhật model weights hoặc tự sửa code.
+- Mọi Agent đọc chung các mục VERIFIED khi bắt đầu stage; Research nhận cả tri thức hiện có để tránh lặp và tìm khoảng trống. Một lần chạy thành công chỉ là quan sát, không thành quy tắc tổng quát. Promotion heuristic cần tối thiểu 3 run, 3 backtest PASS và regression test ID. Không cập nhật model weights hoặc tự sửa code.
 
 ## Runtime adapters
 

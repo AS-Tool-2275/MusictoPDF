@@ -54,6 +54,22 @@ class KnowledgeCurationTests(unittest.TestCase):
             data=json.loads(path.read_text())
         self.assertFalse(no["experience_recorded"]); self.assertTrue(yes["experience_recorded"])
         self.assertEqual(data["experiences"][0]["promotion_status"],"OBSERVATION_ONLY")
+
+    def test_verified_knowledge_loader_exposes_seed_but_not_pending_items(self):
+        from scoreflow_agents.knowledge import load_verified_knowledge
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "knowledge.json"
+            data = {
+                "schema_version": 1, "items": [
+                    {"topic_key":"ok","claim":"verified","curation_status":"VERIFIED"},
+                    {"topic_key":"wait","claim":"not yet verified","curation_status":"PENDING"},
+                ],
+                "pending": [], "experiences": [], "experience_candidates": [], "audit_log": [],
+            }
+            path.write_text(json.dumps(data), encoding="utf-8")
+            items = load_verified_knowledge(path)
+        self.assertEqual([x["topic_key"] for x in items], ["ok"])
+
     def test_generalized_experience_requires_three_runs_backtests_and_regression(self):
         weak=_assess_experience({"claim":"Rule","supporting_run_ids":["a"],"backtest_results":[{"status":"PASS"}],"regression_test_ids":[]})
         strong=_assess_experience({"claim":"Rule","supporting_run_ids":["a","b","c"],

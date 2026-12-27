@@ -39,6 +39,18 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.assertIn("trusted_hosts", seen)
         self.assertEqual(result["report"]["findings"][0]["curation_status"], "VERIFIED_BY_PROVIDER")
 
+
+    def test_every_runtime_adapter_receives_verified_knowledge_context(self):
+        from scoreflow_agents.adapters import _config
+        with tempfile.TemporaryDirectory() as directory:
+            context = AgentContext(run_id="kb-context", task_name="source_metadata",
+                inputs={"scoreflow":{"workdir":directory}}, dependencies={})
+            cfg = _config(context)
+        self.assertEqual(cfg["knowledge_context_state"], "LOADED")
+        self.assertGreaterEqual(len(cfg["verified_knowledge"]), 1)
+        self.assertTrue(all(x["curation_status"] in {"VERIFIED","VERIFIED_EXPERIENCE"}
+                            for x in cfg["verified_knowledge"]))
+
     def test_factory_exposes_exactly_the_declared_pipeline_stages(self):
         handlers = build_runtime_handlers(omr_runner=lambda *args, **kwargs: {})
         self.assertEqual(set(handlers), set(SCORE_FLOW_TASKS))

@@ -92,6 +92,37 @@ def _atomic_write(path: Path, data: Mapping[str,Any]) -> None:
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 
+
+def default_knowledge_store_path() -> Path:
+    configured = os.environ.get("SCOREFLOW_KNOWLEDGE_STORE")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return Path(__file__).resolve().parents[1] / "knowledge" / "knowledge_base.json"
+
+
+def load_verified_knowledge(store_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """Expose only curated facts to every ScoreFlow worker; never pass pending claims as rules."""
+    path = Path(store_path).expanduser().resolve() if store_path else default_knowledge_store_path()
+    store = _load(path)
+    verified = []
+    seen = set()
+    for item in store["items"]:
+        if item.get("curation_status") not in {"VERIFIED", "VERIFIED_EXPERIENCE"}:
+            continue
+        key = (str(item.get("topic_key", "")), _norm(str(item.get("claim", ""))))
+        if key in seen:
+            continue
+        seen.add(key)
+        verified.append({
+            "topic_key": item.get("topic_key"),
+            "claim": item.get("claim"),
+            "source_title": item.get("source_title"),
+            "source_urls": item.get("source_urls", []),
+            "curation_status": item.get("curation_status"),
+            "fingerprint": item.get("fingerprint"),
+        })
+    return verified
+
 def _assess_experience(raw: Mapping[str,Any]) -> dict[str,Any]:
     item=dict(raw)
     raw_runs=item.get("supporting_run_ids",[])

@@ -39,7 +39,19 @@ def _config(context: AgentContext) -> dict[str, Any]:
     value = context.inputs.get("scoreflow")
     if not isinstance(value, Mapping):
         raise ValueError("AgentContext.inputs['scoreflow'] must be a mapping.")
-    return dict(value)
+    cfg = dict(value)
+    from .knowledge import default_knowledge_store_path, load_verified_knowledge
+    store_path = cfg.get("knowledge_store_path") or default_knowledge_store_path()
+    cfg["knowledge_store_path"] = str(store_path)
+    try:
+        cfg["verified_knowledge"] = load_verified_knowledge(store_path)
+        cfg["knowledge_context_state"] = "LOADED"
+    except Exception as exc:
+        # A damaged knowledge store must be visible but must not alter score content.
+        cfg["verified_knowledge"] = []
+        cfg["knowledge_context_state"] = "ERROR"
+        cfg["knowledge_context_error"] = f"{type(exc).__name__}: {exc}"
+    return cfg
 
 
 def _workdir(config: Mapping[str, Any]) -> Path:
@@ -773,6 +785,7 @@ def build_runtime_handlers(
                              artifacts={"report":str(report_path)})
         request={"topics":list(cfg.get("knowledge_topics") or DEFAULT_TOPICS),
             "trusted_hosts":list(TRUSTED_HOSTS),
+            "existing_verified_knowledge":cfg.get("verified_knowledge", []),
             "source_catalog_path":str(Path(__file__).resolve().parents[1]/"knowledge"/"sources.json"),
             "rules":["Return claim, topic_key, source_title, source_urls, source_authority, evidence_type and evidence_excerpt.",
                 "Do not assert verification; Knowledge Curator assesses evidence independently.",
@@ -805,8 +818,7 @@ def build_runtime_handlers(
         research_report=research.get("report") if isinstance(research.get("report"),Mapping) else {}
         findings=research_report.get("findings",[]) if isinstance(research_report,Mapping) else []
         final_xml=validator.get("artifacts",{}).get("musicxml")
-        store_path=Path(str(cfg.get("knowledge_store_path",
-            _workdir(cfg)/"knowledge"/"knowledge_base.json"))).expanduser().resolve()
+        store_path=Path(str(cfg.get("knowledge_store_path"))).expanduser().resolve()
         from .knowledge import curate_knowledge
         report=curate_knowledge(store_path,findings if isinstance(findings,list) else [],
             run_id=context.run_id,
