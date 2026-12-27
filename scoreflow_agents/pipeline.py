@@ -10,6 +10,7 @@ TASK_DEPENDENCIES = (
     # Independent source readers: same input, separate output artifacts.
     ("source_metadata", ()),
     ("source_preprocess", ()),
+    ("knowledge_research", ()),
     # Relay: OMR needs preprocessed pages; lyric OCR needs both OMR and source crops.
     ("omr", ("source_preprocess",)),
     ("lyrics_ocr", ("omr", "source_preprocess")),
@@ -30,12 +31,14 @@ TASK_DEPENDENCIES = (
         "omr", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa",
         "render_pdf", "pdf_visual_qa"
     )),
+    ("knowledge_curator", ("knowledge_research", "independent_validator", "musicxml_integrity_qa")),
 )
 SCORE_FLOW_TASKS = tuple(name for name, _ in TASK_DEPENDENCIES)
-FINAL_TASK = "independent_validator"
+FINAL_TASK = "knowledge_curator"
 
 TASK_DESCRIPTIONS = {
     "source_metadata": "Độc lập · đọc tiêu đề/tác giả/thông tin nguồn; không sửa nội dung khuông nhạc.",
+    "knowledge_research": "Độc lập · nghiên cứu nguồn chuẩn, ghi nhận bằng chứng; không sửa bản nhạc.",
     "source_preprocess": "Độc lập · phân trang, xoay/cắt và tạo ảnh đầu vào; ghi artifact riêng.",
     "omr": "Tiếp sức sau Preprocess · nhận diện khuông, nốt, dấu lặng và cấu trúc nguồn.",
     "lyrics_ocr": "Tiếp sức sau OMR + Preprocess · nhận diện lời và ánh xạ âm tiết lên nốt.",
@@ -50,7 +53,8 @@ TASK_DESCRIPTIONS = {
     "musicxml_integrity_qa": "Độc lập sau MusicXML QA · so sánh cấu trúc âm nhạc trước/sau QA.",
     "render_pdf": "Tiếp sức sau cả hai QA · render đúng MusicXML đã được kiểm tra; không tự dàn trang lại.",
     "pdf_visual_qa": "Tiếp sức sau Render · kiểm tra PDF thực tế, khoảng cách chữ/nốt và phân bổ trang.",
-    "independent_validator": "Tiếp sức cuối · tổng hợp bất biến âm nhạc, QA và PDF để quyết định PASS/REVIEW/FAIL.",
+    "independent_validator": "Tiếp sức · tổng hợp bất biến âm nhạc, QA và PDF để quyết định PASS/REVIEW/FAIL.",
+    "knowledge_curator": "Tiếp sức cuối · chờ kiểm định, loại trùng/mâu thuẫn và lưu tri thức/kinh nghiệm đã kiểm chứng.",
 }
 
 
@@ -88,7 +92,7 @@ def build_scoreflow_orchestrator(
     repair_handlers: Mapping[str, Callable[[AgentContext, Any], Any]] | None = None,
     max_repair_attempts: int = 1,
 ) -> AgentOrchestrator:
-    """Build the 16-stage DAG and optional bounded, task-specific repair hooks."""
+    """Build the 18-stage DAG and optional bounded, task-specific repair hooks."""
     _validate_terminal_connectivity(TASK_DEPENDENCIES, FINAL_TASK)
     missing = set(SCORE_FLOW_TASKS) - set(handlers)
     extra = set(handlers) - set(SCORE_FLOW_TASKS)
