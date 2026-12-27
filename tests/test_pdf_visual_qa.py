@@ -330,5 +330,57 @@ class PdfVisualQaTests(unittest.TestCase):
                 any(issue["code"] == "pdf_page_without_staff" for issue in report["warnings"])
             )
 
+
+    def test_accepts_exact_16_by_9_landscape_page_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wide.pdf"
+            document = fitz.open()
+            page = document.new_page(width=16 * 72, height=9 * 72)
+            _draw_system(page, 100)
+            _draw_system(page, 300)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(
+                path, expected_page_size_mm=(406.4, 228.6)
+            )
+            self.assertEqual(report["page_size_mismatches"], [])
+            self.assertEqual(report["status"], "PASS")
+
+    def test_reviews_portrait_or_wrong_page_size_against_16_by_9_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "portrait.pdf"
+            document = fitz.open()
+            page = document.new_page(width=612, height=792)
+            _draw_system(page, 100)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(
+                path, expected_page_size_mm=(406.4, 228.6)
+            )
+            self.assertEqual(len(report["page_size_mismatches"]), 1)
+            self.assertTrue(any(
+                issue["code"] == "pdf_page_size_mismatch"
+                for issue in report["warnings"]
+            ))
+            self.assertEqual(report["status"], "REVIEW")
+
+    def test_detects_multi_system_page_with_excessive_vertical_whitespace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "underfilled.pdf"
+            document = fitz.open()
+            page = document.new_page(width=16 * 72, height=9 * 72)
+            _draw_system(page, 80)
+            _draw_system(page, 115)
+            document.save(path)
+            document.close()
+            report = inspect_pdf_layout(path)
+            self.assertEqual(report["actual_system_count"], 2)
+            self.assertTrue(any(
+                issue["code"] == "pdf_page_underfilled"
+                for issue in report["warnings"]
+            ))
+            self.assertEqual(report["status"], "REVIEW")
+
+
 if __name__ == "__main__":
     unittest.main()
