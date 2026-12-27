@@ -6,6 +6,7 @@ from scoreflow_agents import AgentContext
 from scoreflow_agents.adapters import (
     build_runtime_handlers, _musicxml_integrity_report,
     _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
+    _protected_music_event_signature,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -130,6 +131,56 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(allowed["status"], "PASS")
         self.assertEqual(denied["status"], "FAIL")
 
+
+    def test_global_protected_signature_ignores_text_and_layout_but_preserves_music(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+        <part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions><key><fifths>-1</fifths></key>
+            <time><beats>4</beats><beat-type>4</beat-type></time>
+            <clef><sign>G</sign><line>2</line></clef></attributes>
+          <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch>
+            <duration>2</duration><voice>1</voice><staff>1</staff>
+            <accidental>sharp</accidental><tie type="start"/>
+            <notations><tied type="start"/><slur type="start" number="1"/></notations>
+            <type>half</type></note>
+          <note><rest/><duration>2</duration><voice>1</voice><staff>1</staff></note>
+          <barline location="right"><repeat direction="backward" times="2"/></barline>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            baseline = _protected_music_event_signature(source)
+
+            # OCR may add lyrics/chords and layout may add print directives;
+            # these are not musical-event mutations.
+            display_only = source_xml.replace(
+                "</measure>",
+                '<direction><direction-type><words>Allegro</words></direction-type></direction>'
+                '<harmony><root><root-step>C</root-step></root></harmony>'
+                '<print new-system="yes"/></measure>',
+            ).replace(
+                '<type>half</type>', '<type>half</type><lyric><text>Hồng</text></lyric>'
+            )
+            candidate.write_text(display_only, encoding="utf-8")
+            self.assertEqual(_protected_music_event_signature(candidate), baseline)
+
+            mutations = (
+                source_xml.replace("<accidental>sharp</accidental>", "<accidental>natural</accidental>"),
+                source_xml.replace('<tie type="start"/>', '<tie type="stop"/>'),
+                source_xml.replace('<slur type="start" number="1"/>', '<slur type="stop" number="1"/>'),
+                source_xml.replace('direction="backward"', 'direction="forward"'),
+                source_xml.replace("<duration>2</duration>", "<duration>3</duration>", 1),
+                source_xml.replace("<divisions>1</divisions>", "<divisions>2</divisions>"),
+                source_xml.replace("<rest/><duration>2</duration>", "<duration>2</duration>", 1),
+            )
+            for changed in mutations:
+                candidate.write_text(changed, encoding="utf-8")
+                self.assertNotEqual(
+                    _protected_music_event_signature(candidate),
+                    baseline,
+                    changed,
+                )
 
     def test_unconfirmed_image_source_requires_review(self):
         with tempfile.TemporaryDirectory() as directory:
