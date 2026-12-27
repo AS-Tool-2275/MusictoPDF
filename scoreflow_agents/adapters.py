@@ -1,0 +1,567 @@
+"""Runtime adapters connecting ScoreFlow DAG stages to existing processing modules.
+
+The adapters are deliberately UI-independent. They receive paths/settings through
+AgentContext and return JSON-safe artifact manifests. OMR is injected because the
+current source-notation wrapper lives in the Streamlit layer.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from .contracts import AgentContext
+
+_REPORT_NAME = {
+    "source_metadata": "source_metadata.json",
+    "source_preprocess": "source_preprocess.json",
+    "omr": "omr.json",
+    "lyrics_ocr": "lyrics_ocr.json",
+    "omr_rest_reconciliation": "omr_rest_reconciliation.json",
+    "section_lyric_normalization": "section_lyric_normalization.json",
+    "source_metadata_apply": "source_metadata_apply.json",
+    "chord_ocr": "chord_ocr.json",
+    "typography_resolution": "typography_resolution.json",
+    "layout": "layout.json",
+    "musicxml_qa": "musicxml_qa.json",
+    "musicxml_theory_qa": "musicxml_theory_qa.json",
+    "render_pdf": "render_pdf.json",
+    "pdf_visual_qa": "pdf_visual_qa.json",
+    "independent_validator": "independent_validator.json",
+}
+
+
+def _config(context: AgentContext) -> dict[str, Any]:
+    value = context.inputs.get("scoreflow")
+    if not isinstance(value, Mapping):
+        raise ValueError("AgentContext.inputs['scoreflow'] must be a mapping.")
+    return dict(value)
+
+
+def _workdir(config: Mapping[str, Any]) -> Path:
+    raw = config.get("workdir")
+    if not raw:
+        raise ValueError("scoreflow.workdir is required.")
+    path = Path(str(raw)).expanduser().resolve()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _sources(config: Mapping[str, Any]) -> list[Path]:
+    raw = config.get("source_paths")
+    if isinstance(raw, (str, Path)):
+        raw = [raw]
+    if not raw:
+        raise ValueError("scoreflow.source_paths must contain at least one input file.")
+    paths = [Path(str(item)).expanduser().resolve() for item in raw]
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(f"Input source file(s) do not exist: {missing}")
+    return paths
+
+
+def _is_musicxml(config: Mapping[str, Any], sources: list[Path]) -> bool:
+    explicit = config.get("input_kind")
+    if explicit:
+        return str(explicit).casefold() in {"musicxml", "xml"}
+    suffix = sources[0].suffix.casefold()
+    if suffix == ".mxl":
+        raise ValueError(
+            "Compressed .mxl input must be unpacked to score-partwise MusicXML "
+            "before this adapter pipeline; refusing to pass a ZIP container to XML stages."
+        )
+    return suffix in {".musicxml", ".xml"}
+
+
+def _status(report: Any, default: str = "PASS") -> str:
+    if isinstance(report, Mapping):
+        return str(report.get("status", default)).upper()
+    return default
+
+
+def _write_json(path: Path, payload: Mapping[str, Any]) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return str(path)
+
+
+def _manifest(stage: str, *, status: str = "PASS", report: Any = None,
+              artifacts: Mapping[str, Any] | None = None,
+              warnings: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "stage": stage,
+        "status": status,
+        "report": report if isinstance(report, (dict, list, str, int, float, bool)) or report is None else str(report),
+        "artifacts": dict(artifacts or {}),
+        "warnings": list(warnings or []),
+    }
+
+
+def _dep(context: AgentContext, task: str) -> dict[str, Any]:
+    value = context.dependencies.get(task)
+    if not isinstance(value, Mapping):
+        raise ValueError(f"Dependency {task!r} did not return an artifact manifest.")
+    if str(value.get("status", "")).upper() in {"FAIL", "BLOCKED"}:
+        raise RuntimeError(f"Dependency {task!r} did not pass.")
+    return dict(value)
+
+
+def _artifact(manifest: Mapping[str, Any], key: str) -> Path:
+    value = manifest.get("artifacts", {}).get(key)
+    if not value:
+        raise ValueError(f"Required artifact {key!r} is missing.")
+    path = Path(str(value))
+    if not path.is_file():
+        raise FileNotFoundError(f"Required artifact {key!r} does not exist: {path}")
+    return path
+
+
+def _load_modules() -> dict[str, Any]:
+    # Lazy imports keep importing the orchestration package independent of the
+    # Streamlit runtime and optional OMR/renderer dependencies.
+    import source_preprocessor
+    import source_metadata
+    import lyrics_ocr
+    import omr_rest_reconcile
+    import scoreflow_spacing_optimizer
+    import chord_ocr
+    import scoreflow_layout_controller
+    import musicxml_qa
+    import musicxml_theory_qa
+    import scoreflow_direct_verovio
+    import pdf_visual_qa
+
+    return locals()
+
+
+def build_runtime_handlers(
+    *,
+    omr_runner: Callable[..., Mapping[str, Any]] | None,
+) -> dict[str, Callable[[AgentContext], dict[str, Any]]]:
+    """Build all 15 real stage handlers.
+
+    Required context input:
+      scoreflow = {
+        source_paths, workdir,
+        layout_options, render_options,
+        optional input_kind, selected_pdf_pages, language, dpi,
+        optional omr_options, qa_options, pdf_qa_options,
+        optional partial_measures, section_start_measures,
+        optional auto_merge_split_measures
+      }
+
+    omr_runner signature mirrors scoreflow_ui._recognize_with_source_notation:
+      omr_runner(input_paths, output_path, *, page_layout, pages, json_output,
+                 progress_callback, source_meter, source_key_fifths)
+    """
+    def source_metadata(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        if _is_musicxml(cfg, sources):
+            return _manifest("source_metadata", status="SKIPPED")
+        modules = _load_modules()
+        work = _workdir(cfg)
+        report_path = work / _REPORT_NAME["source_metadata"]
+        report = modules["source_metadata"].extract_source_metadata(
+            sources, report_path,
+            selected_pdf_pages=cfg.get("selected_pdf_pages"),
+            language=str(cfg.get("language", "vie+eng")),
+            dpi=int(cfg.get("dpi", 300)),
+        )
+        return _manifest("source_metadata", status=_status(report),
+                         report=report, artifacts={"report": str(report_path)})
+
+    def source_preprocess(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        if _is_musicxml(cfg, sources):
+            return _manifest("source_preprocess", status="SKIPPED",
+                             artifacts={"source_paths": [str(x) for x in sources]})
+        modules = _load_modules()
+        work = _workdir(cfg) / "source_preprocessed"
+        report = modules["source_preprocessor"].preprocess_inputs_for_omr(
+            sources, work,
+            selected_pdf_pages=cfg.get("selected_pdf_pages"),
+            dpi=int(cfg.get("dpi", 300)),
+            language=str(cfg.get("language", "vie+eng")),
+        )
+        report_path = _workdir(cfg) / _REPORT_NAME["source_preprocess"]
+        _write_json(report_path, report)
+        artifacts = {
+            "report": str(report_path),
+            "omr_input_paths": list(report.get("omr_input_paths", [])),
+            "lyric_source_paths": list(report.get("lyric_source_paths", [])),
+            "lyric_source_pdf_pages": report.get("lyric_source_pdf_pages"),
+        }
+        if _status(report) == "PASS" and not artifacts["omr_input_paths"]:
+            return _manifest("source_preprocess", status="FAIL", report=report,
+                             artifacts=artifacts,
+                             warnings=["Preprocessing passed but produced no OMR inputs."])
+        return _manifest("source_preprocess", status=_status(report),
+                         report=report, artifacts=artifacts)
+
+    def omr(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        work = _workdir(cfg)
+        xml_path = work / "score.omr.musicxml"
+        json_path = work / "score.omr.json"
+        if _is_musicxml(cfg, sources):
+            shutil.copy2(sources[0], xml_path)
+            return _manifest("omr", status="SKIPPED",
+                             artifacts={"musicxml": str(xml_path), "omr_json": None})
+        if omr_runner is None:
+            raise RuntimeError("An explicit omr_runner is required for image/PDF inputs.")
+        prep = _dep(context, "source_preprocess")
+        input_paths = [Path(x) for x in prep.get("artifacts", {}).get("omr_input_paths", [])]
+        if not input_paths:
+            raise ValueError("Source preprocessing did not provide OMR input paths.")
+        options = dict(cfg.get("omr_options") or {})
+        report = omr_runner(
+            input_paths, xml_path,
+            page_layout=options.get("page_layout", cfg.get("page_layout", "auto")),
+            pages=options.get("pages"),
+            json_output=json_path,
+            progress_callback=options.get("progress_callback"),
+            source_meter=options.get("source_meter"),
+            source_key_fifths=options.get("source_key_fifths"),
+        )
+        if not xml_path.is_file():
+            raise RuntimeError("OMR runner returned without creating its MusicXML output.")
+        if not json_path.is_file():
+            raise RuntimeError("OMR runner returned without creating its OMR JSON evidence.")
+        report_path = work / _REPORT_NAME["omr"]
+        _write_json(report_path, report if isinstance(report, Mapping) else {"result": str(report)})
+        return _manifest("omr", status=_status(report),
+                         report=report if isinstance(report, Mapping) else {"result": str(report)},
+                         artifacts={"musicxml": str(xml_path), "omr_json": str(json_path),
+                                    "report": str(report_path)})
+
+    def lyrics_ocr(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        omr_result = _dep(context, "omr")
+        if _is_musicxml(cfg, sources):
+            return _manifest("lyrics_ocr", status="SKIPPED",
+                             artifacts={"musicxml": str(_artifact(omr_result, "musicxml")),
+                                        "report": None})
+        prep = _dep(context, "source_preprocess")
+        modules = _load_modules()
+        work = _workdir(cfg)
+        output = work / "score.lyrics.musicxml"
+        source_paths = prep.get("artifacts", {}).get("lyric_source_paths") or [str(x) for x in sources]
+        report = modules["lyrics_ocr"].recover_lyrics_from_source(
+            source_paths, _artifact(omr_result, "omr_json"),
+            _artifact(omr_result, "musicxml"), output,
+            selected_pdf_pages=prep.get("artifacts", {}).get("lyric_source_pdf_pages"),
+            language=str(cfg.get("language", "vie+eng")),
+            dpi=int(cfg.get("dpi", 300)),
+        )
+        report_path = work / _REPORT_NAME["lyrics_ocr"]
+        _write_json(report_path, report)
+        return _manifest("lyrics_ocr", status=_status(report), report=report,
+                         artifacts={"musicxml": str(output if output.is_file() else _artifact(omr_result, "musicxml")),
+                                    "report": str(report_path)})
+
+    def omr_rest_reconciliation(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        lyrics = _dep(context, "lyrics_ocr")
+        omr_result = _dep(context, "omr")
+        if _is_musicxml(cfg, sources):
+            return _manifest("omr_rest_reconciliation", status="SKIPPED",
+                             artifacts={"musicxml": str(_artifact(lyrics, "musicxml"))})
+        modules = _load_modules()
+        work = _workdir(cfg)
+        output = work / "score.rest_reconciled.musicxml"
+        report = modules["omr_rest_reconcile"].reconcile_unbacked_omr_rests(
+            _artifact(lyrics, "musicxml"), _artifact(omr_result, "omr_json"), output,
+            partial_measures=cfg.get("partial_measures", ()),
+        )
+        if not output.is_file() or not report.get("pitched_event_signature_preserved", False):
+            return _manifest("omr_rest_reconciliation", status="FAIL", report=report,
+                             artifacts={"musicxml": str(output)})
+        report_path = work / _REPORT_NAME["omr_rest_reconciliation"]
+        _write_json(report_path, report)
+        return _manifest("omr_rest_reconciliation", status=_status(report),
+                         report=report, artifacts={"musicxml": str(output), "report": str(report_path)})
+
+    def section_lyric_normalization(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        lyrics = _dep(context, "lyrics_ocr")
+        reconciled = _dep(context, "omr_rest_reconciliation")
+        lyric_report = lyrics.get("report") or {}
+        sections = lyric_report.get("sections", []) if isinstance(lyric_report, Mapping) else []
+        source = _artifact(reconciled, "musicxml")
+        if not sections:
+            return _manifest("section_lyric_normalization", status="SKIPPED",
+                             artifacts={"musicxml": str(source), "report": None})
+        modules = _load_modules()
+        work = _workdir(cfg)
+        output = work / "score.section_lyrics.musicxml"
+        report = modules["scoreflow_spacing_optimizer"].normalize_section_lyric_numbers(
+            source, output, sections,
+            section_id=str(cfg.get("section_id", "chorus")),
+            display_lyric_number=str(cfg.get("display_lyric_number", "1")),
+        )
+        report_path = work / _REPORT_NAME["section_lyric_normalization"]
+        _write_json(report_path, report)
+        passed = _status(report) == "PASS" and output.is_file()
+        return _manifest("section_lyric_normalization",
+                         status="PASS" if passed else _status(report),
+                         report=report,
+                         artifacts={"musicxml": str(output if output.is_file() else source),
+                                    "report": str(report_path)})
+
+    def source_metadata_apply(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        sections = _dep(context, "section_lyric_normalization")
+        metadata = _dep(context, "source_metadata")
+        source = _artifact(sections, "musicxml")
+        report = metadata.get("report")
+        if _is_musicxml(cfg, sources) or not isinstance(report, Mapping) or _status(report) != "PASS":
+            return _manifest("source_metadata_apply", status="SKIPPED",
+                             artifacts={"musicxml": str(source)})
+        modules = _load_modules()
+        output = _workdir(cfg) / "score.metadata.musicxml"
+        result = modules["source_metadata"].apply_source_metadata_to_musicxml(source, output, dict(report))
+        if not output.is_file():
+            return _manifest("source_metadata_apply", status="FAIL", report=result,
+                             artifacts={"musicxml": str(output)})
+        report_path = _workdir(cfg) / _REPORT_NAME["source_metadata_apply"]
+        _write_json(report_path, result)
+        return _manifest("source_metadata_apply", status=_status(result), report=result,
+                         artifacts={"musicxml": str(output), "report": str(report_path)})
+
+    def chord_ocr(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        metadata = _dep(context, "source_metadata_apply")
+        omr_result = _dep(context, "omr")
+        source = _artifact(metadata, "musicxml")
+        if _is_musicxml(cfg, sources):
+            return _manifest("chord_ocr", status="SKIPPED", artifacts={"musicxml": str(source)})
+        prep = _dep(context, "source_preprocess")
+        modules = _load_modules()
+        work = _workdir(cfg)
+        output = work / "score.chords.musicxml"
+        report_path = work / _REPORT_NAME["chord_ocr"]
+        report = modules["chord_ocr"].recover_chords_from_source(
+            prep.get("artifacts", {}).get("lyric_source_paths") or [str(x) for x in sources],
+            _artifact(omr_result, "omr_json"), source, output, report_path,
+            selected_pdf_pages=prep.get("artifacts", {}).get("lyric_source_pdf_pages"),
+            language=str(cfg.get("language", "vie+eng")), dpi=int(cfg.get("dpi", 300)),
+        )
+        return _manifest("chord_ocr", status=_status(report), report=report,
+                         artifacts={"musicxml": str(output if output.is_file() else source),
+                                    "report": str(report_path)})
+
+    def typography_resolution(context: AgentContext) -> dict[str, Any]:
+        chord = _dep(context, "chord_ocr")
+        source = _artifact(chord, "musicxml")
+        modules = _load_modules()
+        output = _workdir(_config(context)) / "score.unicode_chords.musicxml"
+        report = modules["chord_ocr"].normalize_musicxml_chord_display(source, output)
+        if not output.is_file():
+            return _manifest("typography_resolution", status="FAIL", report=report,
+                             artifacts={"musicxml": str(output)})
+        report_path = _workdir(_config(context)) / _REPORT_NAME["typography_resolution"]
+        _write_json(report_path, report)
+        return _manifest("typography_resolution", status=_status(report), report=report,
+                         artifacts={"musicxml": str(output), "report": str(report_path)})
+
+    def layout(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        typography = _dep(context, "typography_resolution")
+        source = _artifact(typography, "musicxml")
+        options = dict(cfg.get("layout_options") or {})
+        if not options:
+            raise ValueError("scoreflow.layout_options must define the selected page and lyric typography profile.")
+        omr_result = _dep(context, "omr")
+        omr_json = omr_result.get("artifacts", {}).get("omr_json")
+        if _is_musicxml(cfg, _sources(cfg)):
+            omr_json = None
+        modules = _load_modules()
+        output = _workdir(cfg) / "score.layout.musicxml"
+        report = modules["scoreflow_layout_controller"].apply_unified_score_layout(
+            source, output, omr_json_path=omr_json, **options
+        )
+        if not output.is_file():
+            return _manifest("layout", status="FAIL", report=report,
+                             artifacts={"musicxml": str(output)})
+        report_path = _workdir(cfg) / _REPORT_NAME["layout"]
+        _write_json(report_path, report)
+        return _manifest("layout", status=_status(report), report=report,
+                         artifacts={"musicxml": str(output), "report": str(report_path)})
+
+    def musicxml_qa(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        layout_result = _dep(context, "layout")
+        source = _artifact(layout_result, "musicxml")
+        omr_result = _dep(context, "omr")
+        options = dict(cfg.get("qa_options") or {})
+        output = _workdir(cfg) / "score.qa.musicxml"
+        report_path = _workdir(cfg) / _REPORT_NAME["musicxml_qa"]
+        modules = _load_modules()
+        report = modules["musicxml_qa"].validate_and_repair_musicxml(
+            source, output, report_path,
+            allowed_partial_measures=cfg.get("partial_measures"),
+            section_start_measures=cfg.get("section_start_measures"),
+            auto_merge_split_measures=bool(cfg.get("auto_merge_split_measures", False)),
+            omr_json_path=omr_result.get("artifacts", {}).get("omr_json"),
+            **options,
+        )
+        if not output.is_file():
+            return _manifest("musicxml_qa", status="FAIL", report=report,
+                             artifacts={"report": str(report_path)})
+        return _manifest("musicxml_qa", status=_status(report), report=report,
+                         artifacts={"musicxml": str(output), "report": str(report_path)})
+
+    def musicxml_theory_qa(context: AgentContext) -> dict[str, Any]:
+        layout_result = _dep(context, "layout")
+        source = _artifact(layout_result, "musicxml")
+        modules = _load_modules()
+        report = modules["musicxml_theory_qa"].analyze_musicxml_theory(source)
+        report_path = _workdir(_config(context)) / _REPORT_NAME["musicxml_theory_qa"]
+        _write_json(report_path, report)
+        return _manifest("musicxml_theory_qa", status=_status(report), report=report,
+                         artifacts={"musicxml": str(source), "report": str(report_path)})
+
+    def render_pdf(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        qa = _dep(context, "musicxml_qa")
+        theory = _dep(context, "musicxml_theory_qa")
+        if _status(theory.get("report")) == "FAIL":
+            raise RuntimeError("Music theory QA failed; PDF rendering is blocked.")
+        source = _artifact(qa, "musicxml")
+        options = dict(cfg.get("render_options") or {})
+        if not options:
+            raise ValueError("scoreflow.render_options must define the PDF rendering profile.")
+        modules = _load_modules()
+        output = _workdir(cfg) / "score.final.pdf"
+        report_path = _workdir(cfg) / _REPORT_NAME["render_pdf"]
+        report = modules["scoreflow_direct_verovio"].render_musicxml_to_pdf(
+            source, output, report_path=report_path, **options
+        )
+        if not output.is_file():
+            return _manifest("render_pdf", status="FAIL", report=report,
+                             artifacts={"report": str(report_path)})
+        return _manifest("render_pdf", status=_status(report), report=report,
+                         artifacts={"pdf": str(output), "report": str(report_path)})
+
+    def pdf_visual_qa(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        render = _dep(context, "render_pdf")
+        qa = _dep(context, "musicxml_qa")
+        pdf = _artifact(render, "pdf")
+        musicxml = _artifact(qa, "musicxml")
+        modules = _load_modules()
+        lyric_tokens = modules["scoreflow_direct_verovio"]._musicxml_lyric_texts(musicxml)
+        chord_tokens = modules["pdf_visual_qa"].musicxml_chord_tokens(musicxml)
+        options = dict(cfg.get("pdf_qa_options") or {})
+        report = modules["pdf_visual_qa"].inspect_pdf_layout(
+            pdf, lyric_tokens=lyric_tokens, chord_tokens=chord_tokens, **options
+        )
+        report_path = _workdir(cfg) / _REPORT_NAME["pdf_visual_qa"]
+        _write_json(report_path, report)
+        return _manifest("pdf_visual_qa", status=_status(report), report=report,
+                         artifacts={"pdf": str(pdf), "report": str(report_path)})
+
+    def independent_validator(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        sources = _sources(cfg)
+        omr_result = _dep(context, "omr")
+        qa = _dep(context, "musicxml_qa")
+        theory = _dep(context, "musicxml_theory_qa")
+        pdfqa = _dep(context, "pdf_visual_qa")
+        final_xml = _artifact(qa, "musicxml")
+        final_pdf = _artifact(pdfqa, "pdf")
+        baseline = _artifact(omr_result, "musicxml")
+        # Compare pitched events only: the approved rest-reconciliation stage
+        # may remove unsupported boundary rests, but must not alter pitches or
+        # durations of sounding notes.
+        from lxml import etree
+
+        def pitched_signature(path: Path) -> list[tuple[str, str, str, str, str, str]]:
+            parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+            root = etree.parse(str(path), parser).getroot()
+            def local(node: Any) -> str:
+                return etree.QName(node).localname
+            def child(node: Any, name: str) -> Any:
+                return next((x for x in node if local(x) == name), None)
+            signature = []
+            for part in (x for x in root if local(x) == "part"):
+                for measure in (x for x in part if local(x) == "measure"):
+                    for note in (x for x in measure if local(x) == "note"):
+                        pitch = child(note, "pitch")
+                        if pitch is None:
+                            continue
+                        signature.append((
+                            child(pitch, "step").text or "",
+                            child(pitch, "alter").text if child(pitch, "alter") is not None else "0",
+                            child(pitch, "octave").text or "",
+                            child(note, "duration").text if child(note, "duration") is not None else "",
+                            child(note, "voice").text if child(note, "voice") is not None else "1",
+                            child(note, "staff").text if child(note, "staff") is not None else "1",
+                        ))
+            return signature
+
+        before = pitched_signature(baseline)
+        after = pitched_signature(final_xml)
+        issues = []
+        if before != after:
+            issues.append({
+                "code": "PITCHED_EVENT_SIGNATURE_CHANGED",
+                "baseline_count": len(before),
+                "final_count": len(after),
+                "first_difference": next(
+                    (i for i, pair in enumerate(zip(before, after)) if pair[0] != pair[1]),
+                    min(len(before), len(after)),
+                ),
+            })
+        if not final_pdf.is_file() or final_pdf.stat().st_size <= 0:
+            issues.append({"code": "PDF_MISSING_OR_EMPTY"})
+        for name, result in (("musicxml_qa", qa), ("musicxml_theory_qa", theory), ("pdf_visual_qa", pdfqa)):
+            if _status(result.get("report")) == "FAIL":
+                issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
+        report = {
+            "status": "FAIL" if issues else (
+                "REVIEW" if any(_status(x.get("report")) == "REVIEW"
+                                for x in (qa, theory, pdfqa)) else "PASS"
+            ),
+            "pitched_event_count_before": len(before),
+            "pitched_event_count_after": len(after),
+            "pitched_event_signature_preserved": before == after,
+            "pdf_bytes": final_pdf.stat().st_size if final_pdf.is_file() else 0,
+            "issues": issues,
+        }
+        report_path = _workdir(cfg) / _REPORT_NAME["independent_validator"]
+        _write_json(report_path, report)
+        return _manifest("independent_validator", status=report["status"], report=report,
+                         artifacts={"musicxml": str(final_xml), "pdf": str(final_pdf),
+                                    "report": str(report_path)})
+
+    return {
+        "source_metadata": source_metadata,
+        "source_preprocess": source_preprocess,
+        "omr": omr,
+        "lyrics_ocr": lyrics_ocr,
+        "omr_rest_reconciliation": omr_rest_reconciliation,
+        "section_lyric_normalization": section_lyric_normalization,
+        "source_metadata_apply": source_metadata_apply,
+        "chord_ocr": chord_ocr,
+        "typography_resolution": typography_resolution,
+        "layout": layout,
+        "musicxml_qa": musicxml_qa,
+        "musicxml_theory_qa": musicxml_theory_qa,
+        "render_pdf": render_pdf,
+        "pdf_visual_qa": pdf_visual_qa,
+        "independent_validator": independent_validator,
+    }
