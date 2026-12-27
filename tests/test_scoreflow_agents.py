@@ -259,8 +259,8 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertEqual(
             dependencies["independent_validator"],
             (
-                "omr", "omr_rest_reconciliation", "musicxml_qa",
-                "musicxml_theory_qa", "musicxml_integrity_qa",
+                "omr", "omr_rest_reconciliation", "typography_resolution",
+                "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa",
                 "render_pdf", "pdf_visual_qa",
             ),
         )
