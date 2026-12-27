@@ -99,7 +99,11 @@ class AgentOrchestrator:
         run_id = run_id or uuid.uuid4().hex
         started_at = datetime.now(timezone.utc).isoformat()
         base_inputs = deepcopy(dict(inputs or {}))
-        results: dict[str, AgentResult] = {}
+        # Persist a complete task roster from the start for the monitoring dashboard.
+        results: dict[str, AgentResult] = {
+            name: AgentResult(task_name=name, status=AgentStatus.PENDING)
+            for name in self.tasks
+        }
         pending = set(self.tasks)
 
         def persist() -> None:
@@ -107,8 +111,16 @@ class AgentOrchestrator:
                 return
             target = Path(checkpoint_path)
             target.parent.mkdir(parents=True, exist_ok=True)
+            statuses_now = {item.status for item in results.values()}
+            run_status = (
+                AgentStatus.FAIL if AgentStatus.FAIL in statuses_now or AgentStatus.BLOCKED in statuses_now
+                else AgentStatus.REVIEW if AgentStatus.REVIEW in statuses_now
+                else AgentStatus.RUNNING if AgentStatus.RUNNING in statuses_now or AgentStatus.PENDING in statuses_now
+                else AgentStatus.PASS
+            )
             payload = {
-                "run_id": run_id, "started_at": started_at,
+                "run_id": run_id, "status": run_status.value,
+                "started_at": started_at,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "tasks": {
                     name: {
@@ -131,6 +143,8 @@ class AgentOrchestrator:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
 
+        # Initial checkpoint records every task as PENDING.
+        persist()
         with ThreadPoolExecutor(max_workers=self.max_workers,
                                 thread_name_prefix="scoreflow-agent") as pool:
             while pending:
@@ -171,6 +185,8 @@ class AgentOrchestrator:
                         inputs=MappingProxyType(deepcopy(base_inputs)),
                         dependencies=MappingProxyType(dependency_outputs),
                     )
+                    results[name] = AgentResult(task_name=name, status=AgentStatus.RUNNING)
+                    persist()
                     futures[pool.submit(self._run_one, task, context)] = name
                     pending.remove(name)
                 for future in as_completed(futures):
@@ -184,6 +200,7 @@ class AgentOrchestrator:
             else AgentStatus.REVIEW if AgentStatus.REVIEW in statuses
             else AgentStatus.PASS
         )
+        persist()
         return PipelineResult(
             run_id=run_id, status=overall, results=results,
             started_at=started_at, finished_at=datetime.now(timezone.utc).isoformat(),

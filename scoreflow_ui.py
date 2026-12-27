@@ -40,6 +40,7 @@ from scoreflow_spacing_optimizer import normalize_section_lyric_numbers  # noqa:
 from musicxml_theory_qa import analyze_musicxml_theory  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
+from scoreflow_agents.monitoring import render_agent_dashboard  # noqa: E402
 
 def _target_systems_per_page(
     profile: str,
@@ -263,6 +264,10 @@ if PROCESS_LOG_KEY not in st.session_state:
 st.title("🎼 ScoreFlow – Sheet Music Studio")
 st.caption("Cloud edition · PDF/ảnh → Score Reader OMR → MusicXML → Verovio → PDF vector")
 st.caption(f"Giới hạn Cloud mặc định: {MAX_UPLOAD_BYTES // (1024 * 1024)} MB tổng upload/lượt · tối đa {MAX_OMR_PAGES} trang OMR mỗi lượt.")
+render_agent_dashboard(
+    st,
+    os.environ.get("SCOREFLOW_AGENT_CHECKPOINT", str(ROOT / ".scoreflow_runs" / "latest.json")),
+)
 
 with st.sidebar:
     st.header("1. Định dạng đầu ra")

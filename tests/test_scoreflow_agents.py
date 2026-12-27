@@ -67,6 +67,32 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertEqual(result.status, AgentStatus.REVIEW)
         self.assertEqual(result.results["followup"].status, AgentStatus.PASS)
 
+    def test_checkpoint_exposes_running_state_then_final_status(self):
+        entered = threading.Event()
+        release = threading.Event()
+        def wait_worker(_context):
+            entered.set()
+            release.wait(timeout=2)
+            return {"status": "PASS"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "live.json"
+            holder = {}
+            thread = threading.Thread(
+                target=lambda: holder.setdefault(
+                    "result",
+                    AgentOrchestrator([TaskSpec("live", wait_worker)]).run(checkpoint_path=path),
+                )
+            )
+            thread.start()
+            self.assertTrue(entered.wait(timeout=2))
+            running = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(running["tasks"]["live"]["status"], "RUNNING")
+            release.set()
+            thread.join(timeout=2)
+            final = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(final["tasks"]["live"]["status"], "PASS")
+            self.assertEqual(final["status"], "PASS")
+
     def test_checkpoint_is_valid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
