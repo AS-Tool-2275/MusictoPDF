@@ -3,7 +3,10 @@ import unittest
 from pathlib import Path
 
 from scoreflow_agents import AgentContext
-from scoreflow_agents.adapters import build_runtime_handlers, _musicxml_integrity_report
+from scoreflow_agents.adapters import (
+    build_runtime_handlers, _musicxml_integrity_report,
+    _resolve_confirmed_musicxml_baseline,
+)
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
 
@@ -86,6 +89,62 @@ class RuntimeAdapterTests(unittest.TestCase):
             denied = _musicxml_integrity_report(source, candidate)
         self.assertEqual(allowed["status"], "PASS")
         self.assertEqual(denied["status"], "FAIL")
+
+
+    def test_unconfirmed_image_source_requires_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "scan.pdf"
+            source.touch()
+            omr = Path(directory) / "score.omr.musicxml"
+            omr.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {"input_kind": "pdf"}, [source], omr
+            )
+        self.assertEqual(path, omr)
+        self.assertFalse(confirmed)
+        self.assertEqual(method, "unconfirmed_omr_provisional_baseline")
+
+    def test_uploaded_musicxml_is_confirmed_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "score.musicxml"
+            source.write_text("<score-partwise/>", encoding="utf-8")
+            provisional = Path(directory) / "score.omr.musicxml"
+            provisional.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {}, [source], provisional
+            )
+        self.assertEqual(path, source)
+        self.assertTrue(confirmed)
+        self.assertEqual(method, "uploaded_musicxml_source")
+
+    def test_explicit_confirmed_musicxml_reference_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "scan.pdf"
+            source.touch()
+            reference = Path(directory) / "approved.musicxml"
+            reference.write_text("<score-partwise/>", encoding="utf-8")
+            provisional = Path(directory) / "score.omr.musicxml"
+            provisional.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {"confirmed_source_musicxml_path": str(reference)}, [source], provisional
+            )
+        self.assertEqual(path, reference)
+        self.assertTrue(confirmed)
+        self.assertEqual(method, "explicit_confirmed_musicxml_reference")
+
+    def test_user_attestation_confirms_omr_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "scan.pdf"
+            source.touch()
+            omr = Path(directory) / "score.omr.musicxml"
+            omr.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {"source_music_content_confirmed": True}, [source], omr
+            )
+        self.assertEqual(path, omr)
+        self.assertTrue(confirmed)
+        self.assertEqual(method, "user_attested_omr_recognition")
+
 
     def test_factory_does_not_require_omr_until_an_omr_stage_runs(self):
         handlers = build_runtime_handlers(omr_runner=None)

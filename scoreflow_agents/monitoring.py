@@ -35,6 +35,7 @@ STATUS_LABELS = {
     "PENDING": "Waiting",
     "RUNNING": "Running",
     "PASS": "Pass",
+    "SKIPPED": "Skipped",
     "REVIEW": "Review",
     "FAIL": "Fail",
     "BLOCKED": "Blocked",

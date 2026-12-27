@@ -21,7 +21,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
             time.sleep(0.04)
             with lock:
                 active -= 1
-            return {"stage": context.task_name}
+            return {"stage": context.task_name, "status": "PASS"}
         tasks = [
             TaskSpec("source", worker), TaskSpec("lyrics", worker, ("source",)),
             TaskSpec("chords", worker, ("source",)),
@@ -61,7 +61,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
     def test_review_is_nonfatal_but_visible(self):
         tasks = [
             TaskSpec("inspect", lambda _ctx: {"status": "REVIEW", "issues": ["uncertain"]}),
-            TaskSpec("followup", lambda ctx: {"seen": ctx.dependencies["inspect"]["issues"]},
+            TaskSpec("followup", lambda ctx: {"seen": ctx.dependencies["inspect"]["issues"], "status": "PASS"},
                      ("inspect",)),
         ]
         result = AgentOrchestrator(tasks).run()
@@ -112,7 +112,37 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         result = AgentOrchestrator([
             TaskSpec("skip", lambda _ctx: {"status": "SKIPPED"})
         ]).run()
-        self.assertEqual(result.results["skip"].status, AgentStatus.PASS)
+        self.assertEqual(result.results["skip"].status, AgentStatus.SKIPPED)
+        tasks = [
+            TaskSpec("skip", lambda _ctx: {"status": "SKIPPED"}),
+            TaskSpec("next", lambda ctx: {
+                "status": "PASS", "dependency_status": ctx.dependencies["skip"]["status"]
+            }, ("skip",)),
+        ]
+        result = AgentOrchestrator(tasks).run()
+        self.assertEqual(result.results["skip"].status, AgentStatus.SKIPPED)
+        self.assertEqual(result.results["next"].output["dependency_status"], "SKIPPED")
+
+
+    def test_missing_status_is_review_not_false_pass(self):
+        result = AgentOrchestrator([
+            TaskSpec("unspecified", lambda _ctx: {"artifact": "output.xml"})
+        ]).run()
+        self.assertEqual(result.results["unspecified"].status, AgentStatus.REVIEW)
+        self.assertEqual(result.status, AgentStatus.REVIEW)
+
+    def test_handler_exception_never_invokes_content_repair_hook(self):
+        repair_calls = []
+        def broken(_context):
+            raise RuntimeError("renderer installation missing")
+        task = TaskSpec(
+            "render", broken,
+            repair_handler=lambda _ctx, _finding: repair_calls.append("called") or {"status": "PASS"},
+            max_repair_attempts=1,
+        )
+        result = AgentOrchestrator([task]).run()
+        self.assertEqual(result.results["render"].status, AgentStatus.FAIL)
+        self.assertEqual(repair_calls, [])
 
     def test_checkpoint_exposes_running_state_then_final_status(self):
         entered = threading.Event()

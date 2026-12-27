@@ -85,7 +85,8 @@ progress_callback, source_meter, source_key_fifths)`.
 
 - Mỗi writer tạo artifact mới; không sửa đè MusicXML đầu vào của stage.
 - Manifest trả về đường dẫn artifact và report để stage phụ thuộc dùng đúng file.
-- Stage không áp dụng cho loại đầu vào trả `SKIPPED`; trạng thái này không chặn pipeline.
+- Stage không áp dụng cho loại đầu vào trả `SKIPPED`; trạng thái này không chặn pipeline và vẫn hiển thị riêng.
+- Handler thiếu `status` chuyển REVIEW, không mặc định PASS; exception hạ tầng không kích hoạt content repair.
 - REVIEW có thể đi tiếp để chẩn đoán/preview nhưng phải giữ REVIEW ở kết quả cuối;
   không được coi là PASS/release-ready.
 - FAIL chặn các stage phụ thuộc; nhánh độc lập không liên quan vẫn hoàn tất.
@@ -94,7 +95,7 @@ progress_callback, source_meter, source_key_fifths)`.
 ## Acceptance contract đã xác nhận
 
 - Output 16:9 landscape (16 x 9 inch; 406.4 x 228.6 mm) cho màn hình TV.
-- Pitch và duration bảo toàn 100% so với nguồn được xác nhận.
+- Pitch và duration được so sánh 100% với nguồn đã xác nhận; với ảnh/PDF, OMR là baseline tạm cho đến khi người dùng xác nhận hoặc cung cấp MusicXML chuẩn.
 - Có thể đổi vị trí hình học nhưng không được đổi giá trị nốt.
 - Không tự thêm note/rest để làm đủ nhịp; không tự xóa sự kiện âm nhạc không có bằng chứng.
 - Tie, slur, accidental, repeat, pickup và measure boundary phải được bảo toàn.
@@ -131,8 +132,8 @@ bằng chứng và xác nhận.
    coordinator. Không xóa legacy path trước khi DAG được nối, backtest và đối
    chiếu output thật để tránh làm hỏng production.
 7. DAG runtime/dashboard chưa chứng minh end-to-end: vẫn cần nối vào process
-   button, truyền đúng lựa chọn UI, đồng bộ 16:9 cho Layout/Renderer, rồi chạy
-   backtest trên bộ PDF/ảnh/MusicXML đại diện và so sánh PDF thật.
+   button, truyền lựa chọn UI và cờ xác nhận nguồn; PDF QA đã khóa khổ 16:9
+   và cảnh báo trang quá rỗng, nhưng vẫn cần backtest trên bộ source đại diện.
 
 ## Giới hạn còn lại
 
@@ -140,7 +141,8 @@ bằng chứng và xác nhận.
 - REVIEW vẫn cho phép các bước sau chạy để tạo preview/diagnostic, nhưng kết quả
   cuối không được đánh dấu release-ready.
 - Chưa có backtest end-to-end được xác nhận trên bộ source đại diện.
-- Tỷ lệ trang 16:9 phải được kiểm tra ở tầng PDF QA trước khi bật DAG production.
+- PDF QA xác nhận khổ 16:9 landscape (406.4 × 228.6 mm, dung sai 0.5 mm) và cảnh báo REVIEW khi trang có từ hai hệ khuông trở lên nhưng độ phủ chiều dọc dưới 28%; ngưỡng cần hiệu chỉnh qua backtest.
+- Với ảnh/PDF, nếu chưa có MusicXML nguồn được xác nhận hoặc người dùng chưa xác nhận OMR baseline, Independent Validator không được PASS.
 - Bounded post-render auto-correction loop chưa triển khai; lỗi geometry hiện
   phải REVIEW/block thay vì tuyên bố tự sửa xong.
 

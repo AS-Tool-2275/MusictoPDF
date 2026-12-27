@@ -75,7 +75,7 @@ def _is_musicxml(config: Mapping[str, Any], sources: list[Path]) -> bool:
     return suffix in {".musicxml", ".xml"}
 
 
-def _status(report: Any, default: str = "PASS") -> str:
+def _status(report: Any, default: str = "REVIEW") -> str:
     if isinstance(report, Mapping):
         return str(report.get("status", default)).upper()
     return default
@@ -203,6 +203,24 @@ def _musicxml_integrity_report(source_path: str | Path, candidate_path: str | Pa
         "permitted_differences":["direct note-level <type>/<dot> when duration is unchanged",
             "implicit/non-controlling=yes only for user-declared partial measures"],
     }
+
+
+
+def _resolve_confirmed_musicxml_baseline(
+    config: Mapping[str, Any], sources: list[Path], omr_baseline: Path,
+) -> tuple[Path, bool, str]:
+    """Resolve a confirmed pitch/duration baseline without inferring correctness."""
+    explicit = config.get("confirmed_source_musicxml_path")
+    if explicit:
+        path = Path(str(explicit)).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"Confirmed source MusicXML does not exist: {path}")
+        return path, True, "explicit_confirmed_musicxml_reference"
+    if _is_musicxml(config, sources):
+        return sources[0], True, "uploaded_musicxml_source"
+    if config.get("source_music_content_confirmed") is True:
+        return omr_baseline, True, "user_attested_omr_recognition"
+    return omr_baseline, False, "unconfirmed_omr_provisional_baseline"
 
 
 def _load_modules() -> dict[str, Any]:
@@ -634,7 +652,10 @@ def build_runtime_handlers(
         pdfqa = _dep(context, "pdf_visual_qa")
         final_xml = _artifact(qa, "musicxml")
         final_pdf = _artifact(pdfqa, "pdf")
-        baseline = _artifact(omr_result, "musicxml")
+        omr_baseline = _artifact(omr_result, "musicxml")
+        baseline, source_confirmed, confirmation_method = _resolve_confirmed_musicxml_baseline(
+            cfg, sources, omr_baseline
+        )
         # Compare pitched events only: the approved rest-reconciliation stage
         # may remove unsupported boundary rests, but must not alter pitches or
         # durations of sounding notes.
@@ -667,6 +688,15 @@ def build_runtime_handlers(
         before = pitched_signature(baseline)
         after = pitched_signature(final_xml)
         issues = []
+        review_items = []
+        if not source_confirmed:
+            review_items.append({
+                "code": "SOURCE_MUSIC_CONTENT_NOT_CONFIRMED",
+                "message": (
+                    "Pitch/duration match only the provisional OMR baseline. "
+                    "A human-confirmed MusicXML source or explicit attestation is required for PASS."
+                ),
+            })
         if before != after:
             issues.append({
                 "code": "PITCHED_EVENT_SIGNATURE_CHANGED",
@@ -685,16 +715,23 @@ def build_runtime_handlers(
         ):
             if _status(result.get("report")) == "FAIL":
                 issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
+        upstream_review = any(
+            _status(x.get("report")) == "REVIEW"
+            for x in (qa, theory, integrity, pdfqa)
+        )
         report = {
             "status": "FAIL" if issues else (
-                "REVIEW" if any(_status(x.get("report")) == "REVIEW"
-                                for x in (qa, theory, integrity, pdfqa)) else "PASS"
+                "REVIEW" if review_items or upstream_review else "PASS"
             ),
+            "source_content_confirmed": source_confirmed,
+            "source_confirmation_method": confirmation_method,
+            "pitch_duration_baseline": str(baseline),
             "pitched_event_count_before": len(before),
             "pitched_event_count_after": len(after),
             "pitched_event_signature_preserved": before == after,
             "pdf_bytes": final_pdf.stat().st_size if final_pdf.is_file() else 0,
             "issues": issues,
+            "review_items": review_items,
         }
         report_path = _workdir(cfg) / _REPORT_NAME["independent_validator"]
         _write_json(report_path, report)

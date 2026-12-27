@@ -9,6 +9,7 @@ class AgentStatus(str, Enum):
     PENDING = "PENDING"
     RUNNING = "RUNNING"
     PASS = "PASS"
+    SKIPPED = "SKIPPED"
     REVIEW = "REVIEW"
     FAIL = "FAIL"
     BLOCKED = "BLOCKED"

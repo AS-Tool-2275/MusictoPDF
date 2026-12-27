@@ -76,12 +76,14 @@ class AgentOrchestrator:
 
     @staticmethod
     def _normalize_status(output: Any) -> AgentStatus:
-        """Unknown explicit statuses are REVIEW, never silently accepted as PASS."""
+        """Only explicit PASS is accepted; absent/unknown status requires review."""
         if not isinstance(output, Mapping) or "status" not in output:
-            return AgentStatus.PASS
+            return AgentStatus.REVIEW
         raw = str(output.get("status", "")).strip().upper()
-        if raw in {"PASS", "SKIPPED"}:
+        if raw == "PASS":
             return AgentStatus.PASS
+        if raw == "SKIPPED":
+            return AgentStatus.SKIPPED
         if raw == "REVIEW":
             return AgentStatus.REVIEW
         if raw in {"FAIL", "BLOCKED", "ERROR"}:
@@ -101,8 +103,10 @@ class AgentOrchestrator:
             except Exception as exc:
                 result.finish(AgentStatus.FAIL, error=f"{type(exc).__name__}: {exc}",
                               duration_ms=round((perf_counter() - started) * 1000, 3))
+                # Runtime/infrastructure exceptions are not QA findings.
+                break
 
-            if result.status == AgentStatus.PASS or task.repair_handler is None:
+            if result.status in {AgentStatus.PASS, AgentStatus.SKIPPED} or task.repair_handler is None:
                 break
             if attempt >= task.max_repair_attempts:
                 break
@@ -202,8 +206,9 @@ class AgentOrchestrator:
                     persist()
                 ready = [
                     name for name in pending
-                    if all(results[dep].status in {AgentStatus.PASS, AgentStatus.REVIEW}
-                           for dep in self.tasks[name].depends_on)
+                    if all(results[dep].status in {
+                        AgentStatus.PASS, AgentStatus.SKIPPED, AgentStatus.REVIEW
+                    } for dep in self.tasks[name].depends_on)
                 ]
                 if not ready:
                     if pending:
