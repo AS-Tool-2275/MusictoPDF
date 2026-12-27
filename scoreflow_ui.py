@@ -32,7 +32,7 @@ from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
 from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
 from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
 from chord_ocr import recover_chords_from_source, normalize_musicxml_chord_display  # noqa: E402
-from pdf_visual_qa import inspect_pdf_layout, musicxml_chord_tokens  # noqa: E402
+from pdf_visual_qa import TARGET_PAGE_SIZE_MM, inspect_pdf_layout, musicxml_chord_tokens  # noqa: E402
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_unbacked_omr_rests  # noqa: E402
 from scoreflow_layout_controller import apply_unified_score_layout  # noqa: E402
@@ -40,6 +40,7 @@ from scoreflow_spacing_optimizer import normalize_section_lyric_numbers  # noqa:
 from musicxml_theory_qa import analyze_musicxml_theory  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
+from scoreflow_agents.monitoring import render_agent_dashboard  # noqa: E402
 
 def _target_systems_per_page(
     profile: str,
@@ -263,6 +264,10 @@ if PROCESS_LOG_KEY not in st.session_state:
 st.title("🎼 ScoreFlow – Sheet Music Studio")
 st.caption("Cloud edition · PDF/ảnh → Score Reader OMR → MusicXML → Verovio → PDF vector")
 st.caption(f"Giới hạn Cloud mặc định: {MAX_UPLOAD_BYTES // (1024 * 1024)} MB tổng upload/lượt · tối đa {MAX_OMR_PAGES} trang OMR mỗi lượt.")
+render_agent_dashboard(
+    st,
+    os.environ.get("SCOREFLOW_AGENT_CHECKPOINT", str(ROOT / ".scoreflow_runs" / "latest.json")),
+)
 
 with st.sidebar:
     st.header("1. Định dạng đầu ra")
@@ -1260,6 +1265,7 @@ if run and uploaded:
                                     expected_systems_per_page=expected_distribution,
                                     lyric_tokens=lyric_inventory,
                                     chord_tokens=musicxml_chord_tokens(source_for_render),
+                                    expected_page_size_mm=TARGET_PAGE_SIZE_MM,
                                 )
                                 st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
                                 st.json({
@@ -1290,6 +1296,10 @@ if run and uploaded:
                                         report_data = {}
 
                                 release_blockers = []
+                                if pdf_visual_report.get("page_size_mismatches"):
+                                    release_blockers.append("PDF có trang sai khổ 16:9 (406,4 × 228,6 mm).")
+                                if pdf_visual_report.get("underfilled_pages"):
+                                    release_blockers.append("Có trang quá rỗng: các khuông đang tập trung vào một vùng nhỏ của trang.")
                                 if theory_report is None or theory_report.get("status") != "PASS":
                                     release_blockers.append("Music Theory Preflight chưa xác nhận được clef/key/meter cho các khuông.")
                                 if pdf_visual_report.get("lyric_chord_clearance_issue_count", 0):
