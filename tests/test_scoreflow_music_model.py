@@ -1,3 +1,5 @@
+import unittest
+
 from scoreflow_music_model import parse_musicxml
 
 
@@ -11,66 +13,59 @@ def _score(body, extra=""):
     </score-partwise>"""
 
 
-def test_parses_note_rhythm_pitch_lyrics_beams_and_ties_without_losing_xml():
-    xml = _score("""
-      <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
-        <duration>1</duration><voice>1</voice><staff>1</staff><type>16th</type>
-        <beam number="1">begin</beam><beam number="2">begin</beam>
-        <tie type="start"/><lyric number="1"><syllabic>begin</syllabic><text>Ánh</text></lyric>
-      </note>""")
-    score = parse_musicxml(xml)
-    note = score.parts[0].measures[0].events[0].note
-    assert score.title == "Test hymn"
-    assert score.composer == "Composer"
-    assert score.parts[0].name == "Voice"
-    assert note.pitch.step == "C" and note.pitch.alter == "1" and note.pitch.octave == 4
-    assert note.duration == "1" and note.note_type == "16th"
-    assert note.beams == (("1", "begin"), ("2", "begin"))
-    assert note.ties == ("start",)
-    assert note.lyrics[0].text == "Ánh"
-    assert "<pitch>" in note.source_xml
+class TestScoreFlowMusicModel(unittest.TestCase):
+    def test_parses_note_rhythm_pitch_lyrics_beams_and_ties(self):
+        xml = _score("""
+          <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+            <duration>1</duration><voice>1</voice><staff>1</staff><type>16th</type>
+            <beam number="1">begin</beam><beam number="2">begin</beam>
+            <tie type="start"/><lyric number="1"><syllabic>begin</syllabic><text>Ánh</text></lyric>
+          </note>""")
+        score = parse_musicxml(xml)
+        note = score.parts[0].measures[0].events[0].note
+        self.assertEqual(score.title, "Test hymn")
+        self.assertEqual(score.composer, "Composer")
+        self.assertEqual(score.parts[0].name, "Voice")
+        self.assertEqual((note.pitch.step, note.pitch.alter, note.pitch.octave), ("C", "1", 4))
+        self.assertEqual((note.duration, note.note_type), ("1", "16th"))
+        self.assertEqual(note.beams, (("1", "begin"), ("2", "begin")))
+        self.assertEqual(note.ties, ("start",))
+        self.assertEqual(note.lyrics[0].text, "Ánh")
+        self.assertIn("<pitch>", note.source_xml)
+
+    def test_preserves_rests_chord_members_and_unknown_ordered_children(self):
+        score = parse_musicxml(_score("""
+          <note><rest/><duration>2</duration><voice>1</voice><type>quarter</type></note>
+          <note><chord/><pitch><step>E</step><octave>4</octave></pitch>
+            <duration>2</duration><voice>1</voice><type>quarter</type></note>
+          <direction><direction-type><words>rit.</words></direction-type></direction>
+        """))
+        events = score.parts[0].measures[0].events
+        self.assertEqual([event.kind for event in events], ["note", "note", "direction"])
+        self.assertTrue(events[0].note.is_rest)
+        self.assertTrue(events[1].note.chord_member)
+        self.assertIn("rit.", events[2].source_xml)
+
+    def test_parses_harmony_root_and_bass(self):
+        score = parse_musicxml(_score("""
+          <harmony><root><root-step>C</root-step><root-alter>1</root-alter></root>
+            <kind>major</kind><bass><bass-step>G</bass-step></bass></harmony>
+        """))
+        harmony = score.parts[0].measures[0].events[0].harmony
+        self.assertEqual(harmony.root_step, "C")
+        self.assertEqual(harmony.root_alter, "1")
+        self.assertEqual(harmony.kind, "major")
+        self.assertEqual(harmony.bass_step, "G")
+
+    def test_rejects_timewise_instead_of_silently_misreading_it(self):
+        with self.assertRaisesRegex(ValueError, "score-partwise"):
+            parse_musicxml("<score-timewise/>")
+
+    def test_rejects_malformed_pitch_instead_of_guessing_octave(self):
+        xml = _score("<note><pitch><step>C</step></pitch><duration>1</duration></note>")
+        with self.assertRaisesRegex(ValueError, "step and octave"):
+            parse_musicxml(xml)
 
 
-def test_preserves_rests_chord_members_and_unknown_ordered_measure_children():
-    score = parse_musicxml(_score("""
-      <note><rest/><duration>2</duration><voice>1</voice><type>quarter</type></note>
-      <note><chord/><pitch><step>E</step><octave>4</octave></pitch>
-        <duration>2</duration><voice>1</voice><type>quarter</type></note>
-      <direction><direction-type><words>rit.</words></direction-type></direction>
-    """))
-    events = score.parts[0].measures[0].events
-    assert [event.kind for event in events] == ["note", "note", "direction"]
-    assert events[0].note.is_rest is True
-    assert events[1].note.chord_member is True
-    assert "rit." in events[2].source_xml
-
-
-def test_parses_harmony_root_and_bass():
-    score = parse_musicxml(_score("""
-      <harmony><root><root-step>C</root-step><root-alter>1</root-alter></root>
-        <kind>major</kind><bass><bass-step>G</bass-step></bass></harmony>
-    """))
-    harmony = score.parts[0].measures[0].events[0].harmony
-    assert harmony.root_step == "C"
-    assert harmony.root_alter == "1"
-    assert harmony.kind == "major"
-    assert harmony.bass_step == "G"
-
-
-def test_rejects_timewise_instead_of_silently_misreading_it():
-    try:
-        parse_musicxml("<score-timewise/>")
-    except ValueError as exc:
-        assert "score-partwise" in str(exc)
-    else:
-        raise AssertionError("score-timewise must be rejected explicitly")
-
-
-def test_rejects_malformed_pitch_instead_of_guessing_octave():
-    xml = _score("<note><pitch><step>C</step></pitch><duration>1</duration></note>")
-    try:
-        parse_musicxml(xml)
-    except ValueError as exc:
-        assert "step and octave" in str(exc)
-    else:
-        raise AssertionError("incomplete pitch must not be accepted")
+if __name__ == "__main__":
+    unittest.main()
