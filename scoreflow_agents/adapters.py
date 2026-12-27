@@ -470,6 +470,40 @@ def build_runtime_handlers(
         options = dict(cfg.get("pdf_qa_options") or {})
         options.pop("lyric_tokens", None)
         options.pop("chord_tokens", None)
+        layout_result = _dep(context, "layout")
+        layout_report = layout_result.get("report") or {}
+        expected_system_count = (
+            layout_report.get("system_count")
+            or layout_report.get("source_system_count")
+            if isinstance(layout_report, Mapping) else None
+        )
+        expected_distribution = (
+            layout_report.get("systems_per_page_actual")
+            if isinstance(layout_report, Mapping) else None
+        )
+        if not expected_system_count:
+            prep = context.dependencies.get("source_preprocess", {})
+            prep_report = prep.get("report", {}) if isinstance(prep, Mapping) else {}
+            pages = prep_report.get("pages", []) if isinstance(prep_report, Mapping) else []
+            counts = [
+                int(page.get("staff_systems", 0))
+                for page in pages
+                if isinstance(page, Mapping) and page.get("status") != "SKIPPED"
+            ]
+            expected_system_count = sum(counts) or None
+        if expected_system_count and not expected_distribution:
+            systems_per_page = max(
+                1, int((cfg.get("layout_options") or {}).get("systems_per_page", 4))
+            )
+            page_count = max(1, (
+                int(expected_system_count) + systems_per_page - 1
+            ) // systems_per_page)
+            base, extra = divmod(int(expected_system_count), page_count)
+            expected_distribution = [
+                base + (1 if index < extra else 0) for index in range(page_count)
+            ]
+        options.setdefault("expected_system_count", expected_system_count)
+        options.setdefault("expected_systems_per_page", expected_distribution)
         report = modules["pdf_visual_qa"].inspect_pdf_layout(
             pdf, lyric_tokens=lyric_tokens, chord_tokens=chord_tokens, **options
         )
