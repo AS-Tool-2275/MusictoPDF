@@ -6,7 +6,7 @@ from scoreflow_agents import AgentContext
 from scoreflow_agents.adapters import (
     build_runtime_handlers, _musicxml_integrity_report,
     _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
-    _protected_music_event_signature,
+    _protected_music_event_signature, _engraving_annotation_signature,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -181,6 +181,44 @@ class RuntimeAdapterTests(unittest.TestCase):
                     baseline,
                     changed,
                 )
+
+    def test_engraving_annotations_ignore_layout_coordinates_but_preserve_source_meaning(self):
+        source_xml = """<score-partwise version="4.0"><part-list>
+          <score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+        <part id="P1"><measure number="1">
+          <direction placement="above"><direction-type>
+            <words default-x="10" font-size="11">Allegro</words>
+            <dynamics><f/></dynamics>
+          </direction-type><offset>0</offset><sound tempo="120"/></direction>
+          <harmony default-y="12"><root><root-step>C</root-step></root>
+            <kind text="C">major</kind></harmony>
+          <figured-bass><figure><figure-number>6</figure-number></figure></figured-bass>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            baseline = _engraving_annotation_signature(source)
+
+            # Engraving may move/re-style text and chords, but must retain their
+            # words, tempo, dynamics, root, quality and figured-bass semantics.
+            moved = source_xml.replace('default-x="10"', 'default-x="30"').replace(
+                'font-size="11"', 'font-size="14"'
+            ).replace('default-y="12"', 'default-y="-8"')
+            candidate.write_text(moved, encoding="utf-8")
+            self.assertEqual(_engraving_annotation_signature(candidate), baseline)
+
+            mutations = (
+                source_xml.replace("Allegro", "Adagio"),
+                source_xml.replace('tempo="120"', 'tempo="100"'),
+                source_xml.replace("<root-step>C</root-step>", "<root-step>D</root-step>"),
+                source_xml.replace("<kind text=" + '"C"' + ">major</kind>",
+                                   "<kind text=" + '"Cm"' + ">minor</kind>"),
+                source_xml.replace("<figure-number>6</figure-number>", "<figure-number>5</figure-number>"),
+            )
+            for changed in mutations:
+                candidate.write_text(changed, encoding="utf-8")
+                self.assertNotEqual(_engraving_annotation_signature(candidate), baseline, changed)
 
     def test_unconfirmed_image_source_requires_review(self):
         with tempfile.TemporaryDirectory() as directory:
