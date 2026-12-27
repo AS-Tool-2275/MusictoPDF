@@ -12,6 +12,7 @@ import sys
 import tempfile
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from uuid import uuid4
 
 import streamlit as st
 from pypdf import PdfReader
@@ -110,6 +111,25 @@ MAX_UPLOAD_BYTES = int(os.environ.get("SCOREFLOW_MAX_UPLOAD_MB", "50")) * 1024 *
 # after normal widget interactions, while TemporaryDirectory is cleaned up.
 DOWNLOADS_KEY = "scoreflow_download_files"
 PROCESS_LOG_KEY = "scoreflow_process_log"
+CHECKPOINT_SESSION_KEY = "scoreflow_agent_checkpoint_session_id"
+
+
+def _scoreflow_checkpoint_path() -> str:
+    """Return a per-browser-session checkpoint path to prevent cross-user overwrites."""
+    session_id = st.session_state.get(CHECKPOINT_SESSION_KEY)
+    if not session_id:
+        session_id = uuid4().hex
+        st.session_state[CHECKPOINT_SESSION_KEY] = session_id
+    configured = os.environ.get("SCOREFLOW_AGENT_CHECKPOINT")
+    if configured:
+        configured_path = Path(configured)
+        if "{session_id}" in str(configured):
+            return str(configured).replace("{session_id}", session_id)
+        suffix = configured_path.suffix or ".json"
+        return str(configured_path.with_name(
+            f"{configured_path.stem}-{session_id}{suffix}"
+        ))
+    return str(ROOT / ".scoreflow_runs" / f"session-{session_id}.json")
 
 
 def _store_download(files: list[dict], label: str, path: Path, mime: str) -> None:
@@ -264,10 +284,7 @@ if PROCESS_LOG_KEY not in st.session_state:
 st.title("🎼 ScoreFlow – Sheet Music Studio")
 st.caption("Cloud edition · PDF/ảnh → Score Reader OMR → MusicXML → Verovio → PDF vector")
 st.caption(f"Giới hạn Cloud mặc định: {MAX_UPLOAD_BYTES // (1024 * 1024)} MB tổng upload/lượt · tối đa {MAX_OMR_PAGES} trang OMR mỗi lượt.")
-render_agent_dashboard(
-    st,
-    os.environ.get("SCOREFLOW_AGENT_CHECKPOINT", str(ROOT / ".scoreflow_runs" / "latest.json")),
-)
+render_agent_dashboard(st, _scoreflow_checkpoint_path())
 
 with st.sidebar:
     st.header("0. Processing engine")
@@ -662,10 +679,7 @@ if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
             from scoreflow_agents import build_runtime_handlers, build_scoreflow_orchestrator
             handlers = build_runtime_handlers(omr_runner=_recognize_with_source_notation)
             orchestrator = build_scoreflow_orchestrator(handlers, max_workers=4)
-            checkpoint_path = os.environ.get(
-                "SCOREFLOW_AGENT_CHECKPOINT",
-                str(ROOT / ".scoreflow_runs" / "latest.json"),
-            )
+            checkpoint_path = _scoreflow_checkpoint_path()
             result = orchestrator.run(
                 inputs={"scoreflow": config},
                 checkpoint_path=checkpoint_path,
