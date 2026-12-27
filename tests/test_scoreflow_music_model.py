@@ -94,5 +94,57 @@ class TestScoreFlowMusicModel(unittest.TestCase):
             parse_musicxml(xml)
 
 
+    def test_parses_key_time_and_clef_attributes_without_losing_source(self):
+        score = parse_musicxml(_score("""
+          <attributes>
+            <divisions>4</divisions>
+            <key><fifths>-2</fifths><mode>minor</mode></key>
+            <time symbol="common"><beats>3</beats><beats>2</beats>
+              <beat-type>8</beat-type><beat-type>8</beat-type></time>
+            <staves>2</staves>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line><clef-octave-change>-1</clef-octave-change></clef>
+          </attributes>
+        """))
+        event = score.parts[0].measures[0].events[0]
+        attrs = event.attributes
+        self.assertEqual(attrs.divisions, "4")
+        self.assertEqual((attrs.keys[0].fifths, attrs.keys[0].mode), ("-2", "minor"))
+        self.assertEqual(attrs.times[0].beats, ("3", "2"))
+        self.assertEqual(attrs.times[0].beat_types, ("8", "8"))
+        self.assertEqual(attrs.times[0].symbol, "common")
+        self.assertEqual((attrs.clefs[0].sign, attrs.clefs[0].line), ("G", "2"))
+        self.assertEqual(attrs.clefs[1].octave_change, "-1")
+        self.assertIn("<attributes>", attrs.source_xml)
+
+    def test_parses_direction_words_dynamics_tempo_and_offset(self):
+        score = parse_musicxml(_score("""
+          <direction placement="above">
+            <direction-type><words>dolce</words><dynamics><p/><dim/></dynamics></direction-type>
+            <offset>2</offset><sound tempo="72"/>
+          </direction>
+        """))
+        direction = score.parts[0].measures[0].events[0].direction
+        self.assertEqual(direction.words, ("dolce",))
+        self.assertEqual(direction.dynamics, ("p", "dim"))
+        self.assertEqual(direction.tempo, "72")
+        self.assertEqual(direction.offset, "2")
+        self.assertEqual(direction.placement, "above")
+        self.assertIn("<sound", direction.source_xml)
+
+    def test_keeps_multiple_attributes_and_direction_events_in_original_order(self):
+        score = parse_musicxml(_score("""
+          <attributes><divisions>2</divisions></attributes>
+          <direction><direction-type><words>rit.</words></direction-type></direction>
+          <attributes><key><fifths>1</fifths></key></attributes>
+        """))
+        events = score.parts[0].measures[0].events
+        self.assertEqual([event.kind for event in events],
+                         ["attributes", "direction", "attributes"])
+        self.assertEqual(events[0].attributes.divisions, "2")
+        self.assertEqual(events[1].direction.words, ("rit.",))
+        self.assertEqual(events[2].attributes.keys[0].fifths, "1")
+
+
 if __name__ == "__main__":
     unittest.main()
