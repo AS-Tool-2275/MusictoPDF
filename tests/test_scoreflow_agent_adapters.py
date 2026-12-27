@@ -205,7 +205,9 @@ class RuntimeAdapterTests(unittest.TestCase):
             # words, tempo, dynamics, root, quality and figured-bass semantics.
             moved = source_xml.replace('default-x="10"', 'default-x="30"').replace(
                 'font-size="11"', 'font-size="14"'
-            ).replace('default-y="12"', 'default-y="-8"')
+            ).replace('default-y="12"', 'default-y="-8"').replace(
+                'placement="above"', 'placement="below"'
+            )
             candidate.write_text(moved, encoding="utf-8")
             self.assertEqual(_engraving_annotation_signature(candidate), baseline)
 
@@ -250,7 +252,7 @@ class RuntimeAdapterTests(unittest.TestCase):
 
             moved_display = source_xml.replace('default-y="-10"', 'default-y="-16"').replace(
                 'default-x="2"', 'default-x="8"'
-            )
+            ).replace('placement="below"', 'placement="above"')
             candidate.write_text(moved_display, encoding="utf-8")
             self.assertEqual(_lyric_assignment_signature(candidate), baseline)
 
