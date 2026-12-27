@@ -41,6 +41,7 @@ class ScoreFlowAgentUiWiringTests(unittest.TestCase):
         self.assertNotIn("dag_source_attested", self.source)
         self.assertIn("Không có file đối chứng thì kết quả chỉ là Preview/REVIEW.", self.source)
         self.assertIn("protected semantics=", self.source)
+        self.assertIn("chord/direction semantics=", self.source)
 
     def test_dag_uses_real_runtime_handlers_and_persistent_checkpoint(self):
         self.assertIn("build_runtime_handlers(omr_runner=_recognize_with_source_notation)", self.source)
