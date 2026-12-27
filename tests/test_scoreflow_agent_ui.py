@@ -44,6 +44,12 @@ class ScoreFlowAgentUiWiringTests(unittest.TestCase):
         self.assertIn("protected semantics=", self.source)
         self.assertIn("chord/direction semantics=", self.source)
 
+    def test_agent_checkpoint_is_isolated_per_streamlit_session(self):
+        self.assertIn("CHECKPOINT_SESSION_KEY", self.source)
+        self.assertIn("session_id = uuid4().hex", self.source)
+        self.assertIn('f"session-{session_id}.json"', self.source)
+        self.assertNotIn('"latest.json"', self.source)
+
     def test_dag_uses_real_runtime_handlers_and_persistent_checkpoint(self):
         self.assertIn("build_runtime_handlers(omr_runner=_recognize_with_source_notation)", self.source)
         self.assertIn("build_scoreflow_orchestrator(handlers, max_workers=4)", self.source)
