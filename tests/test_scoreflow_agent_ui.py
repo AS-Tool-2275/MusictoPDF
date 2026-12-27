@@ -39,7 +39,7 @@ class ScoreFlowAgentUiWiringTests(unittest.TestCase):
         self.assertIn("dag_source_attested = st.checkbox(", self.source)
         self.assertIn('"source_music_content_confirmed": bool(dag_source_attested and not is_dag_musicxml)', self.source)
         self.assertIn('"confirmed_source_musicxml_path": (', self.source)
-        self.assertIn("protected_music_semantics_preserved", self.source)
+        self.assertIn("protected semantics=", self.source)
 
     def test_dag_uses_real_runtime_handlers_and_persistent_checkpoint(self):
         self.assertIn("build_runtime_handlers(omr_runner=_recognize_with_source_notation)", self.source)
