@@ -30,8 +30,6 @@ _REPORT_NAME = {
     "render_pdf": "render_pdf.json",
     "pdf_visual_qa": "pdf_visual_qa.json",
     "independent_validator": "independent_validator.json",
-    "knowledge_research": "knowledge_research.json",
-    "knowledge_curator": "knowledge_curator.json",
 }
 
 
@@ -262,9 +260,8 @@ def _load_modules() -> dict[str, Any]:
 def build_runtime_handlers(
     *,
     omr_runner: Callable[..., Mapping[str, Any]] | None,
-    knowledge_researcher: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
 ) -> dict[str, Callable[[AgentContext], dict[str, Any]]]:
-    """Build all 18 stage handlers; research provider is injected and auditable.
+    """Build all 16 real stage handlers.
 
     Required context input:
       scoreflow = {
@@ -759,67 +756,6 @@ def build_runtime_handlers(
                          artifacts={"musicxml": str(final_xml), "pdf": str(final_pdf),
                                     "report": str(report_path)})
 
-    def knowledge_research(context: AgentContext) -> dict[str, Any]:
-        cfg = _config(context); work = _workdir(cfg)
-        report_path = work / _REPORT_NAME["knowledge_research"]
-        from .knowledge import DEFAULT_TOPICS, TRUSTED_HOSTS
-        if knowledge_researcher is None:
-            report = {"research_state":"NO_PROVIDER",
-                "message":"No research provider configured; no web research is fabricated.",
-                "topics":list(cfg.get("knowledge_topics") or DEFAULT_TOPICS),
-                "trusted_hosts":list(TRUSTED_HOSTS),"findings_received":0}
-            _write_json(report_path,report)
-            return _manifest("knowledge_research",status="SKIPPED",report=report,
-                             artifacts={"report":str(report_path)})
-        request={"topics":list(cfg.get("knowledge_topics") or DEFAULT_TOPICS),
-            "trusted_hosts":list(TRUSTED_HOSTS),
-            "source_catalog_path":str(Path(__file__).resolve().parents[1]/"knowledge"/"sources.json"),
-            "rules":["Return claim, topic_key, source_title, source_urls, source_authority, evidence_type and evidence_excerpt.",
-                "Do not assert verification; Knowledge Curator assesses evidence independently.",
-                "Prefer standards and official documentation; record disagreements and uncertainty.",
-                "Never recommend changing pitches, durations, ties, slurs, accidentals, repeats or lyrics without evidence."]}
-        try:
-            result=knowledge_researcher(request)
-            if not isinstance(result,Mapping): raise TypeError("Research provider must return a mapping.")
-            findings=result.get("findings",[])
-            if not isinstance(findings,list): raise TypeError("Research provider findings must be a list.")
-            report={"research_state":"COMPLETED","provider":str(result.get("provider","injected_provider")),
-                    "findings": [dict(x) for x in findings[:50] if isinstance(x,Mapping)],
-                    "findings_received":len(findings),"limitations":result.get("limitations",[])}
-            _write_json(report_path,report)
-            return _manifest("knowledge_research",status="PASS",report=report,
-                             artifacts={"report":str(report_path)})
-        except Exception as exc:
-            report={"research_state":"ERROR","error":f"{type(exc).__name__}: {exc}",
-                    "message":"Research failed safely; no unverified claim was promoted."}
-            _write_json(report_path,report)
-            return _manifest("knowledge_research",status="SKIPPED",report=report,
-                             artifacts={"report":str(report_path)},
-                             warnings=["Research provider failed; score processing continues."])
-
-    def knowledge_curator(context: AgentContext) -> dict[str, Any]:
-        cfg=_config(context)
-        research=_dep(context,"knowledge_research")
-        validator=_dep(context,"independent_validator")
-        integrity=_dep(context,"musicxml_integrity_qa")
-        research_report=research.get("report") if isinstance(research.get("report"),Mapping) else {}
-        findings=research_report.get("findings",[]) if isinstance(research_report,Mapping) else []
-        final_xml=validator.get("artifacts",{}).get("musicxml")
-        store_path=Path(str(cfg.get("knowledge_store_path",
-            _workdir(cfg)/"knowledge"/"knowledge_base.json"))).expanduser().resolve()
-        from .knowledge import curate_knowledge
-        report=curate_knowledge(store_path,findings if isinstance(findings,list) else [],
-            run_id=context.run_id,
-            validator_report=validator.get("report") if isinstance(validator.get("report"),Mapping) else {},
-            integrity_report=integrity.get("report") if isinstance(integrity.get("report"),Mapping) else {},
-            experience_candidates=cfg.get("knowledge_experience_candidates") or [],
-            final_musicxml_path=final_xml)
-        report["research_state"]=research_report.get("research_state","UNKNOWN")
-        report_path=_workdir(cfg)/_REPORT_NAME["knowledge_curator"]
-        _write_json(report_path,report)
-        return _manifest("knowledge_curator",status="PASS",report=report,
-                         artifacts={"knowledge_base":str(store_path),"report":str(report_path)})
-
     return {
         "source_metadata": source_metadata,
         "source_preprocess": source_preprocess,
@@ -837,6 +773,4 @@ def build_runtime_handlers(
         "render_pdf": render_pdf,
         "pdf_visual_qa": pdf_visual_qa,
         "independent_validator": independent_validator,
-        "knowledge_research": knowledge_research,
-        "knowledge_curator": knowledge_curator,
     }

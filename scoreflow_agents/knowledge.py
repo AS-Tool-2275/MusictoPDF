@@ -93,9 +93,12 @@ def _atomic_write(path: Path, data: Mapping[str,Any]) -> None:
 
 def _assess_experience(raw: Mapping[str,Any]) -> dict[str,Any]:
     item=dict(raw)
-    runs=list(dict.fromkeys(str(x) for x in item.get("supporting_run_ids",[]) if str(x)))
-    tests=item.get("backtest_results",[])
-    regressions=list(dict.fromkeys(str(x) for x in item.get("regression_test_ids",[]) if str(x)))
+    raw_runs=item.get("supporting_run_ids",[])
+    raw_tests=item.get("backtest_results",[])
+    raw_regressions=item.get("regression_test_ids",[])
+    runs=list(dict.fromkeys(str(x) for x in raw_runs if str(x))) if isinstance(raw_runs,list) else []
+    tests=raw_tests if isinstance(raw_tests,list) else []
+    regressions=list(dict.fromkeys(str(x) for x in raw_regressions if str(x))) if isinstance(raw_regressions,list) else []
     passed=isinstance(tests,list) and len(tests)>=3 and all(
         isinstance(x,Mapping) and str(x.get("status","")).upper()=="PASS" for x in tests)
     verified=len(runs)>=3 and passed and bool(regressions) and bool(str(item.get("claim","")).strip())

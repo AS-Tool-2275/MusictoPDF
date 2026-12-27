@@ -22,15 +22,11 @@ STAGE_LABELS = {
     "render_pdf": "PDF rendering",
     "pdf_visual_qa": "PDF visual QA",
     "independent_validator": "Independent validation",
-    "knowledge_research": "Knowledge research",
-    "knowledge_curator": "Knowledge curation & experience",
 }
 
 STAGE_MODES = {
     "source_metadata": "Độc lập",
     "source_preprocess": "Độc lập",
-    "knowledge_research": "Độc lập · Research",
-    "knowledge_curator": "Tiếp sức · Curator",
     "musicxml_theory_qa": "Độc lập sau QA",
     "musicxml_integrity_qa": "Độc lập sau QA",
 }

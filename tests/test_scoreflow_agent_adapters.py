@@ -11,6 +11,34 @@ from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestr
 
 
 class RuntimeAdapterTests(unittest.TestCase):
+
+    def test_research_agent_is_skipped_without_provider_and_does_not_claim_research(self):
+        with tempfile.TemporaryDirectory() as directory:
+            context = AgentContext(run_id="research-skip", task_name="knowledge_research",
+                inputs={"scoreflow": {"workdir": directory}}, dependencies={})
+            result = build_runtime_handlers(omr_runner=None)["knowledge_research"](context)
+        self.assertEqual(result["status"], "SKIPPED")
+        self.assertEqual(result["report"]["research_state"], "NO_PROVIDER")
+
+    def test_research_agent_passes_findings_to_curator_without_self_verifying(self):
+        seen = {}
+        def provider(request):
+            seen.update(request)
+            return {"provider": "test-provider", "findings": [{
+                "topic_key": "musicxml.test", "claim": "Claim",
+                "source_title": "W3C source", "source_urls": ["https://www.w3.org/TR/prov-dm/"],
+                "source_authority": "normative", "evidence_type": "normative_spec",
+                "evidence_excerpt": "Evidence", "curation_status": "VERIFIED_BY_PROVIDER",
+            }]}
+        with tempfile.TemporaryDirectory() as directory:
+            context = AgentContext(run_id="research-test", task_name="knowledge_research",
+                inputs={"scoreflow": {"workdir": directory}}, dependencies={})
+            result = build_runtime_handlers(omr_runner=None, knowledge_researcher=provider)["knowledge_research"](context)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["report"]["findings_received"], 1)
+        self.assertIn("trusted_hosts", seen)
+        self.assertEqual(result["report"]["findings"][0]["curation_status"], "VERIFIED_BY_PROVIDER")
+
     def test_factory_exposes_exactly_the_declared_pipeline_stages(self):
         handlers = build_runtime_handlers(omr_runner=lambda *args, **kwargs: {})
         self.assertEqual(set(handlers), set(SCORE_FLOW_TASKS))

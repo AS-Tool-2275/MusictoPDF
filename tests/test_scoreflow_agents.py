@@ -193,6 +193,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_scoreflow_orchestrator({})
         self.assertEqual(len(SCORE_FLOW_TASKS), 18)
+        self.assertEqual(SCORE_FLOW_TASKS[-1], "knowledge_curator")
 
 
     def test_every_adapter_dependency_read_is_declared_as_a_direct_edge(self):
@@ -252,6 +253,9 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertIn("source_preprocess", dependencies["pdf_visual_qa"])
         self.assertIn("musicxml_theory_qa", dependencies["render_pdf"])
         self.assertIn("musicxml_integrity_qa", dependencies["render_pdf"])
+        self.assertEqual(dependencies["knowledge_research"], ())
+        self.assertEqual(dependencies["knowledge_curator"],
+                         ("knowledge_research", "independent_validator", "musicxml_integrity_qa"))
         self.assertEqual(
             dependencies["independent_validator"],
             (

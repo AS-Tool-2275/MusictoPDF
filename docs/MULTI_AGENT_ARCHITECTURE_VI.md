@@ -15,8 +15,8 @@ Mỗi stage có input/output artifact riêng và hợp đồng dữ liệu rõ r
   bước merge xác định, có kiểm tra xung đột.
 - **FAIL/BLOCKED:** chặn các bước phụ thuộc; nhánh độc lập không liên quan vẫn
   được chạy để lưu thêm chẩn đoán.
-- Mọi stage phải có đường phụ thuộc tới `independent_validator`; builder từ
-  chối DAG có stage mồ côi.
+- Mọi stage phải có đường phụ thuộc tới `knowledge_curator` (terminal); builder từ
+  chối DAG có stage mồ côi. `independent_validator` vẫn là cổng phát hành bản nhạc.
 
 ## Task graph hiện tại
 
@@ -44,6 +44,8 @@ Mỗi stage có input/output artifact riêng và hợp đồng dữ liệu rõ r
                                  pdf_visual_qa
                                      ↓
                             independent_validator
+                                      ↓
+                               knowledge_curator
 ```
 
 | Agent / stage | Phối hợp | Nhiệm vụ và ranh giới |
@@ -63,7 +65,9 @@ Mỗi stage có input/output artifact riêng và hợp đồng dữ liệu rõ r
 | `musicxml_integrity_qa` | Độc lập sau QA | Read-only; đối chiếu cấu trúc trước/sau QA, tie, slur, accidental, lyric extender, repeat, pickup, note/rest và duration. |
 | `render_pdf` | Tiếp sức | Chờ cả hai QA; chỉ render MusicXML đã kiểm tra, không có layout thứ hai. |
 | `pdf_visual_qa` | Tiếp sức | Đọc PDF thật; kiểm tra text/staff geometry, overflow, khoảng cách lời-nốt. |
-| `independent_validator` | Tiếp sức cuối | Tổng hợp integrity, pitched-event signature, renderer status và PDF để quyết định cuối. |
+| `independent_validator` | Tiếp sức | Tổng hợp integrity, pitched-event signature, renderer status và PDF để quyết định PASS/REVIEW/FAIL của bản nhạc. |
+| `knowledge_research` | Độc lập | Nghiên cứu nguồn chính thống; tạo candidate có bằng chứng, không sửa score. |
+| `knowledge_curator` | Tiếp sức cuối | Chờ Research + Validator + Integrity; khử trùng lặp, cách ly mâu thuẫn, lưu tri thức và kinh nghiệm. |
 
 Các stage sau MusicXML QA được thiết kế chạy song song vì chúng đều chỉ đọc
 cùng một artifact bất biến: Theory QA kiểm tra logic/ký hiệu; Integrity QA so
