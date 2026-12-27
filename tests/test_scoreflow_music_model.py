@@ -1,4 +1,6 @@
 import unittest
+from io import BytesIO
+from zipfile import ZipFile
 
 from scoreflow_music_model import parse_musicxml
 
@@ -56,6 +58,31 @@ class TestScoreFlowMusicModel(unittest.TestCase):
         self.assertEqual(harmony.root_alter, "1")
         self.assertEqual(harmony.kind, "major")
         self.assertEqual(harmony.bass_step, "G")
+
+
+    def test_parses_compressed_mxl_from_container_manifest(self):
+        xml = _score("<note><rest/><duration>1</duration><type>quarter</type></note>")
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr("META-INF/container.xml", """<?xml version="1.0"?>
+              <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                <rootfiles><rootfile full-path="scores/main.musicxml"
+                  media-type="application/vnd.recordare.musicxml+xml"/></rootfiles>
+              </container>""")
+            archive.writestr("scores/main.musicxml", xml)
+        score = parse_musicxml(buffer.getvalue())
+        self.assertEqual(score.title, "Test hymn")
+        self.assertTrue(score.parts[0].measures[0].events[0].note.is_rest)
+
+    def test_rejects_unsafe_mxl_rootfile_path(self):
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr("META-INF/container.xml", """<container>
+              <rootfiles><rootfile full-path="../outside.musicxml"/></rootfiles>
+              </container>""")
+            archive.writestr("../outside.musicxml", _score("<note><rest/></note>"))
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            parse_musicxml(buffer.getvalue())
 
     def test_rejects_timewise_instead_of_silently_misreading_it(self):
         with self.assertRaisesRegex(ValueError, "score-partwise"):
