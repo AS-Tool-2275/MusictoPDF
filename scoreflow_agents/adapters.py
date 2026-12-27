@@ -223,6 +223,22 @@ def _resolve_confirmed_musicxml_baseline(
     return omr_baseline, False, "unconfirmed_omr_provisional_baseline"
 
 
+
+def _apply_tv_layout_contract(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Enforce 16:9 projection geometry and the confirmed lyric auto-fit rule."""
+    resolved = dict(options)
+    base_size = float(resolved.get("lyric_font_size_pt", 32.95))
+    if base_size <= 0:
+        raise ValueError("layout_options.lyric_font_size_pt must be positive.")
+    resolved["page_width_mm"] = 406.4
+    resolved["page_height_mm"] = 228.6
+    resolved["lyric_font_size_pt"] = base_size
+    resolved["auto_fit_lyric_size"] = True
+    resolved["minimum_lyric_font_size_pt"] = round(base_size * 0.85, 2)
+    resolved["automation_mode"] = "automatic"
+    return resolved
+
+
 def _load_modules() -> dict[str, Any]:
     # Lazy imports keep importing the orchestration package independent of the
     # Streamlit runtime and optional OMR/renderer dependencies.
@@ -485,8 +501,7 @@ def build_runtime_handlers(
         options = dict(cfg.get("layout_options") or {})
         if not options:
             raise ValueError("scoreflow.layout_options must define the selected page and lyric typography profile.")
-        options["page_width_mm"] = 406.4
-        options["page_height_mm"] = 228.6
+        options = _apply_tv_layout_contract(options)
         # The OMR evidence path is owned by the pipeline, never by caller config.
         options.pop("omr_json_path", None)
         omr_result = _dep(context, "omr")

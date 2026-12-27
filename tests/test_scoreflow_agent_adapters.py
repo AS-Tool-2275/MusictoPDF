@@ -5,7 +5,7 @@ from pathlib import Path
 from scoreflow_agents import AgentContext
 from scoreflow_agents.adapters import (
     build_runtime_handlers, _musicxml_integrity_report,
-    _resolve_confirmed_musicxml_baseline,
+    _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -144,6 +144,31 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(path, omr)
         self.assertTrue(confirmed)
         self.assertEqual(method, "user_attested_omr_recognition")
+
+
+
+    def test_tv_layout_contract_forces_16_9_and_global_15_percent_autofit(self):
+        options = _apply_tv_layout_contract({
+            "page_width_mm": 210.0,
+            "page_height_mm": 297.0,
+            "lyric_font_size_pt": 32.95,
+            "auto_fit_lyric_size": False,
+            "minimum_lyric_font_size_pt": 10.0,
+            "automation_mode": "manual",
+        })
+        self.assertEqual(options["page_width_mm"], 406.4)
+        self.assertEqual(options["page_height_mm"], 228.6)
+        self.assertTrue(options["auto_fit_lyric_size"])
+        self.assertEqual(options["automation_mode"], "automatic")
+        self.assertEqual(options["minimum_lyric_font_size_pt"], 28.01)
+        self.assertEqual(options["lyric_font_size_pt"], 32.95)
+
+    def test_tv_layout_contract_uses_projection_default_and_rejects_nonpositive_font(self):
+        defaulted = _apply_tv_layout_contract({})
+        self.assertEqual(defaulted["lyric_font_size_pt"], 32.95)
+        self.assertEqual(defaulted["minimum_lyric_font_size_pt"], 28.01)
+        with self.assertRaisesRegex(ValueError, "must be positive"):
+            _apply_tv_layout_contract({"lyric_font_size_pt": 0})
 
 
     def test_factory_does_not_require_omr_until_an_omr_stage_runs(self):

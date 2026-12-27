@@ -101,7 +101,7 @@ progress_callback, source_meter, source_key_fifths)`.
 - Tie, slur, accidental, repeat, pickup và measure boundary phải được bảo toàn.
 - Một âm tiết có thể ứng với một nốt hoặc nhiều nốt; melisma dùng lyric extender
   `start/continue/stop`, không lặp chữ trên từng nốt.
-- Khi lời dài, ưu tiên giảm đồng bộ tối đa 15% trước khi cho phép wrap.
+- Khi lời dài, Layout tự thử cỡ chữ toàn bài theo các mức 100%, 95%, 90%, 85%; không được nhỏ hơn 85% cỡ ban đầu. Nếu vẫn không đạt, chuyển REVIEW thay vì ép chữ hoặc làm sai mapping lời ca.
 - Lời không được chạm/gần nốt; tránh trang cuối hoặc trang bất kỳ có khoảng trắng lớn.
 
 ## Quy tắc sửa lỗi
