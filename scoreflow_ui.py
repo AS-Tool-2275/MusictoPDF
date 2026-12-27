@@ -690,6 +690,14 @@ if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
                 process_log.append(line)
             validator_result = result.results.get("independent_validator")
             validator_manifest = validator_result.output if validator_result and isinstance(validator_result.output, dict) else {}
+            validator_report = validator_manifest.get("report", {}) if isinstance(validator_manifest, dict) else {}
+            if isinstance(validator_report, dict) and validator_report:
+                process_log.append(
+                    "[INTEGRITY] "
+                    f"pitch/duration={validator_report.get('pitched_event_signature_preserved')} · "
+                    f"protected semantics={validator_report.get('protected_music_semantics_preserved')} · "
+                    f"source confirmed={validator_report.get('source_content_confirmed')}"
+                )
             artifacts = validator_manifest.get("artifacts", {}) if isinstance(validator_manifest, dict) else {}
             download_files = []
             final_pdf = Path(artifacts["pdf"]) if artifacts.get("pdf") else None
