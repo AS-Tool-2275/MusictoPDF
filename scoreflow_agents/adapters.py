@@ -649,6 +649,7 @@ def build_runtime_handlers(
         qa = _dep(context, "musicxml_qa")
         theory = _dep(context, "musicxml_theory_qa")
         integrity = _dep(context, "musicxml_integrity_qa")
+        render = _dep(context, "render_pdf")
         pdfqa = _dep(context, "pdf_visual_qa")
         final_xml = _artifact(qa, "musicxml")
         final_pdf = _artifact(pdfqa, "pdf")
@@ -711,13 +712,14 @@ def build_runtime_handlers(
             issues.append({"code": "PDF_MISSING_OR_EMPTY"})
         for name, result in (
             ("musicxml_qa", qa), ("musicxml_theory_qa", theory),
-            ("musicxml_integrity_qa", integrity), ("pdf_visual_qa", pdfqa),
+            ("musicxml_integrity_qa", integrity), ("render_pdf", render),
+            ("pdf_visual_qa", pdfqa),
         ):
             if _status(result.get("report")) == "FAIL":
                 issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
         upstream_review = any(
             _status(x.get("report")) == "REVIEW"
-            for x in (qa, theory, integrity, pdfqa)
+            for x in (qa, theory, integrity, render, pdfqa)
         )
         report = {
             "status": "FAIL" if issues else (

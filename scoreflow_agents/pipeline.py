@@ -27,7 +27,8 @@ TASK_DEPENDENCIES = (
     ("render_pdf", ("musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa")),
     ("pdf_visual_qa", ("render_pdf", "musicxml_qa", "layout", "source_preprocess")),
     ("independent_validator", (
-        "omr", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"
+        "omr", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa",
+        "render_pdf", "pdf_visual_qa"
     )),
 )
 SCORE_FLOW_TASKS = tuple(name for name, _ in TASK_DEPENDENCIES)

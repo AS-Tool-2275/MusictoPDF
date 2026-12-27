@@ -254,7 +254,10 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertIn("musicxml_integrity_qa", dependencies["render_pdf"])
         self.assertEqual(
             dependencies["independent_validator"],
-            ("omr", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"),
+            (
+                "omr", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa",
+                "render_pdf", "pdf_visual_qa",
+            ),
         )
 
     def test_graph_rejects_orphan_stage_that_cannot_reach_final_validator(self):

@@ -63,7 +63,7 @@ Mỗi stage có input/output artifact riêng và hợp đồng dữ liệu rõ r
 | `musicxml_integrity_qa` | Độc lập sau QA | Read-only; đối chiếu cấu trúc trước/sau QA, tie, slur, accidental, lyric extender, repeat, pickup, note/rest và duration. |
 | `render_pdf` | Tiếp sức | Chờ cả hai QA; chỉ render MusicXML đã kiểm tra, không có layout thứ hai. |
 | `pdf_visual_qa` | Tiếp sức | Đọc PDF thật; kiểm tra text/staff geometry, overflow, khoảng cách lời-nốt. |
-| `independent_validator` | Tiếp sức cuối | Tổng hợp integrity, pitched-event signature, QA và PDF để quyết định cuối. |
+| `independent_validator` | Tiếp sức cuối | Tổng hợp integrity, pitched-event signature, renderer status và PDF để quyết định cuối. |
 
 Các stage sau MusicXML QA được thiết kế chạy song song vì chúng đều chỉ đọc
 cùng một artifact bất biến: Theory QA kiểm tra logic/ký hiệu; Integrity QA so
