@@ -470,6 +470,36 @@ uploaded = st.file_uploader(
 )
 output_name = st.text_input("Tên file PDF đầu ra", value="score_final")
 
+dag_reference_musicxml = None
+dag_source_attested = False
+dag_input_suffixes = [Path(item.name).suffix.lower() for item in uploaded] if uploaded else []
+dag_input_is_musicxml = (
+    len(dag_input_suffixes) == 1
+    and dag_input_suffixes[0] in {".musicxml", ".xml", ".mxl"}
+)
+if processing_engine == "Multi-Agent DAG (Preview)" and uploaded and not dag_input_is_musicxml:
+    st.subheader("Xác nhận nội dung âm nhạc nguồn")
+    dag_reference_musicxml = st.file_uploader(
+        "MusicXML đối chứng đã được xác minh (khuyến nghị)",
+        type=["musicxml", "xml"],
+        accept_multiple_files=False,
+        key="scoreflow_dag_confirmed_source_musicxml",
+        help=(
+            "Tải MusicXML đáng tin cậy của chính bản PDF/ảnh này để đối chiếu pitch, "
+            "duration, rests, accidental, tie/slur, divisions, key/time và repeats. "
+            "File đối chứng không được đưa vào OMR."
+        ),
+    )
+    dag_source_attested = st.checkbox(
+        "Tôi đã tự đối chiếu toàn bộ nội dung OMR với bản PDF/ảnh nguồn và xác nhận đúng.",
+        value=False,
+        disabled=dag_reference_musicxml is not None,
+        help=(
+            "Chỉ bật sau khi đã kiểm tra bản nhận diện. Nếu không có MusicXML đối chứng "
+            "hoặc attestation, DAG vẫn tạo Preview nhưng không thể cấp Release PASS."
+        ),
+    )
+
 if uploaded:
     st.write("**Thứ tự file đã chọn**")
     for i, item in enumerate(uploaded, 1):
@@ -557,6 +587,12 @@ if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
                 staged = work / f"{index:02d}_{safe_name}"
                 staged.write_bytes(item.getvalue())
                 input_paths.append(staged)
+            confirmed_reference_path = None
+            if dag_reference_musicxml is not None:
+                if sum(item.size for item in uploaded) + dag_reference_musicxml.size > MAX_UPLOAD_BYTES:
+                    raise ValueError("Tổng input và MusicXML đối chứng vượt giới hạn upload.")
+                confirmed_reference_path = work / "confirmed_source.musicxml"
+                confirmed_reference_path.write_bytes(dag_reference_musicxml.getvalue())
             selected_pdf_pages = None
             if is_dag_pdf:
                 selected = parse_page_selection(pages_text)
@@ -582,8 +618,11 @@ if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
                 "selected_pdf_pages": selected_pdf_pages,
                 "language": "vie+eng",
                 "dpi": 300,
-                "source_music_content_confirmed": False,
-                "confirmed_source_musicxml_path": str(input_paths[0]) if is_dag_musicxml else None,
+                "source_music_content_confirmed": bool(dag_source_attested and not is_dag_musicxml),
+                "confirmed_source_musicxml_path": (
+                    str(input_paths[0]) if is_dag_musicxml
+                    else (str(confirmed_reference_path) if confirmed_reference_path is not None else None)
+                ),
                 "partial_measures": list(allowed_partial_measures),
                 "section_start_measures": list(section_start_measures),
                 "auto_merge_split_measures": bool(auto_merge_split_measures and not manual_merge_pairs),
