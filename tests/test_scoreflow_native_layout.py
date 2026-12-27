@@ -22,7 +22,7 @@ def test_scales_lyrics_only_when_needed_to_fit_remaining_page():
     result = layout_systems_sequentially(
         [
             SystemBlock("S1", 30, (10, 10), gap_after_mm=5),
-            SystemBlock("S2", 30, (10, 10)),
+            SystemBlock("S2", 18, (10, 10)),
         ],
         page_height_mm=110,
         top_margin_mm=10,
