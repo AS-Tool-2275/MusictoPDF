@@ -16,18 +16,18 @@ TASK_DEPENDENCIES = (
     ("omr_rest_reconciliation", ("lyrics_ocr", "omr")),
     ("section_lyric_normalization", ("omr_rest_reconciliation", "lyrics_ocr")),
     ("source_metadata_apply", ("section_lyric_normalization", "source_metadata")),
-    ("chord_ocr", ("source_metadata_apply", "omr")),
+    ("chord_ocr", ("source_metadata_apply", "omr", "source_preprocess")),
     ("typography_resolution", ("chord_ocr",)),
-    ("layout", ("typography_resolution",)),
+    ("layout", ("typography_resolution", "omr")),
     # QA writer first. All following QA readers inspect this exact immutable output.
-    ("musicxml_qa", ("layout",)),
+    ("musicxml_qa", ("layout", "omr")),
     ("musicxml_theory_qa", ("musicxml_qa",)),
-    ("musicxml_integrity_qa", ("musicxml_qa",)),
+    ("musicxml_integrity_qa", ("layout", "musicxml_qa")),
     # Renderer waits for both independent QA agents.
     ("render_pdf", ("musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa")),
-    ("pdf_visual_qa", ("render_pdf",)),
+    ("pdf_visual_qa", ("render_pdf", "musicxml_qa", "layout", "source_preprocess")),
     ("independent_validator", (
-        "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"
+        "omr", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"
     )),
 )
 SCORE_FLOW_TASKS = tuple(name for name, _ in TASK_DEPENDENCIES)

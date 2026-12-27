@@ -55,7 +55,7 @@ Mỗi stage có input/output artifact riêng và hợp đồng dữ liệu rõ r
 | `omr_rest_reconciliation` | Tiếp sức | Chỉ đối chiếu rest biên bằng chứng; không thêm rest để lấp nhịp. |
 | `section_lyric_normalization` | Tiếp sức | Chuẩn hóa số khổ/section, không đổi lời hoặc nốt. |
 | `source_metadata_apply` | Tiếp sức | Áp dụng metadata sau khi có cả metadata và MusicXML đã chuẩn hóa. |
-| `chord_ocr` | Tiếp sức | Nhận diện hợp âm từ source và ghi artifact mới. |
+| `chord_ocr` | Tiếp sức | Nhận diện hợp âm từ source và ghi artifact mới; cần OMR và ảnh nguồn đã preprocess. |
 | `typography_resolution` | Tiếp sức | Chuẩn hóa cách hiển thị hợp âm, không thay đổi định danh hợp âm. |
 | `layout` | Tiếp sức | Một layout authority; điều chỉnh tọa độ/ngắt hệ/trang, không đổi giá trị âm nhạc. |
 | `musicxml_qa` | Tiếp sức | Kiểm tra MusicXML; chỉ cho phép sửa type/dot nếu suy ra chính xác từ duration. |

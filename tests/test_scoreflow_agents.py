@@ -1,3 +1,4 @@
+import ast
 import json
 import tempfile
 import threading
@@ -163,6 +164,42 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
             build_scoreflow_orchestrator({})
         self.assertEqual(len(SCORE_FLOW_TASKS), 16)
 
+
+    def test_every_adapter_dependency_read_is_declared_as_a_direct_edge(self):
+        adapter_path = Path(__file__).resolve().parents[1] / "scoreflow_agents" / "adapters.py"
+        tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+        dependencies = dict(TASK_DEPENDENCIES)
+        stage_names = set(SCORE_FLOW_TASKS)
+        functions = {
+            node.name: node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in stage_names
+        }
+        self.assertEqual(set(functions), stage_names)
+        for stage, function in functions.items():
+            consumed = set()
+            for node in ast.walk(function):
+                if not isinstance(node, ast.Call):
+                    continue
+                if (isinstance(node.func, ast.Name) and node.func.id == "_dep"
+                    and len(node.args) >= 2 and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id == "context" and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)):
+                    consumed.add(node.args[1].value)
+                if (isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "dependencies"
+                    and isinstance(node.func.value.value, ast.Name)
+                    and node.func.value.value.id == "context" and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)):
+                    consumed.add(node.args[0].value)
+            undeclared = consumed - set(dependencies[stage])
+            self.assertFalse(
+                undeclared,
+                f"{stage} reads direct dependency output(s) not declared in DAG: {sorted(undeclared)}",
+            )
+
     def test_pipeline_accepts_only_known_repair_routes(self):
         handlers = {name: (lambda _ctx: {"status": "PASS"}) for name in SCORE_FLOW_TASKS}
         with self.assertRaises(ValueError):
@@ -175,14 +212,19 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertIn("section_lyric_normalization", dependencies["source_metadata_apply"])
         self.assertIn("source_metadata", dependencies["source_metadata_apply"])
         self.assertIn("chord_ocr", dependencies["typography_resolution"])
-        self.assertEqual(dependencies["musicxml_qa"], ("layout",))
+        self.assertIn("source_preprocess", dependencies["chord_ocr"])
+        self.assertIn("omr", dependencies["layout"])
+        self.assertIn("omr", dependencies["musicxml_qa"])
+        self.assertEqual(dependencies["musicxml_qa"], ("layout", "omr"))
         self.assertEqual(dependencies["musicxml_theory_qa"], ("musicxml_qa",))
-        self.assertEqual(dependencies["musicxml_integrity_qa"], ("musicxml_qa",))
+        self.assertEqual(dependencies["musicxml_integrity_qa"], ("layout", "musicxml_qa"))
+        self.assertIn("layout", dependencies["pdf_visual_qa"])
+        self.assertIn("source_preprocess", dependencies["pdf_visual_qa"])
         self.assertIn("musicxml_theory_qa", dependencies["render_pdf"])
         self.assertIn("musicxml_integrity_qa", dependencies["render_pdf"])
         self.assertEqual(
             dependencies["independent_validator"],
-            ("musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"),
+            ("omr", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "pdf_visual_qa"),
         )
 
     def test_graph_rejects_orphan_stage_that_cannot_reach_final_validator(self):
