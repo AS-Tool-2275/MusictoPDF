@@ -36,7 +36,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         def fail(_context):
             raise RuntimeError("controlled failure")
         def okay(context):
-            return {"stage": context.task_name}
+            return {"stage": context.task_name, "status": "PASS"}
         tasks = [
             TaskSpec("bad", fail), TaskSpec("good", okay),
             TaskSpec("downstream", okay, ("bad",)),
@@ -192,7 +192,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
     def test_pipeline_requires_every_real_handler(self):
         with self.assertRaises(ValueError):
             build_scoreflow_orchestrator({})
-        self.assertEqual(len(SCORE_FLOW_TASKS), 16)
+        self.assertEqual(len(SCORE_FLOW_TASKS), 18)
 
 
     def test_every_adapter_dependency_read_is_declared_as_a_direct_edge(self):

@@ -69,9 +69,17 @@ Các stage sau MusicXML QA được thiết kế chạy song song vì chúng đ�
 cùng một artifact bất biến: Theory QA kiểm tra logic/ký hiệu; Integrity QA so
 sánh file trước và sau QA. Renderer phải chờ cả hai.
 
+## Knowledge & Research Layer
+
+- `knowledge_research` là nhánh độc lập, chạy song song với Source Metadata/Preprocess. Agent nhận provider được inject; không giả lập Internet khi provider vắng mặt.
+- `knowledge_curator` tiếp sức sau Research, Independent Validator và Integrity QA. Curator loại trùng, cách ly mâu thuẫn, lưu bằng chứng và kinh nghiệm.
+- Tri thức chuẩn nằm trong `knowledge/verified_principles.json`; danh mục nguồn trong `knowledge/sources.json`. Knowledge Base theo run được ghi nguyên tử vào `workdir/knowledge/knowledge_base.json`.
+- Một nguồn W3C quy phạm có thể xác nhận quy tắc chuẩn; tài liệu chính thức cần hai host độc lập. Thiếu nguồn/bằng chứng chỉ ở PENDING.
+- Một lần chạy thành công chỉ là quan sát, không thành quy tắc tổng quát. Promotion heuristic cần tối thiểu 3 run, 3 backtest PASS và regression test ID. Không cập nhật model weights hoặc tự sửa code.
+
 ## Runtime adapters
 
-`build_runtime_handlers(omr_runner=...)` tạo các handler cho đủ 16 stage.
+`build_runtime_handlers(omr_runner=...)` tạo các handler cho đủ 18 stage.
 Adapter không import Streamlit. OMR runner được inject vì wrapper hiện tại
 `_recognize_with_source_notation` nằm trong `scoreflow_ui.py` và phụ thuộc
 vào cách app truyền source meter/key.
@@ -131,7 +139,7 @@ bằng chứng và xác nhận.
    `scoreflow_ui.py`. Chúng cùng gọi các module xử lý nhưng chưa cùng một
    coordinator. Không xóa legacy path trước khi DAG được nối, backtest và đối
    chiếu output thật để tránh làm hỏng production.
-7. DAG runtime/dashboard chưa chứng minh end-to-end: vẫn cần nối vào process
+7. Research provider chưa được nối vào dịch vụ web runtime; không inject provider thì stage SKIPPED có ghi nhận, không tuyên bố đã nghiên cứu. DAG runtime/dashboard chưa chứng minh end-to-end: vẫn cần nối vào process
    button, truyền lựa chọn UI và cờ xác nhận nguồn; PDF QA đã khóa khổ 16:9
    và cảnh báo trang quá rỗng, nhưng vẫn cần backtest trên bộ source đại diện.
 

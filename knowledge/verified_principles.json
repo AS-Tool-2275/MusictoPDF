@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "description": "Concise verified paraphrases backed by authoritative sources.",
+  "items": [
+    {
+      "topic_key": "musicxml.lyric.extend",
+      "claim": "MusicXML lyric extend represents word extension and melisma; start, continue and stop mark its progression across notes.",
+      "source_title": "MusicXML 4.0 — The extend element",
+      "source_urls": [
+        "https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/extend/",
+        "https://www.w3.org/2021/06/musicxml40/musicxml-reference/examples/extend-element-lyric/"
+      ],
+      "source_authority": "normative",
+      "evidence_type": "normative_spec",
+      "evidence_excerpt": "The extend element represents lyric word extension / melisma lines.",
+      "curation_status": "VERIFIED",
+      "curation_reason": "W3C MusicXML 4.0 normative reference and example.",
+      "fingerprint": "seed-musicxml-extend"
+    },
+    {
+      "topic_key": "musicxml.start-stop-continue",
+      "claim": "MusicXML start, continue and stop describe score-order progression, including continuation across system breaks.",
+      "source_title": "MusicXML 4.0 — start-stop-continue data type",
+      "source_urls": [
+        "https://www.w3.org/2021/06/musicxml40/musicxml-reference/data-types/start-stop-continue/"
+      ],
+      "source_authority": "normative",
+      "evidence_type": "normative_spec",
+      "evidence_excerpt": "The values refer to musical score order and include intermediate continuation.",
+      "curation_status": "VERIFIED",
+      "curation_reason": "W3C MusicXML 4.0 normative data type.",
+      "fingerprint": "seed-musicxml-start-stop-continue"
+    },
+    {
+      "topic_key": "verovio.layout.vertical-justification",
+      "claim": "Verovio page-like layouts are not vertically justified by default; vertical justification is an explicit option that must be chosen deliberately.",
+      "source_title": "Verovio Reference Book — Layout options",
+      "source_urls": [
+        "https://book.verovio.org/advanced-topics/layout-options.html",
+        "https://book.verovio.org/toolkit-reference/toolkit-options.html"
+      ],
+      "source_authority": "official",
+      "evidence_type": "official_documentation",
+      "evidence_excerpt": "Vertical justification is not applied by default and is enabled through an explicit option.",
+      "curation_status": "VERIFIED",
+      "curation_reason": "Official Verovio documentation.",
+      "fingerprint": "seed-verovio-vertical-justification"
+    },
+    {
+      "topic_key": "provenance.evidence",
+      "claim": "Knowledge records should preserve provenance about entities, activities and agents so evidence reliability can be assessed.",
+      "source_title": "W3C PROV-DM",
+      "source_urls": [
+        "https://www.w3.org/TR/prov-dm/"
+      ],
+      "source_authority": "normative",
+      "evidence_type": "normative_spec",
+      "evidence_excerpt": "Provenance describes entities, activities and agents involved in producing information.",
+      "curation_status": "VERIFIED",
+      "curation_reason": "W3C Recommendation.",
+      "fingerprint": "seed-w3c-prov"
+    }
+  ]
+}
