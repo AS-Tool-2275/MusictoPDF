@@ -172,7 +172,10 @@ class RuntimeAdapterTests(unittest.TestCase):
             mutations = (
                 source_xml.replace("<accidental>sharp</accidental>", "<accidental>natural</accidental>"),
                 source_xml.replace('<tie type="start"/>', '<tie type="stop"/>'),
-                source_xml.replace('<slur type="start" number="1"/>', '<slur type="stop" number="1"/>'),
+                source_xml.replace(
+                    '<slur type="start" number="1" default-x="5" placement="above"/>',
+                    '<slur type="stop" number="1" default-x="5" placement="above"/>',
+                ),
                 source_xml.replace('direction="backward"', 'direction="forward"'),
                 source_xml.replace("<duration>2</duration>", "<duration>3</duration>", 1),
                 source_xml.replace("<divisions>1</divisions>", "<divisions>2</divisions>"),
