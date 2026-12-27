@@ -219,7 +219,7 @@ class RuntimeAdapterTests(unittest.TestCase):
                 'placement="above"', 'placement="below"'
             ).replace('default-y="10"', 'default-y="20"').replace(
                 'font-size="12"', 'font-size="14"'
-            )
+            ).replace('page="1"', 'page="2"')
             candidate.write_text(moved, encoding="utf-8")
             self.assertEqual(_engraving_annotation_signature(candidate), baseline)
 
