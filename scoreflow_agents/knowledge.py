@@ -54,7 +54,8 @@ def assess_finding(raw: Mapping[str, Any]) -> dict[str, Any]:
         normative=(authority=="normative" and kind in {"normative_spec","standard"}
                    and all((urlparse(u).hostname or "").casefold().endswith("w3.org") for u in urls))
         official=(authority=="official" and kind in {"official_documentation","official_reference"}
-                  and len(hosts)>=2)
+                  and ((str(item.get("scope","")).casefold()=="product_specific" and len(hosts)>=1)
+                       or len(hosts)>=2))
         if normative or official:
             item.update(curation_status="VERIFIED",curation_reason="Trusted evidence threshold satisfied.",
                         fingerprint=_fingerprint(topic,claim))
@@ -115,8 +116,11 @@ def curate_knowledge(store_path: str|Path, findings: list[Mapping[str,Any]]|None
     path=Path(store_path).expanduser().resolve(); store=_load(path)
     known={str(x.get("fingerprint")) for x in store["items"] if x.get("fingerprint")}
     topics={}
+    seen_claims=set()
     for x in store["items"]:
-        topics.setdefault(str(x.get("topic_key","")),{ }).setdefault(_norm(str(x.get("claim",""))),True)
+        topic=str(x.get("topic_key","")); claim=_norm(str(x.get("claim","")))
+        topics.setdefault(topic,{}).setdefault(claim,True)
+        seen_claims.add((topic,claim))
     added=pending=duplicates=conflicts=0
     for raw in findings or []:
         if not isinstance(raw,Mapping): continue
@@ -124,13 +128,17 @@ def curate_knowledge(store_path: str|Path, findings: list[Mapping[str,Any]]|None
         if item["curation_status"]!="VERIFIED":
             store["pending"].append(item); pending+=1; continue
         topic=item["topic_key"]; claim=_norm(item["claim"])
+        if (topic,claim) in seen_claims:
+            duplicates+=1
+            continue
         if topics.get(topic) and claim not in topics[topic]:
             item.update(curation_status="PENDING_CONFLICT",
                         curation_reason="Conflicts with verified claim; human review required.")
             store["pending"].append(item); pending+=1; conflicts+=1; continue
         if item["fingerprint"] in known: duplicates+=1; continue
         store["items"].append(item); known.add(item["fingerprint"])
-        topics.setdefault(topic,{})[claim]=True; added+=1
+        topics.setdefault(topic,{})[claim]=True
+        seen_claims.add((topic,claim)); added+=1
     validator=str(validator_report.get("status","UNKNOWN")).upper()
     integrity=str(integrity_report.get("status","UNKNOWN")).upper()
     recorded=False
