@@ -1,4 +1,5 @@
 import json, tempfile, unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from scoreflow_agents.knowledge import assess_finding, curate_knowledge, _assess_experience, _seed
 
@@ -69,6 +70,27 @@ class KnowledgeCurationTests(unittest.TestCase):
             path.write_text(json.dumps(data), encoding="utf-8")
             items = load_verified_knowledge(path)
         self.assertEqual([x["topic_key"] for x in items], ["ok"])
+
+
+    def test_concurrent_curators_do_not_lose_verified_findings(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "shared.json"
+            def curate(index):
+                finding = self.finding(
+                    topic_key=f"concurrent.topic.{index}",
+                    claim=f"Verified independent fact {index}.",
+                )
+                return curate_knowledge(
+                    path, [finding], run_id=f"parallel-{index}",
+                    validator_report={"status":"REVIEW","source_content_confirmed":False},
+                    integrity_report={"status":"PASS"},
+                )
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = list(pool.map(curate, range(8)))
+            data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(sum(item["verified_findings_added"] for item in results), 8)
+        saved = {item["topic_key"] for item in data["items"]}
+        self.assertTrue({f"concurrent.topic.{i}" for i in range(8)}.issubset(saved))
 
     def test_generalized_experience_requires_three_runs_backtests_and_regression(self):
         weak=_assess_experience({"claim":"Rule","supporting_run_ids":["a"],"backtest_results":[{"status":"PASS"}],"regression_test_ids":[]})
