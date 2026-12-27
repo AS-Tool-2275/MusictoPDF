@@ -197,7 +197,12 @@ def _apply_musicxml_lyric_font_family(
                 text_node.set("font-size", lyric_font_size)
     for text_node in root.iter():
         node_name = _local(text_node)
-        if node_name in {"words", "credit-words"} or "font-family" in text_node.attrib:
+        # Preserve explicitly styled direction and credit text (for example,
+        # chord symbols and titles). The registered alias is required for
+        # lyric syllables; it must not overwrite unrelated source typography.
+        if node_name in {"words", "credit-words"}:
+            continue
+        if "font-family" in text_node.attrib:
             text_node.set("font-family", family_alias)
 
     target.parent.mkdir(parents=True, exist_ok=True)
