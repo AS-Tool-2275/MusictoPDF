@@ -67,6 +67,52 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertEqual(result.status, AgentStatus.REVIEW)
         self.assertEqual(result.results["followup"].status, AgentStatus.PASS)
 
+    def test_bounded_repair_then_revalidation(self):
+        qa_calls = {"count": 0}
+        repair_calls = {"count": 0}
+        def qa(_context):
+            qa_calls["count"] += 1
+            if qa_calls["count"] == 1:
+                return {"status": "REVIEW", "issues": [{"code": "LAYOUT_OVERLAP"}]}
+            return {"status": "PASS", "checks": ["layout"]}
+        def repair(_context, finding):
+            repair_calls["count"] += 1
+            self.assertEqual(finding.status, AgentStatus.REVIEW)
+            return {"status": "PASS", "action": "deterministic_spacing_adjustment"}
+        task = TaskSpec("layout_qa", qa, repair_handler=repair, max_repair_attempts=1)
+        result = AgentOrchestrator([task]).run()
+        self.assertEqual(result.status, AgentStatus.PASS)
+        self.assertEqual(qa_calls["count"], 2)
+        self.assertEqual(repair_calls["count"], 1)
+        self.assertEqual(result.results["layout_qa"].remediation_history[0]["status"], "PASS")
+
+    def test_repair_attempts_are_bounded_and_unresolved_review_stays_review(self):
+        qa_calls = {"count": 0}
+        def qa(_context):
+            qa_calls["count"] += 1
+            return {"status": "REVIEW", "issues": ["ambiguous notation"]}
+        task = TaskSpec(
+            "musicxml_qa", qa,
+            repair_handler=lambda _ctx, _finding: {"status": "PASS", "action": "attempted"},
+            max_repair_attempts=2,
+        )
+        result = AgentOrchestrator([task]).run()
+        self.assertEqual(result.status, AgentStatus.REVIEW)
+        self.assertEqual(qa_calls["count"], 3)
+        self.assertEqual(len(result.results["musicxml_qa"].remediation_history), 2)
+
+    def test_unknown_explicit_status_is_review_not_pass(self):
+        result = AgentOrchestrator([
+            TaskSpec("odd", lambda _ctx: {"status": "SUCCESS"})
+        ]).run()
+        self.assertEqual(result.results["odd"].status, AgentStatus.REVIEW)
+
+    def test_skipped_stage_is_a_successful_noop(self):
+        result = AgentOrchestrator([
+            TaskSpec("skip", lambda _ctx: {"status": "SKIPPED"})
+        ]).run()
+        self.assertEqual(result.results["skip"].status, AgentStatus.PASS)
+
     def test_checkpoint_exposes_running_state_then_final_status(self):
         entered = threading.Event()
         release = threading.Event()
@@ -101,6 +147,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
             saved = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(saved["run_id"], result.run_id)
             self.assertEqual(saved["tasks"]["one"]["status"], "PASS")
+            self.assertIn("remediation_history", saved["tasks"]["one"])
 
     def test_rejects_unknown_dependency_and_cycles(self):
         with self.assertRaises(ValueError):
@@ -115,6 +162,11 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_scoreflow_orchestrator({})
         self.assertEqual(len(SCORE_FLOW_TASKS), 15)
+
+    def test_pipeline_accepts_only_known_repair_routes(self):
+        handlers = {name: (lambda _ctx: {"status": "PASS"}) for name in SCORE_FLOW_TASKS}
+        with self.assertRaises(ValueError):
+            build_scoreflow_orchestrator(handlers, repair_handlers={"made_up_stage": lambda *_: {}})
 
     def test_musicxml_writers_are_serialized_and_read_only_qa_is_parallel(self):
         dependencies = dict(TASK_DEPENDENCIES)

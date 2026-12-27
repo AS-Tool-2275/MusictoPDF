@@ -1,4 +1,4 @@
-"""Concurrent DAG scheduler with isolated payloads and atomic checkpoints."""
+"""Concurrent DAG scheduler with bounded remediation and atomic checkpoints."""
 from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
@@ -35,12 +35,13 @@ class PipelineResult:
                     "status": result.status.value, "output": result.output,
                     "error": result.error, "started_at": result.started_at,
                     "finished_at": result.finished_at, "duration_ms": result.duration_ms,
+                    "remediation_history": result.remediation_history,
                 } for name, result in self.results.items()
             },
         }
 
 class AgentOrchestrator:
-    """Run independent tasks concurrently and gate dependants on success."""
+    """Run independent tasks concurrently and gate dependants on validated status."""
     def __init__(self, tasks: list[TaskSpec] | tuple[TaskSpec, ...],
                  *, max_workers: int = 4) -> None:
         if max_workers < 1:
@@ -74,23 +75,63 @@ class AgentOrchestrator:
             visit(name)
 
     @staticmethod
-    def _run_one(task: TaskSpec, context: AgentContext) -> AgentResult:
+    def _normalize_status(output: Any) -> AgentStatus:
+        """Unknown explicit statuses are REVIEW, never silently accepted as PASS."""
+        if not isinstance(output, Mapping) or "status" not in output:
+            return AgentStatus.PASS
+        raw = str(output.get("status", "")).strip().upper()
+        if raw in {"PASS", "SKIPPED"}:
+            return AgentStatus.PASS
+        if raw == "REVIEW":
+            return AgentStatus.REVIEW
+        if raw in {"FAIL", "BLOCKED", "ERROR"}:
+            return AgentStatus.FAIL
+        return AgentStatus.REVIEW
+
+    @classmethod
+    def _run_one(cls, task: TaskSpec, context: AgentContext) -> AgentResult:
         started = perf_counter()
         result = AgentResult(task_name=task.name, status=AgentStatus.RUNNING)
-        try:
-            output = task.handler(context)
-            raw_status = str(output.get("status", "")).upper() if isinstance(output, Mapping) else ""
-            if raw_status in {AgentStatus.FAIL.value, AgentStatus.BLOCKED.value}:
-                status = AgentStatus.FAIL
-            elif raw_status == AgentStatus.REVIEW.value:
-                status = AgentStatus.REVIEW
-            else:
-                status = AgentStatus.PASS
-            result.finish(status, output=output,
-                          duration_ms=round((perf_counter() - started) * 1000, 3))
-        except Exception as exc:
-            result.finish(AgentStatus.FAIL, error=f"{type(exc).__name__}: {exc}",
-                          duration_ms=round((perf_counter() - started) * 1000, 3))
+        for attempt in range(task.max_repair_attempts + 1):
+            try:
+                output = task.handler(context)
+                status = cls._normalize_status(output)
+                result.finish(status, output=output,
+                              duration_ms=round((perf_counter() - started) * 1000, 3))
+            except Exception as exc:
+                result.finish(AgentStatus.FAIL, error=f"{type(exc).__name__}: {exc}",
+                              duration_ms=round((perf_counter() - started) * 1000, 3))
+
+            if result.status == AgentStatus.PASS or task.repair_handler is None:
+                break
+            if attempt >= task.max_repair_attempts:
+                break
+
+            # The repair hook is task-specific and receives only this task's
+            # isolated context plus its own finding. No musical data is guessed.
+            repair_started = perf_counter()
+            try:
+                repair_output = task.repair_handler(context, result)
+                repair_status = cls._normalize_status(repair_output)
+                result.remediation_history.append({
+                    "attempt": attempt + 1,
+                    "status": repair_status.value,
+                    "output": repair_output,
+                    "duration_ms": round((perf_counter() - repair_started) * 1000, 3),
+                })
+                if repair_status != AgentStatus.PASS:
+                    break
+            except Exception as exc:
+                result.remediation_history.append({
+                    "attempt": attempt + 1,
+                    "status": "FAIL",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "duration_ms": round((perf_counter() - repair_started) * 1000, 3),
+                })
+                break
+            # A repair is not accepted until the original task/QA handler passes
+            # on a fresh invocation. The loop re-runs that handler.
+        result.duration_ms = round((perf_counter() - started) * 1000, 3)
         return result
 
     def run(self, inputs: Mapping[str, Any] | None = None, *,
@@ -99,7 +140,6 @@ class AgentOrchestrator:
         run_id = run_id or uuid.uuid4().hex
         started_at = datetime.now(timezone.utc).isoformat()
         base_inputs = deepcopy(dict(inputs or {}))
-        # Persist a complete task roster from the start for the monitoring dashboard.
         results: dict[str, AgentResult] = {
             name: AgentResult(task_name=name, status=AgentStatus.PENDING)
             for name in self.tasks
@@ -127,6 +167,7 @@ class AgentOrchestrator:
                         "status": item.status.value, "output": item.output,
                         "error": item.error, "started_at": item.started_at,
                         "finished_at": item.finished_at, "duration_ms": item.duration_ms,
+                        "remediation_history": item.remediation_history,
                     } for name, item in results.items()
                 },
             }
@@ -143,15 +184,13 @@ class AgentOrchestrator:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
 
-        # Initial checkpoint records every task as PENDING.
         persist()
         with ThreadPoolExecutor(max_workers=self.max_workers,
                                 thread_name_prefix="scoreflow-agent") as pool:
             while pending:
                 blocked = [
                     name for name in pending
-                    if any(results.get(dep) and results[dep].status in
-                           {AgentStatus.FAIL, AgentStatus.BLOCKED}
+                    if any(results[dep].status in {AgentStatus.FAIL, AgentStatus.BLOCKED}
                            for dep in self.tasks[name].depends_on)
                 ]
                 for name in blocked:
@@ -163,8 +202,7 @@ class AgentOrchestrator:
                     persist()
                 ready = [
                     name for name in pending
-                    if all(dep in results and results[dep].status in
-                           {AgentStatus.PASS, AgentStatus.REVIEW}
+                    if all(results[dep].status in {AgentStatus.PASS, AgentStatus.REVIEW}
                            for dep in self.tasks[name].depends_on)
                 ]
                 if not ready:

@@ -15,11 +15,13 @@ class AgentStatus(str, Enum):
 
 @dataclass(frozen=True)
 class TaskSpec:
-    """A named task in a directed acyclic workflow."""
+    """A named DAG task with an optional bounded, task-specific repair hook."""
     name: str
     handler: Callable[["AgentContext"], Any]
     depends_on: tuple[str, ...] = ()
     description: str = ""
+    repair_handler: Callable[["AgentContext", "AgentResult"], Any] | None = None
+    max_repair_attempts: int = 0
 
     def __post_init__(self) -> None:
         if not self.name or self.name.strip() != self.name:
@@ -28,6 +30,12 @@ class TaskSpec:
             raise ValueError(f"Task {self.name!r} cannot depend on itself.")
         if len(set(self.depends_on)) != len(self.depends_on):
             raise ValueError(f"Task {self.name!r} has duplicate dependencies.")
+        if not 0 <= self.max_repair_attempts <= 3:
+            raise ValueError("max_repair_attempts must be between 0 and 3.")
+        if self.max_repair_attempts and self.repair_handler is None:
+            raise ValueError("A repair_handler is required when repair attempts are enabled.")
+        if self.repair_handler is not None and not callable(self.repair_handler):
+            raise ValueError("repair_handler must be callable.")
 
 @dataclass(frozen=True)
 class AgentContext:
@@ -46,6 +54,7 @@ class AgentResult:
     started_at: float = field(default_factory=time)
     finished_at: float | None = None
     duration_ms: float | None = None
+    remediation_history: list[dict[str, Any]] = field(default_factory=list)
 
     def finish(self, status: AgentStatus, *, output: Any = None,
                error: str | None = None, duration_ms: float | None = None) -> None:

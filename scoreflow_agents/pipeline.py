@@ -1,10 +1,4 @@
-"""Declared ScoreFlow task graph matching the current single-writer flow.
-
-Only source metadata OCR and source preprocessing start independently. All
-MusicXML-producing stages remain ordered because they currently write
-successive canonical MusicXML artifacts. Read-only MusicXML theory analysis
-runs alongside semantic QA after layout; the renderer waits for both gates.
-"""
+"""Declared ScoreFlow task graph matching the current single-writer flow."""
 from __future__ import annotations
 from typing import Any, Callable, Mapping
 from .contracts import AgentContext, TaskSpec
@@ -30,18 +24,30 @@ TASK_DEPENDENCIES = (
 SCORE_FLOW_TASKS = tuple(name for name, _ in TASK_DEPENDENCIES)
 
 def build_scoreflow_orchestrator(
-    handlers: Mapping[str, Callable[[AgentContext], Any]], *, max_workers: int = 4
+    handlers: Mapping[str, Callable[[AgentContext], Any]], *, max_workers: int = 4,
+    repair_handlers: Mapping[str, Callable[[AgentContext, Any], Any]] | None = None,
+    max_repair_attempts: int = 1,
 ) -> AgentOrchestrator:
-    """Build the DAG from verified handlers; missing stages fail fast."""
+    """Build the 15-stage DAG and optionally inject bounded per-stage repair agents."""
     missing = set(SCORE_FLOW_TASKS) - set(handlers)
     extra = set(handlers) - set(SCORE_FLOW_TASKS)
     if missing or extra:
         raise ValueError(
             f"Handler mismatch; missing={sorted(missing)}, extra={sorted(extra)}"
         )
+    repairs = dict(repair_handlers or {})
+    unknown_repairs = set(repairs) - set(SCORE_FLOW_TASKS)
+    if unknown_repairs:
+        raise ValueError(f"Repair handlers target unknown stages: {sorted(unknown_repairs)}")
+    if repairs and not 1 <= max_repair_attempts <= 3:
+        raise ValueError("max_repair_attempts must be between 1 and 3 when repair handlers are supplied.")
     tasks = [
-        TaskSpec(name=name, handler=handlers[name], depends_on=dependencies,
-                 description=f"ScoreFlow stage: {name}")
+        TaskSpec(
+            name=name, handler=handlers[name], depends_on=dependencies,
+            description=f"ScoreFlow stage: {name}",
+            repair_handler=repairs.get(name),
+            max_repair_attempts=max_repair_attempts if name in repairs else 0,
+        )
         for name, dependencies in TASK_DEPENDENCIES
     ]
     return AgentOrchestrator(tasks, max_workers=max_workers)
