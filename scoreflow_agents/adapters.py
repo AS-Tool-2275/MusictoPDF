@@ -316,6 +316,7 @@ def _engraving_annotation_signature(path: str | Path) -> tuple[Any, ...]:
         "font-family", "font-size", "font-style", "font-weight",
         "color", "underline", "overline", "line-through", "enclosure",
         "placement", "justify", "print-object", "print-spacing",
+        "page", "halign", "valign", "rotation",
     }
     part_list = next((node for node in root if local(node) == "part-list"), None)
     part_list_signature = canonical(part_list) if part_list is not None else None
