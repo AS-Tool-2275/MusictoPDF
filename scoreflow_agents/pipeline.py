@@ -28,8 +28,8 @@ TASK_DEPENDENCIES = (
     ("render_pdf", ("musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa")),
     ("pdf_visual_qa", ("render_pdf", "musicxml_qa", "layout", "source_preprocess")),
     ("independent_validator", (
-        "omr", "omr_rest_reconciliation", "musicxml_qa",
-        "musicxml_theory_qa", "musicxml_integrity_qa",
+        "omr", "omr_rest_reconciliation", "typography_resolution",
+        "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa",
         "render_pdf", "pdf_visual_qa"
     )),
     ("knowledge_curator", ("knowledge_research", "independent_validator", "musicxml_integrity_qa")),
