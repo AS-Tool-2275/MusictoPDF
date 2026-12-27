@@ -220,6 +220,63 @@ def _musicxml_integrity_report(source_path: str | Path, candidate_path: str | Pa
 
 
 
+def _protected_music_event_signature(path: str | Path) -> tuple[Any, ...]:
+    """Capture musical structure that OCR/layout stages are not allowed to change.
+
+    Lyrics, chord/harmony annotations, print/layout directives and text directions
+    are intentionally excluded because dedicated stages may add or reposition
+    them. Measure attributes, cursor movement, rests, pitched events, accidentals,
+    ties, slurs, tuplets, beams and barline repeat/ending structures are retained.
+    """
+    from lxml import etree
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(path), parser).getroot()
+
+    def local(node: Any) -> str:
+        return etree.QName(node).localname
+
+    def canonical(node: Any) -> str:
+        return etree.tostring(
+            node, method="c14n", exclusive=True, with_comments=False
+        ).decode("utf-8")
+
+    protected_note_children = {
+        "pitch", "rest", "unpitched", "duration", "voice", "staff",
+        "instrument", "accidental", "tie", "notations", "beam", "stem",
+        "chord", "grace", "cue", "time-modification", "notehead", "play",
+        "listen",
+    }
+    protected_measure_children = {"attributes", "backup", "forward", "barline"}
+    result = []
+    for part_index, part in enumerate(
+        node for node in root if local(node) == "part"
+    ):
+        part_id = part.get("id", str(part_index + 1))
+        measures = []
+        for measure_index, measure in enumerate(
+            node for node in part if local(node) == "measure"
+        ):
+            events = []
+            for child in measure:
+                name = local(child)
+                if name in protected_measure_children:
+                    events.append((name, canonical(child)))
+                elif name == "note":
+                    protected_children = tuple(
+                        (local(note_child), canonical(note_child))
+                        for note_child in child
+                        if local(note_child) in protected_note_children
+                    )
+                    events.append(("note", protected_children))
+            measures.append((
+                measure.get("number", str(measure_index + 1)),
+                tuple(events),
+            ))
+        result.append((part_id, tuple(measures)))
+    return tuple(result)
+
+
 def _resolve_confirmed_musicxml_baseline(
     config: Mapping[str, Any], sources: list[Path], omr_baseline: Path,
 ) -> tuple[Path, bool, str]:
@@ -676,6 +733,7 @@ def build_runtime_handlers(
         cfg = _config(context)
         sources = _sources(cfg)
         omr_result = _dep(context, "omr")
+        reconciled = _dep(context, "omr_rest_reconciliation")
         qa = _dep(context, "musicxml_qa")
         theory = _dep(context, "musicxml_theory_qa")
         integrity = _dep(context, "musicxml_integrity_qa")
@@ -683,9 +741,11 @@ def build_runtime_handlers(
         pdfqa = _dep(context, "pdf_visual_qa")
         final_xml = _artifact(qa, "musicxml")
         final_pdf = _artifact(pdfqa, "pdf")
-        omr_baseline = _artifact(omr_result, "musicxml")
+        # Rest reconciliation is the accepted semantic baseline: it removes
+        # only source-unbacked boundary rests before later lyric/chord/layout work.
+        reconciled_baseline = _artifact(reconciled, "musicxml")
         baseline, source_confirmed, confirmation_method = _resolve_confirmed_musicxml_baseline(
-            cfg, sources, omr_baseline
+            cfg, sources, reconciled_baseline
         )
         # Compare pitched events only: the approved rest-reconciliation stage
         # may remove unsupported boundary rests, but must not alter pitches or
@@ -718,6 +778,8 @@ def build_runtime_handlers(
 
         before = pitched_signature(baseline)
         after = pitched_signature(final_xml)
+        protected_before = _protected_music_event_signature(baseline)
+        protected_after = _protected_music_event_signature(final_xml)
         issues = []
         review_items = []
         if not source_confirmed:
@@ -736,6 +798,15 @@ def build_runtime_handlers(
                 "first_difference": next(
                     (i for i, pair in enumerate(zip(before, after)) if pair[0] != pair[1]),
                     min(len(before), len(after)),
+                ),
+            })
+        if protected_before != protected_after:
+            issues.append({
+                "code": "PROTECTED_MUSIC_SEMANTICS_CHANGED",
+                "message": (
+                    "Measure attributes/cursor movement, rests, accidentals, ties, "
+                    "slurs, tuplets, beams or barline repeat/ending data changed "
+                    "between the accepted baseline and final MusicXML."
                 ),
             })
         if not final_pdf.is_file() or final_pdf.stat().st_size <= 0:
@@ -761,6 +832,12 @@ def build_runtime_handlers(
             "pitched_event_count_before": len(before),
             "pitched_event_count_after": len(after),
             "pitched_event_signature_preserved": before == after,
+            "protected_music_semantics_preserved": protected_before == protected_after,
+            "protected_music_semantics_scope": [
+                "measure attributes and divisions", "backup/forward cursor movement",
+                "pitched note and rest sequence", "accidentals", "ties and slurs",
+                "tuplets and beams", "barline repeats and endings",
+            ],
             "pdf_bytes": final_pdf.stat().st_size if final_pdf.is_file() else 0,
             "issues": issues,
             "review_items": review_items,
