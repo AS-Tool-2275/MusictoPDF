@@ -142,7 +142,7 @@ class RuntimeAdapterTests(unittest.TestCase):
           <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch>
             <duration>2</duration><voice>1</voice><staff>1</staff>
             <accidental>sharp</accidental><tie type="start"/>
-            <notations><tied type="start"/><slur type="start" number="1"/></notations>
+            <notations><tied type="start"/><slur type="start" number="1" default-x="5" placement="above"/></notations>
             <type>half</type></note>
           <note><rest/><duration>2</duration><voice>1</voice><staff>1</staff></note>
           <barline location="right"><repeat direction="backward" times="2"/></barline>
@@ -156,6 +156,9 @@ class RuntimeAdapterTests(unittest.TestCase):
             # OCR may add lyrics/chords and layout may add print directives;
             # these are not musical-event mutations.
             display_only = source_xml.replace(
+                'default-x="5" placement="above"',
+                'default-x="15" placement="below"',
+            ).replace(
                 "</measure>",
                 '<direction><direction-type><words>Allegro</words></direction-type></direction>'
                 '<harmony><root><root-step>C</root-step></root></harmony>'
