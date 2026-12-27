@@ -1265,6 +1265,7 @@ if run and uploaded:
                                     expected_systems_per_page=expected_distribution,
                                     lyric_tokens=lyric_inventory,
                                     chord_tokens=musicxml_chord_tokens(source_for_render),
+                                    expected_page_size_mm=(406.4, 228.6),
                                 )
                                 st.write("**PDF Visual QA – kiểm tra từ trang PDF thật**")
                                 st.json({

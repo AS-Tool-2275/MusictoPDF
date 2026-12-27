@@ -467,6 +467,8 @@ def build_runtime_handlers(
         options = dict(cfg.get("layout_options") or {})
         if not options:
             raise ValueError("scoreflow.layout_options must define the selected page and lyric typography profile.")
+        options["page_width_mm"] = 406.4
+        options["page_height_mm"] = 228.6
         # The OMR evidence path is owned by the pipeline, never by caller config.
         options.pop("omr_json_path", None)
         omr_result = _dep(context, "omr")
@@ -552,6 +554,8 @@ def build_runtime_handlers(
         options = dict(cfg.get("render_options") or {})
         if not options:
             raise ValueError("scoreflow.render_options must define the PDF rendering profile.")
+        options["page_width_mm"] = 406.4
+        options["page_height_mm"] = 228.6
         options.pop("report_path", None)
         modules = _load_modules()
         output = _workdir(cfg) / "score.final.pdf"
@@ -577,6 +581,7 @@ def build_runtime_handlers(
         options = dict(cfg.get("pdf_qa_options") or {})
         options.pop("lyric_tokens", None)
         options.pop("chord_tokens", None)
+        options["expected_page_size_mm"] = (406.4, 228.6)
         layout_result = _dep(context, "layout")
         layout_report = layout_result.get("report") or {}
         expected_system_count = (

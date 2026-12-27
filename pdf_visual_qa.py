@@ -16,6 +16,9 @@ MIN_LYRIC_WORD_GAP_MM = 3.0
 MIN_LYRIC_WORD_GAP_PT = MIN_LYRIC_WORD_GAP_MM * 72.0 / 25.4
 MIN_LYRIC_STAFF_CLEARANCE_PT = 10.0
 MIN_LYRIC_CHORD_GAP_PT = 14.0
+TARGET_PAGE_SIZE_MM = (406.4, 228.6)
+PAGE_SIZE_TOLERANCE_MM = 0.5
+MIN_MULTI_SYSTEM_VERTICAL_OCCUPANCY = 0.28
 
 
 def _staff_system_count(page: fitz.Page, dpi: int = 144) -> tuple[int, list[dict[str, Any]]]:
@@ -480,6 +483,9 @@ def inspect_pdf_layout(
     expected_systems_per_page: list[int] | None = None,
     lyric_tokens: list[str] | None = None,
     chord_tokens: list[str] | None = None,
+    expected_page_size_mm: tuple[float, float] | None = None,
+    page_size_tolerance_mm: float = PAGE_SIZE_TOLERANCE_MM,
+    min_multi_system_vertical_occupancy: float = MIN_MULTI_SYSTEM_VERTICAL_OCCUPANCY,
     dpi: int = 144,
 ) -> dict[str, Any]:
     path = Path(pdf_path)
@@ -512,6 +518,12 @@ def inspect_pdf_layout(
                     round(page.rect.width * 25.4 / 72, 2),
                     round(page.rect.height * 25.4 / 72, 2),
                 ],
+                "vertical_occupancy_ratio": (
+                    round(
+                        max(item["bottom_ratio"] for item in systems)
+                        - min(item["top_ratio"] for item in systems), 4
+                    ) if systems else 0.0
+                ),
                 "text_geometry": geometry,
             })
 
@@ -519,6 +531,40 @@ def inspect_pdf_layout(
     actual_total = sum(actual_counts)
     staffless_pages = [index for index, count in enumerate(actual_counts, 1) if count == 0]
     warnings = []
+    page_size_mismatches = []
+    underfilled_pages = []
+    for item in pages:
+        actual_size = item["page_size_mm"]
+        if expected_page_size_mm is not None and (
+            abs(actual_size[0] - float(expected_page_size_mm[0])) > page_size_tolerance_mm
+            or abs(actual_size[1] - float(expected_page_size_mm[1])) > page_size_tolerance_mm
+        ):
+            page_size_mismatches.append({
+                "page": item["page"], "expected_mm": list(expected_page_size_mm),
+                "actual_mm": actual_size,
+            })
+        occupancy = item["vertical_occupancy_ratio"]
+        if (
+            item["systems_detected"] >= 2
+            and occupancy < min_multi_system_vertical_occupancy
+        ):
+            underfilled_pages.append({
+                "page": item["page"], "systems_detected": item["systems_detected"],
+                "vertical_occupancy_ratio": occupancy,
+                "minimum_ratio": min_multi_system_vertical_occupancy,
+            })
+    if page_size_mismatches:
+        warnings.append({
+            "code": "pdf_page_size_mismatch",
+            "pages": page_size_mismatches,
+            "message": "Kích thước trang PDF không khớp khổ trình chiếu 16:9 đã chọn.",
+        })
+    if underfilled_pages:
+        warnings.append({
+            "code": "pdf_page_underfilled",
+            "pages": underfilled_pages,
+            "message": "Các hệ khuông chiếm quá ít chiều cao trang; có thể đang để thừa khoảng trắng lớn.",
+        })
     if staffless_pages:
         warnings.append({
             "code": "pdf_page_without_staff",
@@ -589,6 +635,10 @@ def inspect_pdf_layout(
         "actual_system_count": actual_total,
         "expected_system_count": expected_system_count,
         "expected_systems_per_page": expected_systems_per_page,
+        "expected_page_size_mm": list(expected_page_size_mm) if expected_page_size_mm else None,
+        "page_size_tolerance_mm": page_size_tolerance_mm,
+        "page_size_mismatches": page_size_mismatches,
+        "underfilled_pages": underfilled_pages,
         "text_geometry_status": geometry_status,
         "text_word_count": total_text_words,
         "text_collision_count": collision_total,
@@ -601,5 +651,5 @@ def inspect_pdf_layout(
         "staffless_pages": staffless_pages,
         "page_details": pages,
         "lyric_inventory_supplied": lyric_tokens is not None,
-        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, and page overflow at {dpi} DPI.",
+        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; page size checked against expected physical dimensions; multi-system vertical occupancy measured; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, and page overflow at {dpi} DPI.",
     }
