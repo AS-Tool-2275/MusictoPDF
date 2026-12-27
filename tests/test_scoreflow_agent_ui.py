@@ -34,11 +34,12 @@ class ScoreFlowAgentUiWiringTests(unittest.TestCase):
         ):
             self.assertIn(required_guard, self.source)
 
-    def test_scanned_source_requires_reference_xml_or_explicit_user_attestation_for_release(self):
+    def test_scanned_source_requires_reference_xml_for_release(self):
         self.assertIn("dag_reference_musicxml = st.file_uploader(", self.source)
-        self.assertIn("dag_source_attested = st.checkbox(", self.source)
-        self.assertIn('"source_music_content_confirmed": bool(dag_source_attested and not is_dag_musicxml)', self.source)
+        self.assertIn('"source_music_content_confirmed": False', self.source)
         self.assertIn('"confirmed_source_musicxml_path": (', self.source)
+        self.assertNotIn("dag_source_attested", self.source)
+        self.assertIn("Không có file đối chứng thì kết quả chỉ là Preview/REVIEW.", self.source)
         self.assertIn("protected semantics=", self.source)
 
     def test_dag_uses_real_runtime_handlers_and_persistent_checkpoint(self):
