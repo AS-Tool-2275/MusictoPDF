@@ -331,6 +331,60 @@ def _engraving_annotation_signature(path: str | Path) -> tuple[Any, ...]:
     return (part_list_signature, tuple(result))
 
 
+def _lyric_assignment_signature(path: str | Path) -> tuple[Any, ...]:
+    """Capture verse text/syllabification/extenders attached to each note.
+
+    The signature is built after lyric OCR/section normalization and before
+    engraving. Display coordinates and font styling are ignored; note order,
+    lyric verse/number, text, syllabic state and melisma extender are retained.
+    """
+    import copy
+    from lxml import etree
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(path), parser).getroot()
+
+    def local(node: Any) -> str:
+        return etree.QName(node).localname
+
+    def canonical(node: Any) -> str:
+        return etree.tostring(
+            node, method="c14n", exclusive=True, with_comments=False
+        ).decode("utf-8")
+
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+    }
+    result = []
+    for part_index, part in enumerate(node for node in root if local(node) == "part"):
+        part_id = part.get("id", str(part_index + 1))
+        measures = []
+        for measure_index, measure in enumerate(
+            node for node in part if local(node) == "measure"
+        ):
+            note_events = []
+            for note_index, note in enumerate(
+                node for node in measure if local(node) == "note"
+            ):
+                lyric_signatures = []
+                for lyric in (node for node in note if local(node) == "lyric"):
+                    clone = copy.deepcopy(lyric)
+                    for element in clone.iter():
+                        for attribute in list(element.attrib):
+                            if local_attribute(attribute) in layout_attributes:
+                                del element.attrib[attribute]
+                    lyric_signatures.append(canonical(clone))
+                note_events.append((note_index, tuple(lyric_signatures)))
+            measures.append((
+                measure.get("number", str(measure_index + 1)),
+                tuple(note_events),
+            ))
+        result.append((part_id, tuple(measures)))
+    return tuple(result)
+
+
 def local_attribute(name: str) -> str:
     """Return an attribute local name, including namespaced attributes."""
     return name.rsplit("}", 1)[-1]
@@ -842,6 +896,8 @@ def build_runtime_handlers(
         annotations_baseline = _artifact(typography, "musicxml")
         annotations_before = _engraving_annotation_signature(annotations_baseline)
         annotations_after = _engraving_annotation_signature(final_xml)
+        lyrics_before = _lyric_assignment_signature(annotations_baseline)
+        lyrics_after = _lyric_assignment_signature(final_xml)
         issues = []
         review_items = []
         if not source_confirmed:
@@ -869,6 +925,14 @@ def build_runtime_handlers(
                     "Measure attributes/cursor movement, rests, accidentals, ties, "
                     "slurs, tuplets, beams or barline repeat/ending data changed "
                     "between the accepted baseline and final MusicXML."
+                ),
+            })
+        if lyrics_before != lyrics_after:
+            issues.append({
+                "code": "LYRIC_ASSIGNMENT_CHANGED",
+                "message": (
+                    "Lyric text, verse number, syllabification, melisma extender or "
+                    "the note-to-lyric assignment changed after typography."
                 ),
             })
         if annotations_before != annotations_after:
@@ -904,6 +968,14 @@ def build_runtime_handlers(
             "pitched_event_signature_preserved": before == after,
             "protected_music_semantics_preserved": protected_before == protected_after,
             "engraving_annotations_preserved": annotations_before == annotations_after,
+            "lyric_assignment_preserved": lyrics_before == lyrics_after,
+            "lyric_assignment_baseline": str(annotations_baseline),
+            "lyric_assignment_scope": [
+                "note-to-lyric association and note order",
+                "verse/lyric number and name",
+                "Vietnamese/other lyric text",
+                "syllabification and melisma extender start/continue/stop",
+            ],
             "engraving_annotation_baseline": str(annotations_baseline),
             "engraving_annotation_scope": [
                 "source direction words and rehearsal text",
