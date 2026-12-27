@@ -64,5 +64,35 @@ class TestNativeLayout(unittest.TestCase):
         self.assertEqual(result.page_count, 0)
 
 
+    def test_rejects_non_finite_system_geometry(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    SystemBlock("BAD", 30, (value,))
+
+    def test_rejects_non_finite_page_geometry_and_scaling(self):
+        with self.assertRaisesRegex(ValueError, "finite"):
+            layout_systems_sequentially(
+                [SystemBlock("S1", 20)],
+                page_height_mm=float("inf"),
+                top_margin_mm=10,
+                bottom_margin_mm=10,
+            )
+        with self.assertRaisesRegex(ValueError, "finite"):
+            layout_systems_sequentially(
+                [SystemBlock("S1", 20)],
+                page_height_mm=100,
+                top_margin_mm=float("nan"),
+                bottom_margin_mm=10,
+            )
+        with self.assertRaisesRegex(ValueError, "finite"):
+            layout_systems_sequentially(
+                [SystemBlock("S1", 20)],
+                page_height_mm=100,
+                top_margin_mm=10,
+                bottom_margin_mm=10,
+                minimum_lyric_scale=float("nan"),
+            )
+
 if __name__ == "__main__":
     unittest.main()
