@@ -25,7 +25,7 @@ def _build_test_font(path: Path) -> None:
     glyphs["noteheadBlack"] = pen.glyph()
     glyphs[".notdef"] = TTGlyphPen(None).glyph()
     builder.setupGlyf(glyphs)
-    builder.setupHorizontalMetrics({".notdef": (500, 0), "noteheadBlack": (800, 50)})
+    builder.setupHorizontalMetrics({".notdef": (500, 0), "noteheadBlack": (800, 100)})
     builder.setupHorizontalHeader(ascent=800, descent=-200)
     builder.setupNameTable({"familyName": "ScoreFlow Test", "styleName": "Regular"})
     builder.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
