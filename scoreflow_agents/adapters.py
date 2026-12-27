@@ -319,6 +319,25 @@ def _engraving_annotation_signature(path: str | Path) -> tuple[Any, ...]:
     }
     part_list = next((node for node in root if local(node) == "part-list"), None)
     part_list_signature = canonical(part_list) if part_list is not None else None
+    metadata_signature = []
+    for node in root:
+        name = local(node)
+        if name in {"work", "movement-title", "credit"}:
+            clone = copy.deepcopy(node)
+            for element in clone.iter():
+                for attribute in list(element.attrib):
+                    if local_attribute(attribute) in layout_attributes:
+                        del element.attrib[attribute]
+            metadata_signature.append((name, canonical(clone)))
+        elif name == "identification":
+            identity_fields = [
+                child for child in node
+                if local(child) in {"creator", "rights", "source", "relation", "miscellaneous"}
+            ]
+            metadata_signature.append((
+                "identification",
+                tuple((local(child), canonical(child)) for child in identity_fields),
+            ))
     result = []
     for part_index, part in enumerate(node for node in root if local(node) == "part"):
         part_id = part.get("id", str(part_index + 1))
@@ -341,7 +360,7 @@ def _engraving_annotation_signature(path: str | Path) -> tuple[Any, ...]:
                 tuple(events),
             ))
         result.append((part_id, tuple(measures)))
-    return (part_list_signature, tuple(result))
+    return (tuple(metadata_signature), part_list_signature, tuple(result))
 
 
 def _lyric_assignment_signature(path: str | Path) -> tuple[Any, ...]:
