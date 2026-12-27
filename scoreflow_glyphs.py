@@ -108,10 +108,10 @@ def flag_for_type(note_type: str, stem_direction: str) -> Glyph:
     """Resolve a single-note flag; beamed groups must be rendered as beams."""
     if stem_direction not in {"up", "down"}:
         raise ValueError("stem_direction must be 'up' or 'down'")
-    levels = {"eighth": 1, "16th": 2, "32nd": 3}
-    if note_type not in levels:
+    flag_names = {"eighth": "8th", "16th": "16th", "32nd": "32nd"}
+    if note_type not in flag_names:
         raise ValueError(f"No single flag mapping for note type: {note_type!r}")
-    return get_glyph(f"flag{levels[note_type] * 8}th{stem_direction.title()}")
+    return get_glyph(f"flag{flag_names[note_type]}{stem_direction.title()}")
 
 
 def glyph_character(name: str) -> str:
