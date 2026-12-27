@@ -62,15 +62,15 @@ def _sources(config: Mapping[str, Any]) -> list[Path]:
 
 
 def _is_musicxml(config: Mapping[str, Any], sources: list[Path]) -> bool:
-    explicit = config.get("input_kind")
-    if explicit:
-        return str(explicit).casefold() in {"musicxml", "xml"}
     suffix = sources[0].suffix.casefold()
     if suffix == ".mxl":
         raise ValueError(
             "Compressed .mxl input must be unpacked to score-partwise MusicXML "
             "before this adapter pipeline; refusing to pass a ZIP container to XML stages."
         )
+    explicit = config.get("input_kind")
+    if explicit:
+        return str(explicit).casefold() in {"musicxml", "xml"}
     return suffix in {".musicxml", ".xml"}
 
 
@@ -384,6 +384,8 @@ def build_runtime_handlers(
         options = dict(cfg.get("layout_options") or {})
         if not options:
             raise ValueError("scoreflow.layout_options must define the selected page and lyric typography profile.")
+        # The OMR evidence path is owned by the pipeline, never by caller config.
+        options.pop("omr_json_path", None)
         omr_result = _dep(context, "omr")
         omr_json = omr_result.get("artifacts", {}).get("omr_json")
         if _is_musicxml(cfg, _sources(cfg)):
@@ -407,16 +409,15 @@ def build_runtime_handlers(
         source = _artifact(layout_result, "musicxml")
         omr_result = _dep(context, "omr")
         options = dict(cfg.get("qa_options") or {})
+        options.setdefault("allowed_partial_measures", cfg.get("partial_measures"))
+        options.setdefault("section_start_measures", cfg.get("section_start_measures"))
+        options.setdefault("auto_merge_split_measures", bool(cfg.get("auto_merge_split_measures", False)))
+        options.setdefault("omr_json_path", omr_result.get("artifacts", {}).get("omr_json"))
         output = _workdir(cfg) / "score.qa.musicxml"
         report_path = _workdir(cfg) / _REPORT_NAME["musicxml_qa"]
         modules = _load_modules()
         report = modules["musicxml_qa"].validate_and_repair_musicxml(
-            source, output, report_path,
-            allowed_partial_measures=cfg.get("partial_measures"),
-            section_start_measures=cfg.get("section_start_measures"),
-            auto_merge_split_measures=bool(cfg.get("auto_merge_split_measures", False)),
-            omr_json_path=omr_result.get("artifacts", {}).get("omr_json"),
-            **options,
+            source, output, report_path, **options
         )
         if not output.is_file():
             return _manifest("musicxml_qa", status="FAIL", report=report,
@@ -444,6 +445,7 @@ def build_runtime_handlers(
         options = dict(cfg.get("render_options") or {})
         if not options:
             raise ValueError("scoreflow.render_options must define the PDF rendering profile.")
+        options.pop("report_path", None)
         modules = _load_modules()
         output = _workdir(cfg) / "score.final.pdf"
         report_path = _workdir(cfg) / _REPORT_NAME["render_pdf"]
@@ -466,6 +468,8 @@ def build_runtime_handlers(
         lyric_tokens = modules["scoreflow_direct_verovio"]._musicxml_lyric_texts(musicxml)
         chord_tokens = modules["pdf_visual_qa"].musicxml_chord_tokens(musicxml)
         options = dict(cfg.get("pdf_qa_options") or {})
+        options.pop("lyric_tokens", None)
+        options.pop("chord_tokens", None)
         report = modules["pdf_visual_qa"].inspect_pdf_layout(
             pdf, lyric_tokens=lyric_tokens, chord_tokens=chord_tokens, **options
         )
