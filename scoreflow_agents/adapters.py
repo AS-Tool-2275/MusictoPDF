@@ -26,6 +26,7 @@ _REPORT_NAME = {
     "layout": "layout.json",
     "musicxml_qa": "musicxml_qa.json",
     "musicxml_theory_qa": "musicxml_theory_qa.json",
+    "musicxml_integrity_qa": "musicxml_integrity_qa.json",
     "render_pdf": "render_pdf.json",
     "pdf_visual_qa": "pdf_visual_qa.json",
     "independent_validator": "independent_validator.json",
@@ -120,6 +121,88 @@ def _artifact(manifest: Mapping[str, Any], key: str) -> Path:
     if not path.is_file():
         raise FileNotFoundError(f"Required artifact {key!r} does not exist: {path}")
     return path
+
+
+
+def _musicxml_integrity_report(source_path: str | Path, candidate_path: str | Path, *,
+    allow_partial_measure_flags: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+    """Compare musical structure; only duration-derived note type/dot markup may differ."""
+    import copy
+    import hashlib
+    from lxml import etree
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    allowed = {str(v).strip() for v in allow_partial_measure_flags if str(v).strip()}
+    flag_names = {"implicit", "non-controlling"}
+
+    def canonical(node: Any) -> str:
+        return etree.tostring(node, method="c14n", exclusive=True, with_comments=False).decode("utf-8")
+
+    def snapshot(path: Path) -> tuple[Any, dict[tuple[str, str], dict[str, str]]]:
+        root = etree.parse(str(path), parser).getroot()
+        if etree.QName(root).localname != "score-partwise":
+            raise ValueError("MusicXML integrity QA supports score-partwise documents only.")
+        header = [canonical(n) for n in root if etree.QName(n).localname != "part"]
+        parts, flags = [], {}
+        for pi, part in enumerate(n for n in root if etree.QName(n).localname == "part"):
+            pid = part.get("id", str(pi + 1))
+            measures = []
+            for mi, measure in enumerate(n for n in part if etree.QName(n).localname == "measure"):
+                number = measure.get("number", str(mi + 1))
+                key = (pid, number)
+                flags[key] = {f: measure.get(f) for f in flag_names if measure.get(f) is not None}
+                attrs = dict(measure.attrib)
+                if number in allowed:
+                    for flag in flag_names:
+                        attrs.pop(flag, None)
+                children = []
+                for child in measure:
+                    local = etree.QName(child).localname
+                    if local == "note":
+                        clone = copy.deepcopy(child)
+                        for item in list(clone):
+                            if etree.QName(item).localname in {"type", "dot"}:
+                                clone.remove(item)
+                        children.append((local, canonical(clone)))
+                    else:
+                        children.append((local, canonical(child)))
+                measures.append((number, tuple(sorted(attrs.items())), tuple(children)))
+            parts.append((pid, tuple(measures)))
+        return (etree.QName(root).localname, tuple(sorted(root.attrib.items())),
+                tuple(header), tuple(parts)), flags
+
+    before, before_flags = snapshot(Path(source_path))
+    after, after_flags = snapshot(Path(candidate_path))
+    flag_issues = []
+    for key in sorted(set(before_flags) | set(after_flags)):
+        old, new = before_flags.get(key, {}), after_flags.get(key, {})
+        for flag, value in old.items():
+            if new.get(flag) != value:
+                flag_issues.append({"code":"PICKUP_MEASURE_FLAG_CHANGED","part":key[0],
+                    "measure":key[1],"flag":flag,"source":value,"candidate":new.get(flag)})
+        for flag, value in new.items():
+            if flag not in old and not (key[1] in allowed and flag in flag_names and value == "yes"):
+                flag_issues.append({"code":"UNEXPECTED_MEASURE_FLAG_ADDED","part":key[0],
+                    "measure":key[1],"flag":flag,"candidate":value})
+
+    before_json = json.dumps(before, ensure_ascii=False, separators=(",", ":"))
+    after_json = json.dumps(after, ensure_ascii=False, separators=(",", ":"))
+    same = before == after and not flag_issues
+    return {
+        "engine":"ScoreFlow MusicXML Semantic Integrity QA",
+        "status":"PASS" if same else "FAIL",
+        "source_signature":hashlib.sha256(before_json.encode()).hexdigest(),
+        "candidate_signature":hashlib.sha256(after_json.encode()).hexdigest(),
+        "structural_signature_preserved":before == after,
+        "pickup_flags_preserved":not flag_issues,
+        "allowed_partial_measure_flags":sorted(allowed),
+        "issues":flag_issues + ([] if before == after else [{"code":"MUSICXML_SEMANTIC_STRUCTURE_CHANGED"}]),
+        "checked_invariants":["note/rest count and order","pitch and duration","voice and staff",
+            "ties and slurs","accidentals","lyrics and melisma extenders","key/time/clef",
+            "repeats and endings","measure boundaries and pickup flags"],
+        "permitted_differences":["direct note-level <type>/<dot> when duration is unchanged",
+            "implicit/non-controlling=yes only for user-declared partial measures"],
+    }
 
 
 def _load_modules() -> dict[str, Any]:
@@ -426,8 +509,9 @@ def build_runtime_handlers(
                          artifacts={"musicxml": str(output), "report": str(report_path)})
 
     def musicxml_theory_qa(context: AgentContext) -> dict[str, Any]:
-        layout_result = _dep(context, "layout")
-        source = _artifact(layout_result, "musicxml")
+        # Inspect the exact immutable MusicXML artifact that will be rendered.
+        qa = _dep(context, "musicxml_qa")
+        source = _artifact(qa, "musicxml")
         modules = _load_modules()
         report = modules["musicxml_theory_qa"].analyze_musicxml_theory(source)
         report_path = _workdir(_config(context)) / _REPORT_NAME["musicxml_theory_qa"]
@@ -435,12 +519,35 @@ def build_runtime_handlers(
         return _manifest("musicxml_theory_qa", status=_status(report), report=report,
                          artifacts={"musicxml": str(source), "report": str(report_path)})
 
+    def musicxml_integrity_qa(context: AgentContext) -> dict[str, Any]:
+        cfg = _config(context)
+        layout = _dep(context, "layout")
+        qa = _dep(context, "musicxml_qa")
+        source = _artifact(layout, "musicxml")
+        candidate = _artifact(qa, "musicxml")
+        allowed = {str(v).strip() for v in (cfg.get("partial_measures") or ())}
+        for value in (cfg.get("section_start_measures") or ()):
+            text_value = str(value).strip()
+            if text_value:
+                allowed.add(text_value)
+                if text_value.isdigit() and int(text_value) > 1:
+                    allowed.add(str(int(text_value) - 1))
+        report = _musicxml_integrity_report(source, candidate,
+                                            allow_partial_measure_flags=sorted(allowed))
+        report_path = _workdir(cfg) / _REPORT_NAME["musicxml_integrity_qa"]
+        _write_json(report_path, report)
+        return _manifest("musicxml_integrity_qa", status=report["status"], report=report,
+                         artifacts={"musicxml":str(candidate),"report":str(report_path)})
+
     def render_pdf(context: AgentContext) -> dict[str, Any]:
         cfg = _config(context)
         qa = _dep(context, "musicxml_qa")
         theory = _dep(context, "musicxml_theory_qa")
+        integrity = _dep(context, "musicxml_integrity_qa")
         if _status(theory.get("report")) == "FAIL":
             raise RuntimeError("Music theory QA failed; PDF rendering is blocked.")
+        if _status(integrity.get("report")) != "PASS":
+            raise RuntimeError("MusicXML semantic integrity QA did not PASS; PDF rendering is blocked.")
         source = _artifact(qa, "musicxml")
         options = dict(cfg.get("render_options") or {})
         if not options:
@@ -518,6 +625,7 @@ def build_runtime_handlers(
         omr_result = _dep(context, "omr")
         qa = _dep(context, "musicxml_qa")
         theory = _dep(context, "musicxml_theory_qa")
+        integrity = _dep(context, "musicxml_integrity_qa")
         pdfqa = _dep(context, "pdf_visual_qa")
         final_xml = _artifact(qa, "musicxml")
         final_pdf = _artifact(pdfqa, "pdf")
@@ -566,13 +674,16 @@ def build_runtime_handlers(
             })
         if not final_pdf.is_file() or final_pdf.stat().st_size <= 0:
             issues.append({"code": "PDF_MISSING_OR_EMPTY"})
-        for name, result in (("musicxml_qa", qa), ("musicxml_theory_qa", theory), ("pdf_visual_qa", pdfqa)):
+        for name, result in (
+            ("musicxml_qa", qa), ("musicxml_theory_qa", theory),
+            ("musicxml_integrity_qa", integrity), ("pdf_visual_qa", pdfqa),
+        ):
             if _status(result.get("report")) == "FAIL":
                 issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
         report = {
             "status": "FAIL" if issues else (
                 "REVIEW" if any(_status(x.get("report")) == "REVIEW"
-                                for x in (qa, theory, pdfqa)) else "PASS"
+                                for x in (qa, theory, integrity, pdfqa)) else "PASS"
             ),
             "pitched_event_count_before": len(before),
             "pitched_event_count_after": len(after),
@@ -599,6 +710,7 @@ def build_runtime_handlers(
         "layout": layout,
         "musicxml_qa": musicxml_qa,
         "musicxml_theory_qa": musicxml_theory_qa,
+        "musicxml_integrity_qa": musicxml_integrity_qa,
         "render_pdf": render_pdf,
         "pdf_visual_qa": pdf_visual_qa,
         "independent_validator": independent_validator,
