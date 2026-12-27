@@ -40,6 +40,7 @@ class ScoreFlowAgentUiWiringTests(unittest.TestCase):
         self.assertIn('"confirmed_source_musicxml_path": (', self.source)
         self.assertNotIn("dag_source_attested", self.source)
         self.assertIn("Không có file đối chứng thì kết quả chỉ là Preview/REVIEW.", self.source)
+        self.assertIn("lyrics/note mapping=", self.source)
         self.assertIn("protected semantics=", self.source)
         self.assertIn("chord/direction semantics=", self.source)
 
