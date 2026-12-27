@@ -732,7 +732,6 @@ def build_runtime_handlers(
     def independent_validator(context: AgentContext) -> dict[str, Any]:
         cfg = _config(context)
         sources = _sources(cfg)
-        omr_result = _dep(context, "omr")
         reconciled = _dep(context, "omr_rest_reconciliation")
         qa = _dep(context, "musicxml_qa")
         theory = _dep(context, "musicxml_theory_qa")
