@@ -152,7 +152,8 @@ bằng chứng và xác nhận.
    khóa Format 2027 + Verovio; MXL và manual measure-merge bị chặn cho đến khi
    có adapter riêng. Với PDF/ảnh, uploader MusicXML đối chứng là tùy chọn nhưng
    bắt buộc để xét Release PASS; không chấp nhận self-attestation trước OMR.
-   Checkpoint được lưu để monitoring nhưng chưa có resume-from-checkpoint.
+   Checkpoint được lưu theo từng Streamlit session để tránh ghi đè giữa người dùng,
+   phục vụ monitoring nhưng chưa có resume-from-checkpoint.
 
 ## Giới hạn còn lại
 
