@@ -277,6 +277,65 @@ def _protected_music_event_signature(path: str | Path) -> tuple[Any, ...]:
     return tuple(result)
 
 
+def _engraving_annotation_signature(path: str | Path) -> tuple[Any, ...]:
+    """Capture source directions and harmony while ignoring engraving coordinates.
+
+    Baseline is taken after chord OCR/typography, so legitimate source chord
+    recognition is included. Coordinates and font styling may move during
+    engraving; words, dynamics, tempo, harmony identity, degrees and offsets
+    remain protected.
+    """
+    import copy
+    from lxml import etree
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(path), parser).getroot()
+
+    def local(node: Any) -> str:
+        return etree.QName(node).localname
+
+    def canonical(node: Any) -> str:
+        return etree.tostring(
+            node, method="c14n", exclusive=True, with_comments=False
+        ).decode("utf-8")
+
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+    }
+    part_list = next((node for node in root if local(node) == "part-list"), None)
+    part_list_signature = canonical(part_list) if part_list is not None else None
+    result = []
+    for part_index, part in enumerate(node for node in root if local(node) == "part"):
+        part_id = part.get("id", str(part_index + 1))
+        measures = []
+        for measure_index, measure in enumerate(
+            node for node in part if local(node) == "measure"
+        ):
+            events = []
+            for child in measure:
+                if local(child) not in {"direction", "harmony", "figured-bass", "sound"}:
+                    continue
+                clone = copy.deepcopy(child)
+                for element in clone.iter():
+                    for attribute in list(element.attrib):
+                        if local_attribute(attribute) in layout_attributes:
+                            del element.attrib[attribute]
+                events.append((local(child), canonical(clone)))
+            measures.append((
+                measure.get("number", str(measure_index + 1)),
+                tuple(events),
+            ))
+        result.append((part_id, tuple(measures)))
+    return (part_list_signature, tuple(result))
+
+
+def local_attribute(name: str) -> str:
+    """Return an attribute local name, including namespaced attributes."""
+    return name.rsplit("}", 1)[-1]
+
+
 def _resolve_confirmed_musicxml_baseline(
     config: Mapping[str, Any], sources: list[Path], omr_baseline: Path,
 ) -> tuple[Path, bool, str]:
@@ -733,6 +792,7 @@ def build_runtime_handlers(
         cfg = _config(context)
         sources = _sources(cfg)
         reconciled = _dep(context, "omr_rest_reconciliation")
+        typography = _dep(context, "typography_resolution")
         qa = _dep(context, "musicxml_qa")
         theory = _dep(context, "musicxml_theory_qa")
         integrity = _dep(context, "musicxml_integrity_qa")
@@ -779,6 +839,9 @@ def build_runtime_handlers(
         after = pitched_signature(final_xml)
         protected_before = _protected_music_event_signature(baseline)
         protected_after = _protected_music_event_signature(final_xml)
+        annotations_baseline = _artifact(typography, "musicxml")
+        annotations_before = _engraving_annotation_signature(annotations_baseline)
+        annotations_after = _engraving_annotation_signature(final_xml)
         issues = []
         review_items = []
         if not source_confirmed:
@@ -808,6 +871,14 @@ def build_runtime_handlers(
                     "between the accepted baseline and final MusicXML."
                 ),
             })
+        if annotations_before != annotations_after:
+            issues.append({
+                "code": "MUSIC_ANNOTATIONS_CHANGED",
+                "message": (
+                    "Source directions, words, tempo/dynamics, harmony or figured-bass "
+                    "semantics changed after the typography stage."
+                ),
+            })
         if not final_pdf.is_file() or final_pdf.stat().st_size <= 0:
             issues.append({"code": "PDF_MISSING_OR_EMPTY"})
         for name, result in (
@@ -832,6 +903,14 @@ def build_runtime_handlers(
             "pitched_event_count_after": len(after),
             "pitched_event_signature_preserved": before == after,
             "protected_music_semantics_preserved": protected_before == protected_after,
+            "engraving_annotations_preserved": annotations_before == annotations_after,
+            "engraving_annotation_baseline": str(annotations_baseline),
+            "engraving_annotation_scope": [
+                "source direction words and rehearsal text",
+                "tempo and dynamics marks/sound events",
+                "harmony roots, qualities and degrees",
+                "figured-bass semantics and timing offsets",
+            ],
             "protected_music_semantics_scope": [
                 "measure attributes and divisions", "backup/forward cursor movement",
                 "pitched note and rest sequence", "accidentals", "ties and slurs",
