@@ -47,12 +47,7 @@ class PipelineResult:
         }
 
 class AgentOrchestrator:
-    """Run independent tasks concurrently and gate dependants on success.
-
-    Worker functions receive deep-copied input/dependency data. They must
-    return JSON-serializable values for checkpoint persistence. A worker never
-    receives another worker's mutable objects or a shared result map.
-    """
+    """Run independent tasks concurrently and gate dependants on success."""
     def __init__(self, tasks: list[TaskSpec] | tuple[TaskSpec, ...],
                  *, max_workers: int = 4) -> None:
         if max_workers < 1:
@@ -93,10 +88,18 @@ class AgentOrchestrator:
         result = AgentResult(task_name=task.name, status=AgentStatus.RUNNING)
         try:
             output = task.handler(context)
-            status = AgentStatus.REVIEW if (
-                isinstance(output, Mapping)
-                and str(output.get("status", "")).upper() == "REVIEW"
-            ) else AgentStatus.PASS
+            raw_status = (
+                str(output.get("status", "")).upper()
+                if isinstance(output, Mapping) else ""
+            )
+            if raw_status in {AgentStatus.FAIL.value, AgentStatus.BLOCKED.value}:
+                status = AgentStatus.FAIL
+            elif raw_status == AgentStatus.REVIEW.value:
+                status = AgentStatus.REVIEW
+            else:
+                # Unknown/absent status does not imply failure; worker exceptions
+                # are captured separately and explicit QA FAIL is always honored.
+                status = AgentStatus.PASS
             result.finish(status, output=output,
                           duration_ms=round((perf_counter() - started) * 1000, 3))
         except Exception as exc:
@@ -190,8 +193,7 @@ class AgentOrchestrator:
                         dep: deepcopy(results[dep].output) for dep in task.depends_on
                     }
                     context = AgentContext(
-                        run_id=run_id,
-                        task_name=name,
+                        run_id=run_id, task_name=name,
                         inputs=MappingProxyType(deepcopy(base_inputs)),
                         dependencies=MappingProxyType(dependency_outputs),
                     )

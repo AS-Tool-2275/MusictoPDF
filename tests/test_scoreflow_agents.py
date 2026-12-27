@@ -23,8 +23,7 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
                 active -= 1
             return {"stage": context.task_name}
         tasks = [
-            TaskSpec("source", worker),
-            TaskSpec("lyrics", worker, ("source",)),
+            TaskSpec("source", worker), TaskSpec("lyrics", worker, ("source",)),
             TaskSpec("chords", worker, ("source",)),
             TaskSpec("merge", worker, ("lyrics", "chords")),
         ]
@@ -48,6 +47,16 @@ class ScoreFlowAgentOrchestratorTests(unittest.TestCase):
         self.assertEqual(result.results["bad"].status, AgentStatus.FAIL)
         self.assertEqual(result.results["downstream"].status, AgentStatus.BLOCKED)
         self.assertEqual(result.results["independent"].status, AgentStatus.PASS)
+
+    def test_explicit_qa_fail_status_blocks_dependants(self):
+        tasks = [
+            TaskSpec("qa", lambda _ctx: {"status": "FAIL", "issues": ["bad score"]}),
+            TaskSpec("release", lambda _ctx: {"status": "PASS"}, ("qa",)),
+        ]
+        result = AgentOrchestrator(tasks).run()
+        self.assertEqual(result.status, AgentStatus.FAIL)
+        self.assertEqual(result.results["qa"].status, AgentStatus.FAIL)
+        self.assertEqual(result.results["release"].status, AgentStatus.BLOCKED)
 
     def test_review_is_nonfatal_but_visible(self):
         tasks = [
