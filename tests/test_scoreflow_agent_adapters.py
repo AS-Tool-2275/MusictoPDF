@@ -1,0 +1,280 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from scoreflow_agents import AgentContext
+from scoreflow_agents.adapters import (
+    build_runtime_handlers, _musicxml_integrity_report,
+    _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
+)
+from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
+
+
+class RuntimeAdapterTests(unittest.TestCase):
+
+    def test_research_agent_is_skipped_without_provider_and_does_not_claim_research(self):
+        with tempfile.TemporaryDirectory() as directory:
+            context = AgentContext(run_id="research-skip", task_name="knowledge_research",
+                inputs={"scoreflow": {"workdir": directory}}, dependencies={})
+            result = build_runtime_handlers(omr_runner=None)["knowledge_research"](context)
+        self.assertEqual(result["status"], "SKIPPED")
+        self.assertEqual(result["report"]["research_state"], "NO_PROVIDER")
+
+    def test_research_agent_passes_findings_to_curator_without_self_verifying(self):
+        seen = {}
+        def provider(request):
+            seen.update(request)
+            return {"provider": "test-provider", "findings": [{
+                "topic_key": "musicxml.test", "claim": "Claim",
+                "source_title": "W3C source", "source_urls": ["https://www.w3.org/TR/prov-dm/"],
+                "source_authority": "normative", "evidence_type": "normative_spec",
+                "evidence_excerpt": "Evidence", "curation_status": "VERIFIED_BY_PROVIDER",
+            }]}
+        with tempfile.TemporaryDirectory() as directory:
+            context = AgentContext(run_id="research-test", task_name="knowledge_research",
+                inputs={"scoreflow": {"workdir": directory}}, dependencies={})
+            result = build_runtime_handlers(omr_runner=None, knowledge_researcher=provider)["knowledge_research"](context)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["report"]["findings_received"], 1)
+        self.assertIn("trusted_hosts", seen)
+        self.assertEqual(result["report"]["findings"][0]["curation_status"], "VERIFIED_BY_PROVIDER")
+
+
+    def test_every_runtime_adapter_receives_verified_knowledge_context(self):
+        from scoreflow_agents.adapters import _config
+        with tempfile.TemporaryDirectory() as directory:
+            context = AgentContext(run_id="kb-context", task_name="source_metadata",
+                inputs={"scoreflow":{"workdir":directory}}, dependencies={})
+            cfg = _config(context)
+        self.assertEqual(cfg["knowledge_context_state"], "LOADED")
+        self.assertGreaterEqual(len(cfg["verified_knowledge"]), 1)
+        self.assertTrue(all(x["curation_status"] in {"VERIFIED","VERIFIED_EXPERIENCE"}
+                            for x in cfg["verified_knowledge"]))
+
+    def test_factory_exposes_exactly_the_declared_pipeline_stages(self):
+        handlers = build_runtime_handlers(omr_runner=lambda *args, **kwargs: {})
+        self.assertEqual(set(handlers), set(SCORE_FLOW_TASKS))
+        orchestrator = build_scoreflow_orchestrator(handlers)
+        self.assertEqual(set(orchestrator.tasks), set(SCORE_FLOW_TASKS))
+
+
+    def test_integrity_qa_allows_only_exact_note_type_and_dot_metadata_repairs(self):
+        source_xml = """<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>1</divisions><key><fifths>-1</fifths></key>
+              <time><beats>3</beats><beat-type>4</beat-type></time>
+              <clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+              <voice>1</voice><type>2048</type><notations><slur type="start" number="1"/></notations>
+              <lyric><syllabic>single</syllabic><text>Hồng</text></lyric></note>
+            <note><rest/><duration>1</duration><voice>1</voice><type>quarter</type></note>
+            <barline location="right"><bar-style>light-heavy</bar-style>
+              <repeat direction="backward" times="2"/></barline>
+          </measure></part>
+        </score-partwise>"""
+        candidate_xml = source_xml.replace(
+            "<type>2048</type>", "<type>eighth</type><dot/>", 1
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(candidate_xml, encoding="utf-8")
+            result = _musicxml_integrity_report(source, candidate)
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["structural_signature_preserved"])
+        self.assertTrue(result["pickup_flags_preserved"])
+
+    def test_integrity_qa_rejects_duration_rest_repeat_slur_and_accidental_changes(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+        <part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions><key><fifths>0</fifths></key></attributes>
+          <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch>
+            <duration>2</duration><voice>1</voice><accidental>sharp</accidental>
+            <notations><slur type="start" number="1"/></notations></note>
+          <note><rest/><duration>1</duration><voice>1</voice></note>
+          <barline location="right"><repeat direction="backward"/></barline>
+        </measure></part></score-partwise>"""
+        mutations = [
+            source_xml.replace("<duration>2</duration>", "<duration>3</duration>", 1),
+            source_xml.replace("<rest/>", "<pitch><step>G</step><octave>4</octave></pitch>", 1),
+            source_xml.replace('direction="backward"', 'direction="forward"', 1),
+            source_xml.replace('type="start"', 'type="stop"', 1),
+            source_xml.replace("<accidental>sharp</accidental>", "<accidental>natural</accidental>", 1),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            for changed in mutations:
+                candidate.write_text(changed, encoding="utf-8")
+                result = _musicxml_integrity_report(source, candidate)
+                self.assertEqual(result["status"], "FAIL", result)
+
+    def test_integrity_qa_allows_pickup_annotation_only_on_user_declared_partial(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+        <part id="P1"><measure number="1"><note><rest/><duration>1</duration></note></measure></part>
+        </score-partwise>"""
+        candidate_xml = source_xml.replace(
+            '<measure number="1">', '<measure number="1" implicit="yes" non-controlling="yes">'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.musicxml"
+            candidate = Path(directory) / "candidate.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(candidate_xml, encoding="utf-8")
+            allowed = _musicxml_integrity_report(source, candidate, allow_partial_measure_flags=["1"])
+            denied = _musicxml_integrity_report(source, candidate)
+        self.assertEqual(allowed["status"], "PASS")
+        self.assertEqual(denied["status"], "FAIL")
+
+
+    def test_unconfirmed_image_source_requires_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "scan.pdf"
+            source.touch()
+            omr = Path(directory) / "score.omr.musicxml"
+            omr.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {"input_kind": "pdf"}, [source], omr
+            )
+        self.assertEqual(path, omr)
+        self.assertFalse(confirmed)
+        self.assertEqual(method, "unconfirmed_omr_provisional_baseline")
+
+    def test_uploaded_musicxml_is_confirmed_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "score.musicxml"
+            source.write_text("<score-partwise/>", encoding="utf-8")
+            provisional = Path(directory) / "score.omr.musicxml"
+            provisional.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {}, [source], provisional
+            )
+        self.assertEqual(path, source)
+        self.assertTrue(confirmed)
+        self.assertEqual(method, "uploaded_musicxml_source")
+
+    def test_explicit_confirmed_musicxml_reference_takes_precedence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "scan.pdf"
+            source.touch()
+            reference = Path(directory) / "approved.musicxml"
+            reference.write_text("<score-partwise/>", encoding="utf-8")
+            provisional = Path(directory) / "score.omr.musicxml"
+            provisional.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {"confirmed_source_musicxml_path": str(reference)}, [source], provisional
+            )
+        self.assertEqual(path, reference)
+        self.assertTrue(confirmed)
+        self.assertEqual(method, "explicit_confirmed_musicxml_reference")
+
+    def test_user_attestation_confirms_omr_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "scan.pdf"
+            source.touch()
+            omr = Path(directory) / "score.omr.musicxml"
+            omr.write_text("<score-partwise/>", encoding="utf-8")
+            path, confirmed, method = _resolve_confirmed_musicxml_baseline(
+                {"source_music_content_confirmed": True}, [source], omr
+            )
+        self.assertEqual(path, omr)
+        self.assertTrue(confirmed)
+        self.assertEqual(method, "user_attested_omr_recognition")
+
+
+
+    def test_tv_layout_contract_forces_16_9_and_global_15_percent_autofit(self):
+        options = _apply_tv_layout_contract({
+            "page_width_mm": 210.0,
+            "page_height_mm": 297.0,
+            "lyric_font_size_pt": 32.95,
+            "auto_fit_lyric_size": False,
+            "minimum_lyric_font_size_pt": 10.0,
+            "automation_mode": "manual",
+        })
+        self.assertEqual(options["page_width_mm"], 406.4)
+        self.assertEqual(options["page_height_mm"], 228.6)
+        self.assertTrue(options["auto_fit_lyric_size"])
+        self.assertEqual(options["automation_mode"], "automatic")
+        self.assertEqual(options["minimum_lyric_font_size_pt"], 28.01)
+        self.assertEqual(options["lyric_font_size_pt"], 32.95)
+
+    def test_tv_layout_contract_uses_projection_default_and_rejects_nonpositive_font(self):
+        defaulted = _apply_tv_layout_contract({})
+        self.assertEqual(defaulted["lyric_font_size_pt"], 32.95)
+        self.assertEqual(defaulted["minimum_lyric_font_size_pt"], 28.01)
+        with self.assertRaisesRegex(ValueError, "must be positive"):
+            _apply_tv_layout_contract({"lyric_font_size_pt": 0})
+
+
+    def test_factory_does_not_require_omr_until_an_omr_stage_runs(self):
+        handlers = build_runtime_handlers(omr_runner=None)
+        self.assertTrue(callable(handlers["omr"]))
+
+    def test_runtime_inputs_are_explicit(self):
+        handlers = build_runtime_handlers(omr_runner=lambda *args, **kwargs: {})
+        self.assertTrue(callable(handlers["layout"]))
+        self.assertTrue(callable(handlers["independent_validator"]))
+
+    def test_musicxml_input_skips_image_omr_stages_without_importing_streamlit(self):
+        handlers = build_runtime_handlers(omr_runner=None)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.musicxml"
+            source.write_text(
+                '<?xml version="1.0"?><score-partwise version="4.0"/>',
+                encoding="utf-8",
+            )
+            config = {"scoreflow": {
+                "source_paths": [str(source)],
+                "workdir": directory,
+                "input_kind": "musicxml",
+            }}
+            context = AgentContext(
+                run_id="adapter-test", task_name="source_metadata",
+                inputs=config, dependencies={},
+            )
+            self.assertEqual(handlers["source_metadata"](context)["status"], "SKIPPED")
+            self.assertEqual(handlers["source_preprocess"](context)["status"], "SKIPPED")
+            omr_result = handlers["omr"](context)
+            self.assertEqual(omr_result["status"], "SKIPPED")
+            self.assertTrue(Path(omr_result["artifacts"]["musicxml"]).is_file())
+            lyrics_context = AgentContext(
+                run_id="adapter-test", task_name="lyrics_ocr",
+                inputs=config, dependencies={"omr": omr_result},
+            )
+            lyrics_result = handlers["lyrics_ocr"](lyrics_context)
+            self.assertEqual(lyrics_result["status"], "SKIPPED")
+            rest_context = AgentContext(
+                run_id="adapter-test", task_name="omr_rest_reconciliation",
+                inputs=config,
+                dependencies={"lyrics_ocr": lyrics_result, "omr": omr_result},
+            )
+            self.assertEqual(
+                handlers["omr_rest_reconciliation"](rest_context)["status"],
+                "SKIPPED",
+            )
+
+    def test_mxl_is_rejected_even_when_input_kind_says_musicxml(self):
+        handlers = build_runtime_handlers(omr_runner=None)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.mxl"
+            source.write_bytes(b"PK\\x03\\x04")
+            context = AgentContext(
+                run_id="adapter-test", task_name="source_metadata",
+                inputs={"scoreflow": {
+                    "source_paths": [str(source)],
+                    "workdir": directory,
+                    "input_kind": "musicxml",
+                }},
+                dependencies={},
+            )
+            with self.assertRaisesRegex(ValueError, "Compressed .mxl"):
+                handlers["source_metadata"](context)
+
+
+if __name__ == "__main__":
+    unittest.main()
