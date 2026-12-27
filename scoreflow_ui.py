@@ -270,6 +270,17 @@ render_agent_dashboard(
 )
 
 with st.sidebar:
+    st.header("0. Processing engine")
+    processing_engine = st.selectbox(
+        "Luồng xử lý",
+        ["Production – Legacy ổn định", "Multi-Agent DAG (Preview)"],
+        index=0,
+        help=(
+            "Production tiếp tục dùng pipeline sequential hiện tại. "
+            "Multi-Agent DAG chạy 18 stage có checkpoint, QA và independent validation; "
+            "PDF/ảnh chỉ được release PASS khi có nguồn MusicXML đã xác nhận."
+        ),
+    )
     st.header("1. Định dạng đầu ra")
     profile = st.selectbox(
         "Engraving profile",
@@ -509,7 +520,172 @@ run = st.button(
 
 process_log: list[str] = []
 process_log_placeholder = None
-if run and uploaded:
+if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
+    process_log = []
+    st.session_state[DOWNLOADS_KEY] = []
+    try:
+        if profile != "2027":
+            raise ValueError("Multi-Agent DAG hiện khóa theo acceptance contract 16:9 Format 2027; chọn Format 2027 để chạy.")
+        if renderer not in {"auto", "verovio"} or not VEROVIO_STATUS.get("available"):
+            raise ValueError("Multi-Agent DAG hiện chỉ phát hành preview bằng Verovio; hãy chọn Auto/Verovio và xác nhận Verovio available.")
+        if manual_merge_pairs:
+            raise ValueError("Multi-Agent DAG chưa nối thao tác ghép measure thủ công; dùng Production – Legacy cho lượt có manual merge.")
+        suffixes = [Path(item.name).suffix.lower() for item in uploaded]
+        music_exts = {".musicxml", ".xml"}
+        is_dag_musicxml = len(uploaded) == 1 and suffixes[0] in music_exts
+        is_dag_mxl = len(uploaded) == 1 and suffixes[0] == ".mxl"
+        is_dag_pdf = len(uploaded) == 1 and suffixes[0] == ".pdf"
+        is_dag_images = all(ext in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"} for ext in suffixes)
+        if is_dag_mxl:
+            raise ValueError("DAG adapter chưa có bước unpack .mxl an toàn; chọn file .musicxml/.xml đã giải nén hoặc dùng Production – Legacy.")
+        if not (is_dag_musicxml or is_dag_pdf or is_dag_images):
+            raise ValueError("Multi-Agent DAG nhận một PDF, một MusicXML/XML hoặc nhiều ảnh theo thứ tự; không trộn loại input.")
+        if not is_dag_musicxml and not OMR_STATUS.get("available"):
+            raise RuntimeError("Score Reader OMR chưa sẵn sàng trong runtime hiện tại.")
+        if not is_dag_musicxml and source_meter is None:
+            raise ValueError("Đã chặn DAG OMR vì chưa xác nhận nhịp nguồn.")
+        if sum(item.size for item in uploaded) > MAX_UPLOAD_BYTES:
+            raise ValueError(f"Tổng upload vượt giới hạn {MAX_UPLOAD_BYTES // (1024 * 1024)} MB/lượt.")
+        if is_dag_images and len(uploaded) > MAX_OMR_PAGES:
+            raise ValueError(f"Vượt giới hạn {MAX_OMR_PAGES} ảnh OMR/lượt.")
+        process_log.append("[DAG] Khởi tạo pipeline 18 stage; giữ Verovio làm renderer.")
+        with tempfile.TemporaryDirectory(prefix="scoreflow_agent_dag_") as td:
+            work = Path(td)
+            input_paths = []
+            for index, item in enumerate(uploaded, 1):
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(item.name).name)
+                staged = work / f"{index:02d}_{safe_name}"
+                staged.write_bytes(item.getvalue())
+                input_paths.append(staged)
+            selected_pdf_pages = None
+            if is_dag_pdf:
+                selected = parse_page_selection(pages_text)
+                total_pages = len(PdfReader(str(input_paths[0])).pages)
+                selected_pdf_pages = selected if selected is not None else list(range(1, total_pages + 1))
+                if not selected_pdf_pages:
+                    raise ValueError("Không có trang PDF được chọn.")
+                if len(selected_pdf_pages) > MAX_OMR_PAGES:
+                    raise ValueError(f"PDF có {total_pages} trang; giới hạn OMR là {MAX_OMR_PAGES} trang/lượt.")
+                if any(page < 1 or page > total_pages for page in selected_pdf_pages):
+                    raise ValueError(f"Trang chọn vượt phạm vi PDF ({total_pages} trang).")
+            target_systems = _target_systems_per_page(profile, presentation_mode, systems)
+            base_lyric_size = {
+                "balanced": 32.95,
+                "arranger": 29.5,
+                "projection": 36.75,
+            }[presentation_mode]
+            explicit_font = lyric_font.strip() or None
+            config = {
+                "source_paths": [str(path) for path in input_paths],
+                "workdir": str(work),
+                "input_kind": "musicxml" if is_dag_musicxml else ("pdf" if is_dag_pdf else "image"),
+                "selected_pdf_pages": selected_pdf_pages,
+                "language": "vie+eng",
+                "dpi": 300,
+                "source_music_content_confirmed": False,
+                "confirmed_source_musicxml_path": str(input_paths[0]) if is_dag_musicxml else None,
+                "partial_measures": list(allowed_partial_measures),
+                "section_start_measures": list(section_start_measures),
+                "auto_merge_split_measures": bool(auto_merge_split_measures and not manual_merge_pairs),
+                "omr_options": {
+                    "page_layout": page_layout,
+                    "pages": None,
+                    "source_meter": source_meter if not is_dag_musicxml else None,
+                    "source_key_fifths": source_key_fifths if not is_dag_musicxml else None,
+                    "progress_callback": None,
+                },
+                "layout_options": {
+                    "page_width_mm": 406.4,
+                    "page_height_mm": 228.6,
+                    "margin_mm": 6.35,
+                    "systems_per_page": target_systems,
+                    "lyric_font_size_pt": base_lyric_size,
+                    "lyric_font_family": lyric_font_source_family,
+                    "lyric_font_path": explicit_font,
+                    "auto_fit_lyric_size": True,
+                    "minimum_lyric_font_size_pt": round(base_lyric_size * 0.85, 2),
+                    "preserve_source_breaks": True,
+                    "engraving_style": "encore_vocal",
+                    "automation_mode": "automatic",
+                },
+                "qa_options": {
+                    "allowed_partial_measures": list(allowed_partial_measures),
+                    "section_start_measures": list(section_start_measures),
+                    "auto_merge_split_measures": bool(auto_merge_split_measures and not manual_merge_pairs),
+                    "time_signature_override": source_meter if not is_dag_musicxml else None,
+                    "key_fifths_override": source_key_fifths if not is_dag_musicxml else None,
+                },
+                "render_options": {
+                    "page_width_mm": 406.4,
+                    "page_height_mm": 228.6,
+                    "margin_mm": 6.35,
+                    "systems_per_page": target_systems,
+                    "text_font_family": lyric_font_source_family,
+                    "text_font_file": explicit_font,
+                    "lyric_font_size_pt": base_lyric_size,
+                },
+                "pdf_qa_options": {
+                    "expected_page_size_mm": [406.4, 228.6],
+                    "page_size_tolerance_mm": 0.5,
+                },
+            }
+            from scoreflow_agents import build_runtime_handlers, build_scoreflow_orchestrator
+            handlers = build_runtime_handlers(omr_runner=_recognize_with_source_notation)
+            orchestrator = build_scoreflow_orchestrator(handlers, max_workers=4)
+            checkpoint_path = os.environ.get(
+                "SCOREFLOW_AGENT_CHECKPOINT",
+                str(ROOT / ".scoreflow_runs" / "latest.json"),
+            )
+            result = orchestrator.run(
+                inputs={"scoreflow": config},
+                checkpoint_path=checkpoint_path,
+            )
+            process_log.append(f"[DAG] Run {result.run_id} · overall status={result.status.value}")
+            for stage_name, stage_result in result.results.items():
+                line = (
+                    f"[{stage_result.status.value}] {stage_name} · "
+                    f"{(stage_result.duration_ms or 0) / 1000:.2f}s"
+                )
+                if stage_result.error:
+                    line += f" · {stage_result.error}"
+                process_log.append(line)
+            validator_result = result.results.get("independent_validator")
+            validator_manifest = validator_result.output if validator_result and isinstance(validator_result.output, dict) else {}
+            artifacts = validator_manifest.get("artifacts", {}) if isinstance(validator_manifest, dict) else {}
+            download_files = []
+            final_pdf = Path(artifacts["pdf"]) if artifacts.get("pdf") else None
+            final_xml = Path(artifacts["musicxml"]) if artifacts.get("musicxml") else None
+            if final_pdf is not None and final_pdf.is_file():
+                label = "⬇️ Tải PDF – Release PASS" if result.status.value == "PASS" else "⬇️ Tải PDF Preview – cần review"
+                _store_download(download_files, label, final_pdf, "application/pdf")
+            if final_xml is not None and final_xml.is_file():
+                _store_download(
+                    download_files,
+                    "Tải MusicXML đã QA",
+                    final_xml,
+                    "application/vnd.recordare.musicxml+xml",
+                )
+            for report_file in sorted(work.glob("*.json")):
+                _store_download(
+                    download_files,
+                    f"Tải report · {report_file.stem}",
+                    report_file,
+                    "application/json",
+                )
+            st.session_state[DOWNLOADS_KEY] = download_files
+            process_log.append(
+                f"[SUMMARY] PDF={'available' if final_pdf and final_pdf.is_file() else 'not generated'} · "
+                f"MusicXML={'available' if final_xml and final_xml.is_file() else 'not generated'} · "
+                f"downloads={len(download_files)}"
+            )
+            if result.status.value != "PASS":
+                process_log.append("[RELEASE] Không đánh dấu bản nhạc release-ready; kiểm tra các stage REVIEW/FAIL/BLOCKED.")
+    except Exception as process_exc:
+        process_log.append(f"[FATAL] {type(process_exc).__name__}: {process_exc}")
+        st.session_state[DOWNLOADS_KEY] = []
+    st.session_state[PROCESS_LOG_KEY] = process_log
+    st.rerun()
+elif run and uploaded:
     with st.expander("Process log", expanded=True):
         process_log_placeholder = st.empty()
     try:
