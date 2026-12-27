@@ -1194,7 +1194,7 @@ def apply_lyric_typography(
     system_starts = [0] if first_part_measures else []
     for index, measure in enumerate(first_part_measures[1:], 1):
         print_node = _measure_start_print(measure)
-        if print_node is not None and print_node.get("new-system") == "yes":
+        if print_node is not None and (print_node.get("new-system") == "yes" or print_node.get("new-page") == "yes"):
             system_starts.append(index)
 
     scaling = _child(_child(root, "defaults"), "scaling")
@@ -1226,6 +1226,17 @@ def apply_lyric_typography(
             "lyric_verse_rows": len(verse_numbers),
             "system_distance_mm": distance_mm,
         })
+        distance_for_current_start_mm = (
+            float(system_distance_report[system_no - 1]["system_distance_mm"])
+            if system_no > 0
+            else distance_mm
+        )
+        system_distance_report[-1]["distance_from_previous_system_mm"] = round(
+            distance_for_current_start_mm, 2
+        )
+        system_distance_report[-1]["system_distance_semantics"] = (
+            "distance_from_previous_system_bottom_to_this_system_top"
+        )
         for part_measures in measures_by_part:
             start_measure = part_measures[start]
             print_node = _measure_start_print(start_measure)
@@ -1235,7 +1246,9 @@ def apply_lyric_typography(
                     f"{{{namespace}}}print" if namespace else "print"
                 )
                 start_measure.insert(0, print_node)
-            _set_print_system_distance(print_node, distance_mm, scaling_ratio)
+            _set_print_system_distance(
+                print_node, distance_for_current_start_mm, scaling_ratio
+            )
 
     # The global layout is only a fallback; retain the smallest local system
     # pitch so sparse sections do not inherit the verse's largest distance.
@@ -1515,7 +1528,26 @@ def _optimize_musicxml_layout_once(
                 print_node.set("new-system", "yes")
             if system_no in page_start_systems:
                 print_node.set("new-page", "yes")
-            _set_print_system_distance(print_node, system_distance_mm, scaling_ratio)
+            # MusicXML system-distance belongs to the *current* system's
+            # print directive but measures from the bottom of the PREVIOUS
+            # system to the top of this one. Each plan stores the distance
+            # after its own system, so encode the preceding plan at this start.
+            # The first system's value is only a harmless defaults-compatible
+            # placeholder because MusicXML ignores it on the first page system.
+            distance_for_current_start_mm = (
+                float(system_plans[system_no - 1]["system_distance_mm"])
+                if system_no > 0
+                else system_distance_mm
+            )
+            _set_print_system_distance(
+                print_node, distance_for_current_start_mm, scaling_ratio
+            )
+            system_distance_report[-1]["distance_from_previous_system_mm"] = round(
+                distance_for_current_start_mm, 2
+            )
+            system_distance_report[-1]["system_distance_semantics"] = (
+                "distance_from_previous_system_bottom_to_this_system_top"
+            )
             for lyric_position in _assign_lyric_positions_for_system(
                 part_measures, start, end,
                 lyric_font_size_pt=lyric_font_size_pt,
