@@ -208,6 +208,76 @@ class TestScoreFlowMusicModel(unittest.TestCase):
         self.assertEqual(note.unpitched.display_octave, "5")
         self.assertIn("<unpitched>", note.unpitched.source_xml)
 
+    def test_preserves_cursor_movement_for_polyphonic_measure_alignment(self):
+        score = parse_musicxml(_score("""
+          <note><pitch><step>C</step><octave>4</octave></pitch>
+            <duration>4</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>4</duration></backup>
+          <note><pitch><step>E</step><octave>3</octave></pitch>
+            <duration>2</duration><voice>2</voice><staff>2</staff></note>
+          <forward><duration>2</duration><voice>2</voice><staff>2</staff></forward>
+        """))
+        events = score.parts[0].measures[0].events
+        self.assertEqual([event.kind for event in events], ["note", "backup", "note", "forward"])
+        self.assertEqual(events[1].cursor_movement.kind, "backup")
+        self.assertEqual(events[1].cursor_movement.duration, "4")
+        self.assertIsNone(events[1].cursor_movement.voice)
+        self.assertEqual(events[3].cursor_movement.duration, "2")
+        self.assertEqual(events[3].cursor_movement.voice, "2")
+        self.assertEqual(events[3].cursor_movement.staff, "2")
+
+    def test_parses_transposition_and_nonstandard_key_signature_details(self):
+        score = parse_musicxml(_score("<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>", extra="""
+          <attributes>
+            <key number="1"><cancel location="left">2</cancel>
+              <key-step>F</key-step><key-alter>0.5</key-alter>
+              <key-accidental>quarter-sharp</key-accidental><key-octave number="1">5</key-octave>
+            </key>
+            <transpose number="1"><diatonic>-1</diatonic><chromatic>-2</chromatic>
+              <octave-change>-1</octave-change><double/></transpose>
+          </attributes>
+        """))
+        attrs = score.parts[0].measures[0].events[0].attributes
+        key = attrs.keys[0]
+        self.assertEqual(key.number, "1")
+        self.assertEqual(key.cancel, "2")
+        self.assertEqual(key.cancel_location, "left")
+        self.assertEqual(key.key_steps, ("F",))
+        self.assertEqual(key.key_alters, ("0.5",))
+        self.assertEqual(key.key_accidentals, ("quarter-sharp",))
+        self.assertEqual(key.key_octaves, (("1", "5"),))
+        transposition = attrs.transpositions[0]
+        self.assertEqual((transposition.diatonic, transposition.chromatic), ("-1", "-2"))
+        self.assertEqual(transposition.octave_change, "-1")
+        self.assertTrue(transposition.double)
+        self.assertEqual(transposition.number, "1")
+
+    def test_preserves_grace_timing_and_ordered_lyric_elision_content(self):
+        score = parse_musicxml(_score("""
+          <note dynamics="72" end-dynamics="45" pizzicato="yes">
+            <grace slash="yes" steal-time-following="25"/>
+            <pitch><step>D</step><octave>5</octave></pitch>
+            <voice>1</voice><staff>1</staff>
+            <lyric number="1">
+              <syllabic>single</syllabic><text>l'</text><elision smufl="lyrics.elision"/>
+              <syllabic>single</syllabic><text>amour</text><extend type="start"/>
+            </lyric>
+          </note>
+        """))
+        note = score.parts[0].measures[0].events[0].note
+        self.assertTrue(note.grace)
+        self.assertIsNone(note.duration)
+        self.assertEqual(note.grace_data.slash, "yes")
+        self.assertEqual(note.grace_data.steal_time_following, "25")
+        self.assertEqual((note.dynamics, note.end_dynamics, note.pizzicato), ("72", "45", "yes"))
+        lyric = note.lyrics[0]
+        self.assertEqual(lyric.syllabics, ("single", "single"))
+        self.assertEqual(
+            [item.kind for item in lyric.elements],
+            ["syllabic", "text", "elision", "syllabic", "text", "extend"],
+        )
+        self.assertEqual(lyric.elements[2].attributes, (("smufl", "lyrics.elision"),))
+
 
 if __name__ == "__main__":
     unittest.main()
