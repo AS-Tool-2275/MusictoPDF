@@ -281,6 +281,16 @@ class LyricsOcrTests(unittest.TestCase):
         self.assertEqual(result["selected_voice"], "1")
         self.assertEqual(len(result["anchors_by_measure"][0]), 4)
         self.assertEqual(result["candidate_scores"][0]["voice"], "1")
+        anchors = result["anchors_by_measure"][0]
+        self.assertEqual([item["note_index"] for item in anchors], [1, 2, 3, 4])
+        self.assertEqual([item["part_id"] for item in anchors], ["P1"] * 4)
+        self.assertEqual([item["voice"] for item in anchors], ["1"] * 4)
+        self.assertEqual([item["staff"] for item in anchors], ["1"] * 4)
+        self.assertEqual(
+            [item["pitch"]["step"] for item in anchors],
+            ["C", "D", "E", "F"],
+        )
+        self.assertEqual([item["measure_index"] for item in anchors], [0] * 4)
 
     def test_ambiguous_polyphonic_tracks_remain_review(self):
         part = etree.fromstring(
