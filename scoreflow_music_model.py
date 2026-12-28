@@ -184,12 +184,32 @@ class NoteData:
 
 
 @dataclass(frozen=True)
+class XmlElementData:
+    """Generic ordered MusicXML element with attributes and full subtree."""
+
+    kind: str
+    attributes: tuple[tuple[str, str], ...]
+    text: str | None
+    children: tuple["XmlElementData", ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
 class HarmonyData:
     root_step: str | None
     root_alter: str | None
     kind: str | None
     bass_step: str | None
     source_xml: str
+    kind_text: str | None = None
+    kind_attributes: tuple[tuple[str, str], ...] = ()
+    bass_alter: str | None = None
+    inversion: str | None = None
+    offset: str | None = None
+    staff: str | None = None
+    placement: str | None = None
+    print_object: str | None = None
+    components: tuple[XmlElementData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -197,6 +217,7 @@ class KeySignature:
     fifths: str | None
     mode: str | None
     source_xml: str
+    attributes: tuple[tuple[str, str], ...] = ()
     number: str | None = None
     cancel: str | None = None
     cancel_location: str | None = None
@@ -212,6 +233,10 @@ class TimeSignature:
     beat_types: tuple[str, ...]
     symbol: str | None
     source_xml: str
+    number: str | None = None
+    attributes: tuple[tuple[str, str], ...] = ()
+    senza_misura: bool = False
+    components: tuple[XmlElementData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -232,6 +257,7 @@ class AttributesData:
     staves: str | None
     source_xml: str
     transpositions: tuple[TransposeData, ...] = ()
+    components: tuple[XmlElementData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -242,6 +268,10 @@ class DirectionData:
     offset: str | None
     placement: str | None
     source_xml: str
+    voice: str | None = None
+    staff: str | None = None
+    sound_attributes: tuple[tuple[str, str], ...] = ()
+    direction_types: tuple[XmlElementData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -323,6 +353,17 @@ def _lyric_element(element: etree._Element) -> LyricElement:
         attributes=_attribute_items(element),
         text=(element.text or "").strip() or None,
         children=tuple(_lyric_element(child) for child in element),
+        source_xml=_xml(element),
+    )
+
+
+def _xml_element_data(element: etree._Element) -> XmlElementData:
+    """Preserve an ordered XML subtree for semantic groups not yet specialized."""
+    return XmlElementData(
+        kind=_tag(element),
+        attributes=_attribute_items(element),
+        text=(element.text or "").strip() or None,
+        children=tuple(_xml_element_data(child) for child in element),
         source_xml=_xml(element),
     )
 
@@ -498,12 +539,22 @@ def _note_data(element: etree._Element) -> NoteData:
 def _harmony_data(element: etree._Element) -> HarmonyData:
     root = _first(element, "root")
     bass = _first(element, "bass")
+    kind_node = _first(element, "kind")
     return HarmonyData(
         root_step=_value(_first(root, "root-step")) if root is not None else None,
         root_alter=_value(_first(root, "root-alter")) if root is not None else None,
-        kind=_value(_first(element, "kind")),
+        kind=_value(kind_node),
         bass_step=_value(_first(bass, "bass-step")) if bass is not None else None,
         source_xml=_xml(element),
+        kind_text=kind_node.get("text") if kind_node is not None else None,
+        kind_attributes=_attribute_items(kind_node) if kind_node is not None else (),
+        bass_alter=_value(_first(bass, "bass-alter")) if bass is not None else None,
+        inversion=_value(_first(element, "inversion")),
+        offset=_value(_first(element, "offset")),
+        staff=_value(_first(element, "staff")),
+        placement=element.get("placement"),
+        print_object=element.get("print-object"),
+        components=tuple(_xml_element_data(child) for child in element),
     )
 
 
@@ -516,6 +567,7 @@ def _attributes_data(element: etree._Element) -> AttributesData:
             fifths=_value(_first(node, "fifths")),
             mode=_value(_first(node, "mode")),
             source_xml=_xml(node),
+            attributes=_attribute_items(node),
             number=node.get("number"),
             cancel=_value(cancel),
             cancel_location=cancel.get("location") if cancel is not None else None,
@@ -534,6 +586,10 @@ def _attributes_data(element: etree._Element) -> AttributesData:
             beat_types=tuple(_value(child) or "" for child in node if _tag(child) == "beat-type"),
             symbol=node.get("symbol"),
             source_xml=_xml(node),
+            number=node.get("number"),
+            attributes=_attribute_items(node),
+            senza_misura=_first(node, "senza-misura") is not None,
+            components=tuple(_xml_element_data(child) for child in node),
         ))
     clefs = []
     for node in (child for child in element if _tag(child) == "clef"):
@@ -562,6 +618,7 @@ def _attributes_data(element: etree._Element) -> AttributesData:
         staves=_value(_first(element, "staves")),
         source_xml=_xml(element),
         transpositions=tuple(transpositions),
+        components=tuple(_xml_element_data(child) for child in element),
     )
 
 
@@ -586,6 +643,13 @@ def _direction_data(element: etree._Element) -> DirectionData:
         offset=_value(_first(element, "offset")),
         placement=element.get("placement"),
         source_xml=_xml(element),
+        voice=_value(_first(element, "voice")),
+        staff=_value(_first(element, "staff")),
+        sound_attributes=_attribute_items(sound) if sound is not None else (),
+        direction_types=tuple(
+            _xml_element_data(child)
+            for child in element if _tag(child) == "direction-type"
+        ),
     )
 
 
