@@ -290,16 +290,16 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
             })
 
     for part_index, part in enumerate(
-        node for node in root if _local(node) == "part"
-    , 1):
+        (node for node in root if _local(node) == "part"), 1
+    ):
         part_id = part.get("id", str(part_index))
         for measure_index, measure in enumerate(
-            node for node in part if _local(node) == "measure"
-        , 1):
+            (node for node in part if _local(node) == "measure"), 1
+        ):
             measure_no = measure.get("number", str(measure_index))
             for note_index, note in enumerate(
-                node for node in measure if _local(node) == "note"
-            , 1):
+                (node for node in measure if _local(node) == "note"), 1
+            ):
                 voice = _text(_child(note, "voice"), "1")
                 staff = _text(_child(note, "staff"), "1")
                 pitch = _child(note, "pitch")
