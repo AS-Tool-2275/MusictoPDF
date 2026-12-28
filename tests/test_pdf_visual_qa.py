@@ -314,6 +314,29 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertLess(issue["vertical_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
             self.assertEqual(issue["required_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
 
+    def test_detects_chord_overlapping_lyric_within_the_same_system(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "same_system_lyric_chord_collision.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            page.insert_text((100, 250), "Hồng ân Chúa", fontsize=28)
+            page.insert_text((100, 250), "Bb", fontsize=18)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=1,
+                lyric_tokens=["Hồng", "ân", "Chúa"],
+                chord_tokens=["Bb"],
+            )
+            self.assertGreater(report["lyric_chord_clearance_issue_count"], 0)
+            issue = report["page_details"][0]["text_geometry"]["lyric_chord_clearance_issues"][0]
+            self.assertEqual(issue["chord"], "Bb")
+            self.assertEqual(issue["scope"], "same_page")
+            self.assertLess(issue["vertical_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
+
     def test_accepts_lyric_and_chord_with_safe_cross_system_gap(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "lyric_chord_safe.pdf"
