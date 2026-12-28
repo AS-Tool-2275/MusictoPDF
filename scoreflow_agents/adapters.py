@@ -1085,6 +1085,11 @@ def build_runtime_handlers(
 
         before = _raw_musicxml_pitched_signature(baseline)
         after = _raw_musicxml_pitched_signature(final_xml)
+        annotations_baseline = _artifact(typography, "musicxml")
+        annotations_before = _engraving_annotation_signature(annotations_baseline)
+        annotations_after = _engraving_annotation_signature(final_xml)
+        lyrics_before = _lyric_assignment_signature(annotations_baseline)
+        lyrics_after = _lyric_assignment_signature(final_xml)
         model_before: list[tuple[str, str, str, str, str, str]] = []
         model_after: list[tuple[str, str, str, str, str, str]] = []
         model_annotations_before: tuple[Any, ...] = ()
@@ -1125,11 +1130,6 @@ def build_runtime_handlers(
         )
         protected_before = _protected_music_event_signature(baseline)
         protected_after = _protected_music_event_signature(final_xml)
-        annotations_baseline = _artifact(typography, "musicxml")
-        annotations_before = _engraving_annotation_signature(annotations_baseline)
-        annotations_after = _engraving_annotation_signature(final_xml)
-        lyrics_before = _lyric_assignment_signature(annotations_baseline)
-        lyrics_after = _lyric_assignment_signature(final_xml)
         issues = []
         review_items = []
         if not source_confirmed:
