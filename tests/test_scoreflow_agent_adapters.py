@@ -9,7 +9,7 @@ from scoreflow_agents.adapters import (
     build_runtime_handlers, _musicxml_integrity_report,
     _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
     _protected_music_event_signature, _engraving_annotation_signature,
-    _lyric_assignment_signature,
+    _lyric_assignment_signature, _qa_gate_states,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -423,6 +423,43 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(kwargs["lyric_word_sequences"], word_sequences)
         self.assertEqual(kwargs["lyric_tokens"], ["Al", "pha", "Beta"])
         self.assertEqual(kwargs["chord_tokens"], ["C"])
+
+    def test_independent_qa_gates_include_ocr_metadata_rest_and_layout_review(self):
+        dependencies = {
+            "source_metadata_apply": {
+                "status": "REVIEW",
+                "report": {
+                    "status": "REVIEW",
+                    "title_resolution": {"status": "NOT_RESOLVED"},
+                },
+            },
+            "lyrics_ocr": {"status": "REVIEW", "report": {"status": "REVIEW"}},
+            "chord_ocr": {"status": "REVIEW", "report": {"status": "REVIEW"}},
+            "layout": {"status": "PASS", "report": {"status": "PASS"}},
+            "musicxml_qa": {"status": "PASS", "report": {"status": "PASS"}},
+            "pdf_visual_qa": {"status": "PASS", "report": {"status": "PASS"}},
+            "knowledge_research": {"status": "SKIPPED", "report": {"research_state": "NO_PROVIDER"}},
+        }
+
+        failed, reviewed = _qa_gate_states(dependencies)
+
+        self.assertEqual(failed, [])
+        self.assertEqual(
+            reviewed,
+            ["lyrics_ocr", "source_metadata_apply", "chord_ocr"],
+        )
+
+    def test_independent_qa_gates_propagate_failure_and_ignore_optional_skips(self):
+        dependencies = {
+            "omr_rest_reconciliation": {"status": "FAIL"},
+            "typography_resolution": {"status": "SKIPPED"},
+            "pdf_visual_qa": {"status": "REVIEW", "report": {"status": "REVIEW"}},
+        }
+
+        failed, reviewed = _qa_gate_states(dependencies)
+
+        self.assertEqual(failed, ["omr_rest_reconciliation"])
+        self.assertEqual(reviewed, ["pdf_visual_qa"])
 
     def test_factory_does_not_require_omr_until_an_omr_stage_runs(self):
         handlers = build_runtime_handlers(omr_runner=None)
