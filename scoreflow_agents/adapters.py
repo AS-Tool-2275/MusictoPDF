@@ -478,6 +478,66 @@ def local_attribute(name: str) -> str:
     return name.rsplit("}", 1)[-1]
 
 
+
+
+def _music_model_tree_signature(path: str | Path) -> tuple[Any, ...]:
+    """Build a complete normalized XML-tree signature through typed model nodes."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    if score.semantic_data is None:
+        raise ValueError("Music Model did not expose a structured score semantic tree.")
+
+    def visit(node: Any) -> tuple[Any, ...]:
+        return (
+            node.kind,
+            node.namespace,
+            node.attributes,
+            node.text,
+            node.tail,
+            node.target,
+            tuple(visit(child) for child in node.children),
+        )
+
+    return visit(score.semantic_data)
+
+
+def _raw_musicxml_tree_signature(path: str | Path) -> tuple[Any, ...]:
+    """Build the equivalent signature directly from lxml, independently of Music Model."""
+    from lxml import etree
+
+    parser = etree.XMLParser(
+        resolve_entities=False, no_network=True, recover=False,
+        remove_blank_text=False, huge_tree=False,
+    )
+    root = etree.parse(str(path), parser).getroot()
+
+    def visit(node: Any) -> tuple[Any, ...]:
+        is_element = isinstance(node.tag, str)
+        namespace = etree.QName(node).namespace if is_element else None
+        if is_element:
+            kind = etree.QName(node).localname
+        elif isinstance(node, etree._Comment):
+            kind = "#comment"
+        elif isinstance(node, etree._ProcessingInstruction):
+            kind = "#processing-instruction"
+        else:
+            kind = "#non-element"
+        target = node.target if isinstance(node, etree._ProcessingInstruction) else None
+        attributes = tuple(sorted((str(key), str(value)) for key, value in node.attrib.items()))
+        return (
+            kind,
+            namespace,
+            attributes,
+            (node.text or "").strip() or None,
+            (node.tail or "").strip() or None,
+            target,
+            tuple(visit(child) for child in node),
+        )
+
+    return visit(root)
+
+
 def _music_model_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
     """Read pitched events through the typed model in the same stable order as XML."""
     from scoreflow_music_model import parse_musicxml
@@ -1104,6 +1164,10 @@ def build_runtime_handlers(
         annotations_after = _engraving_annotation_signature(final_xml)
         lyrics_before = _lyric_assignment_signature(annotations_baseline)
         lyrics_after = _lyric_assignment_signature(final_xml)
+        raw_tree_before = _raw_musicxml_tree_signature(baseline)
+        raw_tree_after = _raw_musicxml_tree_signature(final_xml)
+        model_tree_before: tuple[Any, ...] = ()
+        model_tree_after: tuple[Any, ...] = ()
         model_before: list[tuple[str, str, str, str, str, str]] = []
         model_after: list[tuple[str, str, str, str, str, str]] = []
         model_annotations_before: tuple[Any, ...] = ()
@@ -1112,6 +1176,8 @@ def build_runtime_handlers(
         model_lyrics_after: tuple[Any, ...] = ()
         model_parse_error = None
         try:
+            model_tree_before = _music_model_tree_signature(baseline)
+            model_tree_after = _music_model_tree_signature(final_xml)
             model_before = _music_model_pitched_signature(baseline)
             model_after = _music_model_pitched_signature(final_xml)
             model_annotations_before = _music_model_annotation_signature(annotations_baseline)
@@ -1122,6 +1188,11 @@ def build_runtime_handlers(
             # A malformed/unsupported score must not silently bypass the
             # independent typed-model comparison.
             model_parse_error = f"{type(exc).__name__}: {exc}"
+        model_tree_matches_raw = (
+            model_parse_error is None
+            and model_tree_before == raw_tree_before
+            and model_tree_after == raw_tree_after
+        )
         model_pitch_matches_raw = (
             model_parse_error is None
             and model_before == before
@@ -1138,7 +1209,8 @@ def build_runtime_handlers(
             and model_lyrics_after == lyrics_after
         )
         model_matches_raw = (
-            model_pitch_matches_raw
+            model_tree_matches_raw
+            and model_pitch_matches_raw
             and model_annotations_match_raw
             and model_lyrics_match_raw
         )
@@ -1162,6 +1234,7 @@ def build_runtime_handlers(
                 "typed_baseline_count": len(model_before),
                 "raw_final_count": len(after),
                 "typed_final_count": len(model_after),
+                "semantic_tree_signatures_match": model_tree_matches_raw,
                 "annotation_signatures_match": model_annotations_match_raw,
                 "lyric_signatures_match": model_lyrics_match_raw,
                 "message": (
@@ -1223,6 +1296,7 @@ def build_runtime_handlers(
             "pitched_event_count_after": len(after),
             "pitched_event_signature_preserved": before == after,
             "music_model_signature_preserved": model_matches_raw and model_before == model_after,
+            "music_model_full_tree_signature_matches_raw_xml": model_tree_matches_raw,
             "music_model_annotation_signature_preserved": model_annotations_match_raw and model_annotations_before == model_annotations_after,
             "music_model_lyric_signature_preserved": model_lyrics_match_raw and model_lyrics_before == model_lyrics_after,
             "music_model_baseline_event_count": len(model_before),
