@@ -246,6 +246,83 @@ def add_harmony_to_measure(
     return True
 
 
+
+
+def _typed_harmony_index(
+    root: etree._Element,
+) -> dict[tuple[str, int, int], Any]:
+    """Parse the current XML into Music Model and index semantic harmony events."""
+    from scoreflow_music_model import parse_musicxml
+
+    source = etree.tostring(root, encoding="UTF-8", xml_declaration=True)
+    score = parse_musicxml(source)
+    index: dict[tuple[str, int, int], Any] = {}
+    for part in score.parts:
+        for measure_index, measure in enumerate(part.measures):
+            for event_index, event in enumerate(measure.events):
+                if event.kind != "harmony":
+                    continue
+                if event.harmony is None:
+                    raise ValueError(
+                        "Typed Music Model harmony event has no HarmonyData at "
+                        f"{part.part_id}/{measure_index}/{event_index}."
+                    )
+                key = (part.part_id, measure_index, event_index)
+                if key in index:
+                    raise ValueError(f"Duplicate typed harmony address: {key}")
+                index[key] = event.harmony
+    return index
+
+
+def _validate_chord_mapping_index(
+    root: etree._Element,
+    mappings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate every OCR mapping against the final typed Music Model."""
+    typed_harmonies = _typed_harmony_index(root)
+    issues: list[dict[str, Any]] = []
+    for mapping in mappings:
+        key = (
+            str(mapping.get("part_id") or ""),
+            int(mapping["measure_index"]),
+            int(mapping["event_index"]),
+        )
+        harmony = typed_harmonies.get(key)
+        expected = {
+            "root_step": str(mapping.get("root_step") or ""),
+            "root_alter": (
+                str(mapping["root_alter"])
+                if mapping.get("root_alter") not in (None, 0, "0", "")
+                else None
+            ),
+            "kind": str(mapping.get("quality") or ""),
+            "bass_step": mapping.get("bass_step"),
+            "bass_alter": (
+                str(mapping["bass_alter"])
+                if mapping.get("bass_alter") not in (None, 0, "0", "")
+                else None
+            ),
+            "kind_text": str(mapping.get("symbol") or ""),
+        }
+        actual = None if harmony is None else {
+            "root_step": harmony.root_step,
+            "root_alter": harmony.root_alter,
+            "kind": harmony.kind,
+            "bass_step": harmony.bass_step,
+            "bass_alter": harmony.bass_alter,
+            "kind_text": harmony.kind_text,
+        }
+        if actual != expected:
+            issues.append({
+                "code": "CHORD_MAPPING_TYPED_HARMONY_MISMATCH",
+                "part_id": key[0],
+                "measure_index": key[1],
+                "event_index": key[2],
+                "expected": expected,
+                "actual": actual,
+            })
+    return issues
+
 def _chord_mapping_address(
     part: etree._Element,
     measure: etree._Element,
@@ -546,6 +623,12 @@ def recover_chords_from_source(
         etree.XMLParser(resolve_entities=False, no_network=True),
     )
     root = tree.getroot()
+    try:
+        initial_typed_harmonies = _typed_harmony_index(root)
+    except Exception as exc:
+        base_report["error"] = "typed_music_model_unavailable"
+        base_report["detail"] = f"{type(exc).__name__}: {exc}"
+        return base_report
     parts = [node for node in root if _local(node) == "part"]
     if len(parts) != 1:
         base_report["error"] = "multi_part_chord_alignment_requires_review"
@@ -684,7 +767,11 @@ def recover_chords_from_source(
                     )
                     continue
                 measure = measures[global_measure]
-                existing = any(_local(node) == "harmony" for node in measure)
+                existing = any(
+                    key[0] == str(part.get("id"))
+                    and key[1] == global_measure
+                    for key in initial_typed_harmonies
+                ) or any(_local(node) == "harmony" for node in measure)
                 if existing:
                     system_result["unresolved"].append(
                         {
@@ -745,6 +832,7 @@ def recover_chords_from_source(
     # Some OMR engines already emit <harmony> elements. Normalize those too,
     # so every visible chord uses a regular Unicode text label and no PUA glyph.
     unicode_labels_added = normalize_harmony_for_unicode_display(root)
+    mapping_validation_issues = _validate_chord_mapping_index(root, mapping_records)
 
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -753,8 +841,11 @@ def recover_chords_from_source(
     non_skipped = [page for page in base_report["pages"] if page["status"] != "SKIPPED"]
     if not non_skipped:
         base_report["status"] = "SKIPPED"
-    elif base_report["chords_inserted"] > 0 and not base_report["unresolved"] and all(
-        page["status"] == "PASS" for page in non_skipped
+    elif (
+        base_report["chords_inserted"] > 0
+        and not base_report["unresolved"]
+        and not mapping_validation_issues
+        and all(page["status"] == "PASS" for page in non_skipped)
     ):
         base_report["status"] = "PASS"
     else:
@@ -764,6 +855,8 @@ def recover_chords_from_source(
         "kind": "measure_to_harmony",
         "address": "part_id/measure_index/event_index",
         "count": len(mapping_records),
+        "mapping_validation_issues": mapping_validation_issues,
+        "music_model": "HarmonyData",
         "mappings": mapping_records,
     }
     base_report["unicode_chord_labels_added"] = unicode_labels_added
