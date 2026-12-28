@@ -117,7 +117,7 @@ def build_output_package(
             continue
         consumed_ids.add(id(item))
         suffix = {
-            "musicxml": ".musicxml",
+            "musicxml": ".mxl" if item["name"].casefold().endswith(".mxl") else ".musicxml",
             "pdf": ".pdf",
             "spacing_optimizer": ".spacing_optimizer.json",
             "render_report": ".render_report.json",
@@ -177,4 +177,10 @@ def build_output_package(
             "package_manifest.json",
             json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True),
         )
-    return output.getvalue(), manifest
+    payload = output.getvalue()
+    # Confirm the archive can be reopened and contains no corrupted members.
+    with zipfile.ZipFile(io.BytesIO(payload), mode="r") as verification:
+        damaged_member = verification.testzip()
+        if damaged_member is not None:
+            raise RuntimeError(f"Output package verification failed at {damaged_member!r}.")
+    return payload, manifest
