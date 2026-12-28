@@ -1633,7 +1633,7 @@ def recover_lyrics_from_source(
                         "duration": anchor.get("duration"),
                         "lyric_number": verse,
                         "text": word["text"],
-                        "syllabic": "single",
+                        "_note": anchor["note"],
                         "inserted": inserted_lyric,
                         "distance": round(distance, 5),
                         "confidence": round(float(word.get("confidence", 0.0)), 1),
@@ -1707,6 +1707,39 @@ def recover_lyrics_from_source(
         selected_tracks,
         section_measures.keys(),
     )
+    mapping_validation_issues = []
+    for mapping in mapping_records:
+        note_node = mapping.pop("_note")
+        lyric_node = next(
+            (
+                child for child in note_node if _local(child) == "lyric"
+                and (child.get("number") or "1") == str(mapping["lyric_number"])
+                and unicodedata.normalize("NFC", _text(_child(child, "text")))
+                    == unicodedata.normalize("NFC", mapping["text"])
+            ),
+            None,
+        )
+        if lyric_node is None:
+            mapping_validation_issues.append({
+                "code": "LYRIC_MAPPING_TARGET_MISSING_AFTER_INSERTION",
+                "part_id": mapping["part_id"],
+                "measure_index": mapping["measure_index"],
+                "note_index": mapping["note_index"],
+                "lyric_number": mapping["lyric_number"],
+                "text": mapping["text"],
+            })
+            mapping["syllabic"] = None
+            mapping["extend_type"] = None
+            continue
+        mapping["syllabic"] = _text(_child(lyric_node, "syllabic")) or None
+        extender_node = _child(lyric_node, "extend")
+        mapping["extend_type"] = (
+            extender_node.get("type") if extender_node is not None else None
+        )
+        mapping["extend_attributes"] = (
+            {str(key): str(value) for key, value in extender_node.attrib.items()}
+            if extender_node is not None else {}
+        )
     sections = []
     allowed = set()
     for verse, numbers in sorted(section_measures.items()):
@@ -1727,7 +1760,13 @@ def recover_lyrics_from_source(
     tree.write(str(out), encoding="UTF-8", xml_declaration=True, pretty_print=True)
     lyric_text_count = sum(1 for node in root.iter() if _local(node) == "text" and _text(node) and any(_local(parent) == "lyric" for parent in node.getparent().iterancestors()))
     alignment_ratio = total_inserted / max(1, total_detected)
-    status = "PASS" if total_inserted > 0 and not unresolved and page_reports and all(item.get("status") == "PASS" for item in page_reports if item.get("status") != "SKIPPED") else "REVIEW"
+    status = "PASS" if (
+        total_inserted > 0
+        and not unresolved
+        and not mapping_validation_issues
+        and page_reports
+        and all(item.get("status") == "PASS" for item in page_reports if item.get("status") != "SKIPPED")
+    ) else "REVIEW"
     return {
         "engine": "ScoreFlow Vietnamese Lyrics OCR",
         "version": "2.4.0",
@@ -1751,6 +1790,7 @@ def recover_lyrics_from_source(
             "kind": "note_to_lyric",
             "address": "part_id/measure_index/note_index",
             "mapping_count": len(mapping_records),
+            "mapping_validation_issues": mapping_validation_issues,
             "mappings": mapping_records,
         },
         "pages": page_reports,
