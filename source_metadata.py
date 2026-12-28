@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import unicodedata
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable
@@ -431,6 +432,109 @@ def extract_source_metadata(
     return report
 
 
+def _normalise_title_match_tokens(value: str) -> list[str]:
+    """Normalize OCR/lyric tokens for conservative source-header matching."""
+    raw = unicodedata.normalize("NFKD", str(value or "").casefold().replace("đ", "d"))
+    ascii_text = "".join(char for char in raw if not unicodedata.combining(char))
+    return re.findall(r"[a-z0-9]+", ascii_text)
+
+
+def _title_from_matching_source_header(
+    root: etree._Element,
+    metadata_report: dict[str, Any],
+    *,
+    minimum_matching_words: int = 3,
+    maximum_title_words: int = 5,
+) -> dict[str, Any]:
+    """Resolve a missing title only when header OCR repeats an opening lyric phrase.
+
+    This is deliberately stricter than inferring a title from lyrics: the
+    candidate must be visible in a source header OCR zone and match at least
+    three consecutive lyric words from the first verse, in order.
+    """
+    header_lines = [
+        str(item.get("text", "")).strip()
+        for item in metadata_report.get("raw_lines", [])
+        if isinstance(item, dict)
+        and str(item.get("zone", "")).casefold() == "header"
+        and str(item.get("text", "")).strip()
+    ]
+    if not header_lines:
+        return {
+            "status": "NOT_RESOLVED",
+            "method": "source_header_ocr",
+            "reason": "no_header_ocr_lines",
+            "minimum_matching_words": minimum_matching_words,
+        }
+
+    header_tokens = set()
+    for line in header_lines:
+        tokens = _normalise_title_match_tokens(line)
+        if tokens:
+            # Phrase matching is contiguous, not a bag-of-words comparison.
+            for size in range(minimum_matching_words, maximum_title_words + 1):
+                for start in range(0, max(0, len(tokens) - size + 1)):
+                    header_tokens.add(tuple(tokens[start:start + size]))
+
+    part = next((node for node in root if _local(node) == "part"), None)
+    measures = [node for node in part if _local(node) == "measure"] if part is not None else []
+    opening_lyrics: list[str] = []
+    for measure in measures[:5]:
+        for note in (node for node in measure if _local(node) == "note"):
+            for lyric in (node for node in note if _local(node) == "lyric" and node.get("number", "1") == "1"):
+                text_node = next((node for node in lyric if _local(node) == "text"), None)
+                value = (text_node.text or "").strip() if text_node is not None else ""
+                if value:
+                    opening_lyrics.append(value)
+
+    normalized_lyrics = [
+        (word, _normalise_title_match_tokens(word))
+        for word in opening_lyrics
+    ]
+    # MusicXML lyric <text> elements normally hold one syllable/word. Reject
+    # multi-token elements here so phrase positions remain unambiguous.
+    normalized_lyrics = [
+        (word, tokens[0])
+        for word, tokens in normalized_lyrics
+        if len(tokens) == 1
+    ]
+    matches: list[dict[str, Any]] = []
+    max_size = min(maximum_title_words, len(normalized_lyrics))
+    for size in range(max_size, minimum_matching_words - 1, -1):
+        for start in range(0, len(normalized_lyrics) - size + 1):
+            phrase = normalized_lyrics[start:start + size]
+            key = tuple(token for _word, token in phrase)
+            if key in header_tokens:
+                matches.append({
+                    "word_count": size,
+                    "start_index": start,
+                    "title": " ".join(word for word, _token in phrase),
+                    "normalized_phrase": " ".join(key),
+                })
+        if matches:
+            break
+    if not matches:
+        return {
+            "status": "NOT_RESOLVED",
+            "method": "source_header_ocr_opening_lyric_phrase",
+            "reason": "no_three_word_contiguous_match",
+            "minimum_matching_words": minimum_matching_words,
+            "header_text": header_lines,
+            "opening_lyric_sample": [word for word, _token in normalized_lyrics[:8]],
+        }
+    selected = matches[0]
+    return {
+        "status": "RESOLVED",
+        "method": "source_header_ocr_opening_lyric_phrase",
+        "reason": "header_contains_at_least_three_consecutive_opening_lyric_words",
+        "minimum_matching_words": minimum_matching_words,
+        "header_text": header_lines,
+        "matched_phrase": selected["title"],
+        "matched_word_count": selected["word_count"],
+        "title": selected["title"],
+    }
+
+
 def apply_source_metadata_to_musicxml(
     input_musicxml: str | Path,
     output_musicxml: str | Path,
@@ -452,6 +556,24 @@ def apply_source_metadata_to_musicxml(
     inserted: list[str] = []
     title = metadata_report.get("title")
     composer = metadata_report.get("composer")
+    title_resolution: dict[str, Any] = {
+        "status": "SOURCE_METADATA",
+        "method": "explicit_source_metadata",
+        "title": str(title).strip() if title and not _is_placeholder_title(str(title)) else None,
+    }
+    if not title or _is_placeholder_title(str(title)):
+        title_resolution = _title_from_matching_source_header(root, metadata_report)
+        if title_resolution.get("status") == "RESOLVED":
+            title = title_resolution.get("title")
+            # Reflect the recovered title in the persisted source-metadata report.
+            metadata_report["title"] = title
+            metadata_report["title_resolution"] = title_resolution
+        else:
+            title = None
+            metadata_report["title"] = None
+            metadata_report["title_resolution"] = title_resolution
+    else:
+        metadata_report["title_resolution"] = title_resolution
 
     updated: list[str] = []
     if title and not _is_placeholder_title(str(title)):
@@ -510,6 +632,23 @@ def apply_source_metadata_to_musicxml(
             len(root),
         )
         root.insert(insert_at, identification)
+
+    # Never render a generic OMR placeholder as if it were a verified song title.
+    # If source evidence did not resolve a real title, remove only placeholder
+    # nodes; preserve all meaningful MusicXML title fields unchanged.
+    if not title:
+        work = next((node for node in root if _local(node) == "work"), None)
+        if work is not None:
+            for node in list(work):
+                if _local(node) == "work-title" and _is_placeholder_title(node.text or ""):
+                    work.remove(node)
+                    updated.append("removed_placeholder_work_title")
+            if not list(work):
+                root.remove(work)
+        for node in list(root):
+            if _local(node) == "movement-title" and _is_placeholder_title(node.text or ""):
+                root.remove(node)
+                updated.append("removed_placeholder_movement_title")
 
     if composer and not any(
         _local(node) == "creator" and node.get("type") == "composer"
@@ -577,6 +716,8 @@ def apply_source_metadata_to_musicxml(
         "updated_fields": updated,
         "title": title,
         "composer": composer,
+        "title_resolution": title_resolution,
+        "composer_resolution_status": "SOURCE_METADATA" if composer else "NOT_PROVIDED",
         "metadata_is_separate_from_lyrics": True,
         "output": target.name,
     }
