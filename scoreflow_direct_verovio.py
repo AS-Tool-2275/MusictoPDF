@@ -1052,15 +1052,18 @@ def _pdf_content_verification(
     title_normalized = normalize(expected_title or "")
     pdf_text_normalized = normalize(" ".join(all_text_parts))
     svg_text_normalized = normalize(" ".join(rendered_svg_texts or []))
-    svg_title_present = (
-        not title_normalized
-        or title_normalized in svg_text_normalized
-    )
-    title_present = (
-        not title_normalized
-        or title_normalized in pdf_text_normalized
-        or svg_title_present
-    )
+    title_expected = bool(title_normalized)
+    if title_expected:
+        svg_title_present: bool | None = title_normalized in svg_text_normalized
+        pdf_title_present: bool | None = title_normalized in pdf_text_normalized
+        title_present: bool | None = bool(pdf_title_present or svg_title_present)
+    else:
+        # Missing source metadata is not evidence that a title was rendered.
+        # Keep it distinct from a verified title so reports cannot claim
+        # title_present=True merely because no expected title was supplied.
+        svg_title_present = None
+        pdf_title_present = None
+        title_present = None
 
     missing_svg_rows = [
         {"text": token, "missing_count": count}
@@ -1072,7 +1075,7 @@ def _pdf_content_verification(
             f"{sum(missing_svg.values())} token(s); "
             f"missing_sample={missing_svg_rows[:16]!r}."
         )
-    if not title_present:
+    if title_expected and not title_present:
         raise RuntimeError(
             f"PDF content verification failed: title {expected_title!r} "
             "is not extractable from the exported PDF."
@@ -1090,8 +1093,10 @@ def _pdf_content_verification(
             for token, count in sorted(missing_pdf.items())[:16]
         ],
         "title": expected_title,
+        "title_verification_status": "PASS" if title_expected else "NOT_PROVIDED",
         "title_present": title_present,
         "title_verified_from_svg": svg_title_present,
+        "title_verified_from_pdf": pdf_title_present,
     }
 
 
@@ -1571,6 +1576,7 @@ def render_musicxml_to_pdf(
         "all_lyric_tokens_present": True,
         "lyric_extender_connectors_suppressed": suppressed_lyric_extenders,
         "title_present": pdf_content_report["title_present"],
+        "title_verification_status": pdf_content_report["title_verification_status"],
         "semantic_harmonies_suppressed_in_mei": suppressed_mei_harmonies,
         "unlabelled_semantic_harmonies_preserved_in_mei": chord_suppression_report["preserved_unlabelled_harmonies"],
         "verovio_version": getattr(verovio, "__version__", "unknown"),
