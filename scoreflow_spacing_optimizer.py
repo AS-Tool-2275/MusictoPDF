@@ -43,7 +43,7 @@ DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
 # explicit room after the previous lyric block so chord labels cannot collide
 # with the last verse row when the renderer places them above that staff.
 CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 30.0
-MIN_LYRIC_WORD_GAP_MM = 3.0
+MIN_LYRIC_WORD_GAP_MM = 3.5
 MIN_LYRIC_STAFF_CLEARANCE_PT = 10.0
 
 
