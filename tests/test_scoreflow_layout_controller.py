@@ -131,6 +131,11 @@ class UnifiedLayoutControllerTests(unittest.TestCase):
             )
             self.assertEqual(report["source_layout_status"], "PASS")
             self.assertEqual(report["source_system_starts_1based"], source_starts)
+            self.assertEqual(report["source_page_break_before_measure_1based"], [20])
+            self.assertEqual(
+                report["source_layout_report"]["source_page_break_before_measure_1based"],
+                [20],
+            )
             self.assertEqual(report["system_starts_1based"], source_starts)
             self.assertEqual(
                 [item["lyric_verse_rows"] for item in report["system_distance_mm_by_system"]],
