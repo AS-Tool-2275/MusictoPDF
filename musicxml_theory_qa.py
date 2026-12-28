@@ -465,6 +465,8 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                     start_record["document_order"] > stop_record["document_order"]
                 ),
                 "continues": [],
+                "_start_score_order": start_record["score_order"],
+                "_stop_score_order": stop_record["score_order"],
             }
             if start_record["score_order"] > stop_record["score_order"]:
                 issues.append({
@@ -493,11 +495,8 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
         for continuation in continues:
             matching_pairs = [
                 pair for pair in pairs_for_group
-                if next(r for r in records
-                        if r["location"] == pair["start"])["score_order"]
-                   <= continuation["score_order"]
-                   <= next(r for r in records
-                           if r["location"] == pair["stop"])["score_order"]
+                if pair["_start_score_order"] <= continuation["score_order"]
+                <= pair["_stop_score_order"]
             ]
             if len(matching_pairs) == 1:
                 matching_pairs[0]["continues"].append(continuation["location"])
@@ -515,6 +514,10 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                     "number": number,
                     "candidate_pair_count": len(matching_pairs),
                 })
+
+    for pair in slur_pairings:
+        pair.pop("_start_score_order", None)
+        pair.pop("_stop_score_order", None)
 
     for key, locations in active.items():
         kind = key[0]
