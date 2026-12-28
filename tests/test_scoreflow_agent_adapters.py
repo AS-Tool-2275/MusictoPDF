@@ -10,6 +10,7 @@ from scoreflow_agents.adapters import (
     _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
     _protected_music_event_signature, _engraving_annotation_signature,
     _lyric_assignment_signature, _qa_gate_states,
+    _music_model_note_anchor_guard, _music_model_note_anchor_signature,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -652,6 +653,58 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(typed, raw)
         self.assertEqual(typed[0], "score-partwise")
         self.assertEqual(typed[1], "http://www.musicxml.org/ns/musicxml")
+
+
+    def test_note_anchor_guard_allows_lyric_and_harmony_mapping_but_preserves_note_identity(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>4</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+              <tie type="start"/><voice>1</voice><type>quarter</type>
+              <accidental>natural</accidental>
+              <notations><tied type="start" number="1"/><slur type="start" number="1"/></notations>
+              <lyric number="1"><syllabic>begin</syllabic><text>Ánh</text></lyric>
+            </note>
+          </measure></part></score-partwise>"""
+        mapped_xml = source_xml.replace("<text>Ánh</text>", "<text>Hồng</text>").replace(
+            "</measure>",
+            '<harmony><root><root-step>C</root-step></root><kind text="C">major</kind></harmony>'
+            '<direction><direction-type><words>C</words></direction-type></direction></measure>',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "before_mapping.musicxml"
+            candidate = Path(directory) / "after_mapping.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(mapped_xml, encoding="utf-8")
+            result = _music_model_note_anchor_guard("lyrics_and_chord_mapping", source, candidate)
+            before = _music_model_note_anchor_signature(source)
+            after = _music_model_note_anchor_signature(candidate)
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["note_order_and_semantics_preserved"])
+        self.assertEqual(before, after)
+        self.assertEqual(result["source_note_count"], 1)
+
+    def test_note_anchor_guard_fails_when_pitch_duration_staff_or_notation_changes(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>4</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+              <tie type="start"/><voice>1</voice><type>quarter</type>
+              <notations><tied type="start" number="1"/></notations>
+            </note>
+          </measure></part></score-partwise>"""
+        changed_xml = source_xml.replace("<step>C</step>", "<step>D</step>")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "original.musicxml"
+            candidate = Path(directory) / "changed.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(changed_xml, encoding="utf-8")
+            result = _music_model_note_anchor_guard("layout", source, candidate)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertFalse(result["note_order_and_semantics_preserved"])
+        self.assertEqual(result["first_difference"]["part"], "P1")
+        self.assertEqual(result["first_difference"]["measure"], "1")
+        self.assertEqual(result["first_difference"]["note_index"], 0)
 
 
 if __name__ == "__main__":
