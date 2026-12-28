@@ -225,13 +225,12 @@ def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
 
 
 def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
-    """Audit tie/slur/tuplet markers in musical-time order without editing XML.
+    """Audit tie/slur/tuplet notation without rewriting musical content.
 
-    MusicXML document order may differ from musical score order in multi-staff
-    and polyphonic parts. Slur endpoints can therefore appear in reverse XML
-    order. Cursor positions derived from note, backup, and forward events are
-    used when checking marker balance. Unmatched excerpt boundaries remain
-    advisory because a supplied file may begin/end inside a relationship.
+    Cursor positions from note, backup and forward events establish musical
+    order. Slur number-level reuse, however, is defined in MusicXML document
+    order: a cross-staff stop may appear before its start in the XML, and the
+    same number may then be reused for other slurs that overlap in score time.
     """
     allowed_types = {
         "tie": {"start", "stop"},
@@ -243,7 +242,8 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
     issues: list[dict[str, Any]] = []
     boundary_markers: list[dict[str, Any]] = []
     active: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-    markers: list[tuple[tuple[int, int, int, int], int, str, etree._Element, tuple[Any, ...], dict[str, Any]]] = []
+    score_ordered_markers: list[tuple[tuple[int, int, int, int, int], int, str, etree._Element, tuple[Any, ...], dict[str, Any]]] = []
+    slur_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     sequence = 0
 
     def location_for(part_id: str, measure_no: str, note_index: int,
@@ -337,6 +337,8 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                     _text(_child(pitch, "octave")),
                 ) if pitch is not None else None
                 location = location_for(part_id, measure_no, note_index, voice, staff, onset)
+                score_order = (part_index, measure_index, onset, event_index, sequence)
+                document_order = (part_index, measure_index, event_index, sequence)
 
                 modification = _child(event, "time-modification")
                 if modification is not None:
@@ -359,11 +361,12 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
 
                 for marker in (child for child in event if _local(child) == "tie"):
                     key = (
-                        "tie", part_id, voice, staff, pitch_key, "1",
+                        "tie", part_id, voice, pitch_key, "1",
                         marker.get("time-only", ""),
                     )
-                    markers.append(((part_index, measure_index, onset, event_index),
-                                    sequence, "tie", marker, key, location))
+                    score_ordered_markers.append(
+                        (score_order, sequence, "tie", marker, key, location)
+                    )
                     sequence += 1
 
                 for notation_group in (child for child in event if _local(child) == "notations"):
@@ -374,23 +377,144 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                         number = marker.get("number", "1")
                         time_only = marker.get("time-only", "")
                         if kind == "slur":
-                            # Slurs may connect notes on different staves and
-                            # appear in reverse XML order; pair by part/number
-                            # after sorting endpoints by musical cursor position.
-                            key = ("slur", part_id, number, time_only)
+                            slur_groups.setdefault((part_id, number), []).append({
+                                "marker": marker,
+                                "type": marker.get("type", ""),
+                                "location": location,
+                                "score_order": score_order,
+                                "document_order": document_order,
+                                "sequence": sequence,
+                            })
                         elif kind == "tied":
                             key = (
-                                "tied", part_id, voice, staff, pitch_key, number, time_only
+                                "tied", part_id, voice, pitch_key, number, time_only
+                            )
+                            score_ordered_markers.append(
+                                (score_order, sequence, kind, marker, key, location)
                             )
                         else:
-                            key = ("tuplet", part_id, voice, staff, number, time_only)
-                        markers.append(((part_index, measure_index, onset, event_index),
-                                        sequence, kind, marker, key, location))
+                            key = ("tuplet", part_id, voice, number, time_only)
+                            score_ordered_markers.append(
+                                (score_order, sequence, kind, marker, key, location)
+                            )
                         sequence += 1
 
-    # XML order alone is insufficient for cross-staff slurs in polyphonic parts.
-    for _, _, kind, marker, key, location in sorted(markers, key=lambda item: (item[0], item[1])):
+    # Playback ties, tied marks and tuplets are checked in score order.
+    for _, _, kind, marker, key, location in sorted(
+        score_ordered_markers, key=lambda item: (item[0], item[1])
+    ):
         consume(kind, marker, key, location)
+
+    # MusicXML number-levels distinguish simultaneous objects in document order,
+    # not score order. Pair adjacent opposite endpoints in document order first,
+    # then verify that their musical start/stop positions are correctly ordered.
+    slur_pairings: list[dict[str, Any]] = []
+    for (part_id, number), records in slur_groups.items():
+        records.sort(key=lambda item: (item["document_order"], item["sequence"]))
+        endpoints = []
+        continues = []
+        for record in records:
+            mark_type = record["type"]
+            counts["slur"] += 1
+            if mark_type not in allowed_types["slur"]:
+                issues.append({
+                    "code": "invalid_slur_type",
+                    **record["location"],
+                    "value": mark_type,
+                    "number": number,
+                })
+            elif mark_type == "continue":
+                continues.append(record)
+            else:
+                endpoints.append(record)
+
+        pending = None
+        pairs_for_group: list[dict[str, Any]] = []
+        for endpoint in endpoints:
+            if pending is None:
+                pending = endpoint
+                continue
+            if endpoint["type"] == pending["type"]:
+                issues.append({
+                    "code": "overlapping_slur_number_in_document_order",
+                    "part": part_id,
+                    "number": number,
+                    "first_marker": pending["type"],
+                    "second_marker": endpoint["type"],
+                    "first": pending["location"],
+                    "second": endpoint["location"],
+                })
+                boundary_markers.append({
+                    "code": "slur_number_reused_before_endpoint_pair_completed",
+                    **pending["location"],
+                    "number": number,
+                    "advisory": True,
+                })
+                pending = endpoint
+                continue
+
+            start_record = pending if pending["type"] == "start" else endpoint
+            stop_record = pending if pending["type"] == "stop" else endpoint
+            pair = {
+                "kind": "slur",
+                "part": part_id,
+                "number": number,
+                "start": start_record["location"],
+                "stop": stop_record["location"],
+                "xml_order_reversed": (
+                    start_record["document_order"] > stop_record["document_order"]
+                ),
+                "continues": [],
+            }
+            if start_record["score_order"] > stop_record["score_order"]:
+                issues.append({
+                    "code": "slur_start_after_stop_in_musical_order",
+                    "part": part_id,
+                    "number": number,
+                    "start": start_record["location"],
+                    "stop": stop_record["location"],
+                })
+            pairs_for_group.append(pair)
+            slur_pairings.append(pair)
+            pending = None
+
+        if pending is not None:
+            boundary_markers.append({
+                "code": (
+                    "slur_start_without_visible_stop"
+                    if pending["type"] == "start"
+                    else "slur_stop_without_visible_start"
+                ),
+                **pending["location"],
+                "number": number,
+                "advisory": True,
+            })
+
+        for continuation in continues:
+            matching_pairs = [
+                pair for pair in pairs_for_group
+                if next(r for r in records
+                        if r["location"] == pair["start"])["score_order"]
+                   <= continuation["score_order"]
+                   <= next(r for r in records
+                           if r["location"] == pair["stop"])["score_order"]
+            ]
+            if len(matching_pairs) == 1:
+                matching_pairs[0]["continues"].append(continuation["location"])
+            elif not matching_pairs:
+                boundary_markers.append({
+                    "code": "slur_continue_without_visible_pair",
+                    **continuation["location"],
+                    "number": number,
+                    "advisory": True,
+                })
+            else:
+                issues.append({
+                    "code": "slur_continue_ambiguous_number_reuse",
+                    **continuation["location"],
+                    "number": number,
+                    "candidate_pair_count": len(matching_pairs),
+                })
 
     for key, locations in active.items():
         kind = key[0]
@@ -406,12 +530,14 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
         "counts": counts,
         "boundary_markers": boundary_markers,
         "issues": issues,
+        "slur_pairings": slur_pairings,
         "principles": [
             "Playback tie and engraved tied/slur/tuplet notation are analyzed separately.",
-            "Slur endpoints are paired in musical cursor order, not raw XML order, and may span staves.",
-            "Playback ties and engraved tied/tuplet marks retain part, voice, staff and pitch identity.",
+            "Playback ties and tied/tuplet marks are tracked by part, voice, pitch where relevant, number, and repeat applicability; staff changes do not break a cross-staff relationship.",
+            "Slur number-level reuse is resolved in XML document order, as required by MusicXML, then start/stop correctness is checked in musical cursor order.",
+            "Slur endpoints may be serialized in reverse XML order and the same number may be reused for different slurs when they do not overlap in XML document order.",
             "Unmatched boundary markers are advisory because source excerpts may omit surrounding measures.",
-            "Invalid marker types and non-positive or incomplete tuplet ratios are REVIEW issues.",
+            "Invalid marker types, overlapping reuse of a number before its endpoint pair is complete, and start-after-stop musical order are REVIEW issues.",
             "This audit is read-only and never adds, removes, pairs, or changes musical notation.",
         ],
         "music_content_modified": False,
