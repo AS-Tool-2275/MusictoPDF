@@ -42,6 +42,7 @@ from musicxml_theory_qa import analyze_musicxml_theory  # noqa: E402
 from scoreflow_manual_merge import apply_manual_measure_merges  # noqa: E402
 from scoreflow_direct_verovio import _discover_text_font_file, _musicxml_lyric_texts  # noqa: E402
 from scoreflow_agents.monitoring import render_agent_dashboard  # noqa: E402
+from scoreflow_output_package import build_output_package  # noqa: E402
 
 def _target_systems_per_page(
     profile: str,
@@ -143,6 +144,29 @@ def _store_download(files: list[dict], label: str, path: Path, mime: str) -> Non
                 "data": path.read_bytes(),
             }
         )
+
+
+def _store_output_package(
+    files: list[dict],
+    package_stem: str,
+    *,
+    quality_gates: dict[str, bool | None],
+    blockers: list[str] | None = None,
+) -> dict:
+    """Add a traceable ZIP package without promoting an unverified Preview."""
+    payload, manifest = build_output_package(
+        files,
+        package_stem=package_stem,
+        quality_gates=quality_gates,
+        blockers=blockers or [],
+    )
+    files.append({
+        "label": f"⬇️ Tải gói ScoreFlow · {manifest['status']}",
+        "file_name": f"{package_stem}.scoreflow_package.zip",
+        "mime": "application/zip",
+        "data": payload,
+    })
+    return manifest
 
 
 class _ProcessLogProgress:
@@ -726,6 +750,32 @@ if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
                     report_file,
                     "application/json",
                 )
+            validator_stage_pass = bool(
+                validator_result is not None
+                and getattr(validator_result.status, "value", validator_result.status) == "PASS"
+            )
+            package_blockers = []
+            if result.status.value != "PASS":
+                package_blockers.append(f"Multi-Agent pipeline status is {result.status.value}.")
+            if not validator_stage_pass:
+                package_blockers.append("Independent Validator did not report PASS.")
+            if validator_report.get("source_content_confirmed") is not True:
+                package_blockers.append("Source MusicXML/content has not been confirmed.")
+            package_manifest = _store_output_package(
+                download_files,
+                output_stem,
+                quality_gates={
+                    "pipeline_status_pass": result.status.value == "PASS",
+                    "independent_validator_pass": validator_stage_pass,
+                    "source_content_confirmed": validator_report.get("source_content_confirmed") is True,
+                },
+                blockers=package_blockers,
+            )
+            process_log.append(
+                f"[PACKAGE] {package_manifest['status']} · "
+                f"core={sum(package_manifest['required_artifacts_present'].values())}/4 · "
+                f"diagnostics={len(package_manifest['artifacts'])}"
+            )
             st.session_state[DOWNLOADS_KEY] = download_files
             process_log.append(
                 f"[SUMMARY] PDF={'available' if final_pdf and final_pdf.is_file() else 'not generated'} · "
@@ -1762,6 +1812,27 @@ elif run and uploaded:
                                     "Tải PDF Visual QA report",
                                     pdf_visual_json,
                                     "application/json",
+                                )
+                                package_manifest = _store_output_package(
+                                    download_files,
+                                    output_stem,
+                                    quality_gates={
+                                        "pdf_present": out_pdf.is_file(),
+                                        "musicxml_qa_pass": bool(qa_report and qa_report.get("status") == "PASS"),
+                                        "spacing_optimizer_pass": bool(spacing_report and spacing_report.get("status") == "PASS"),
+                                        "render_report_pass": bool(report_data and report_data.get("status") == "PASS"),
+                                        "pdf_visual_qa_pass": bool(pdf_visual_report and pdf_visual_report.get("status") == "PASS"),
+                                        "release_blockers_clear": not release_blockers,
+                                        "lyrics_ocr_pass": True if is_musicxml else bool(lyrics_report and lyrics_report.get("status") == "PASS"),
+                                        "chord_ocr_pass": True if chords_report is None else chords_report.get("status") == "PASS",
+                                        "rest_reconcile_pass": True if global_rest_report is None else global_rest_report.get("status") == "PASS",
+                                    },
+                                    blockers=release_blockers,
+                                )
+                                process_log.append(
+                                    f"[PACKAGE] {package_manifest['status']} · "
+                                    f"core={sum(package_manifest['required_artifacts_present'].values())}/4 · "
+                                    f"diagnostics={len(package_manifest['artifacts'])}"
                                 )
                                 st.session_state[DOWNLOADS_KEY] = download_files
                                 st.info(
