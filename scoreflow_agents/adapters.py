@@ -487,6 +487,82 @@ def _music_model_pitched_signature(path: str | Path) -> list[tuple[str, str, str
     return signature
 
 
+
+def _music_model_annotation_signature(path: str | Path) -> tuple[Any, ...]:
+    """Rebuild the engraving-annotation signature from typed event snapshots."""
+    from lxml import etree
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+        "placement", "justify", "print-object", "print-spacing",
+        "page", "halign", "valign", "rotation",
+    }
+
+    def canonical_source(source_xml: str) -> str:
+        node = etree.fromstring(source_xml.encode("utf-8"))
+        for element in node.iter():
+            for attribute in list(element.attrib):
+                if local_attribute(attribute) in layout_attributes:
+                    del element.attrib[attribute]
+        return etree.tostring(
+            node, method="c14n", exclusive=True, with_comments=False
+        ).decode("utf-8")
+
+    result = []
+    for part in score.parts:
+        measures = []
+        for measure in part.measures:
+            events = []
+            for event in measure.events:
+                if event.kind in {"direction", "harmony", "figured-bass", "sound"}:
+                    events.append((event.kind, canonical_source(event.source_xml)))
+            measures.append((measure.number, tuple(events)))
+        result.append((part.part_id, tuple(measures)))
+    return tuple(result)
+
+
+def _music_model_lyric_assignment_signature(path: str | Path) -> tuple[Any, ...]:
+    """Rebuild the note-to-lyric signature from typed Music Model lyric snapshots."""
+    from lxml import etree
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+        "placement", "justify", "print-object", "print-spacing",
+    }
+    result = []
+    for part in score.parts:
+        measures = []
+        for measure in part.measures:
+            note_events = []
+            note_index = 0
+            for event in measure.events:
+                if event.kind != "note" or event.note is None:
+                    continue
+                lyric_signatures = []
+                for lyric in event.note.lyrics:
+                    node = etree.fromstring(lyric.source_xml.encode("utf-8"))
+                    for element in node.iter():
+                        for attribute in list(element.attrib):
+                            if local_attribute(attribute) in layout_attributes:
+                                del element.attrib[attribute]
+                    lyric_signatures.append(etree.tostring(
+                        node, method="c14n", exclusive=True, with_comments=False
+                    ).decode("utf-8"))
+                note_events.append((note_index, tuple(lyric_signatures)))
+                note_index += 1
+            measures.append((measure.number, tuple(note_events)))
+        result.append((part.part_id, tuple(measures)))
+    return tuple(result)
+
+
 def _raw_musicxml_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
     """Build a normalized semantic signature directly from XML for cross-checking."""
     from lxml import etree
@@ -1011,18 +1087,41 @@ def build_runtime_handlers(
         after = _raw_musicxml_pitched_signature(final_xml)
         model_before: list[tuple[str, str, str, str, str, str]] = []
         model_after: list[tuple[str, str, str, str, str, str]] = []
+        model_annotations_before: tuple[Any, ...] = ()
+        model_annotations_after: tuple[Any, ...] = ()
+        model_lyrics_before: tuple[Any, ...] = ()
+        model_lyrics_after: tuple[Any, ...] = ()
         model_parse_error = None
         try:
             model_before = _music_model_pitched_signature(baseline)
             model_after = _music_model_pitched_signature(final_xml)
+            model_annotations_before = _music_model_annotation_signature(annotations_baseline)
+            model_annotations_after = _music_model_annotation_signature(final_xml)
+            model_lyrics_before = _music_model_lyric_assignment_signature(annotations_baseline)
+            model_lyrics_after = _music_model_lyric_assignment_signature(final_xml)
         except Exception as exc:
             # A malformed/unsupported score must not silently bypass the
             # independent typed-model comparison.
             model_parse_error = f"{type(exc).__name__}: {exc}"
-        model_matches_raw = (
+        model_pitch_matches_raw = (
             model_parse_error is None
             and model_before == before
             and model_after == after
+        )
+        model_annotations_match_raw = (
+            model_parse_error is None
+            and model_annotations_before == annotations_before[2]
+            and model_annotations_after == annotations_after[2]
+        )
+        model_lyrics_match_raw = (
+            model_parse_error is None
+            and model_lyrics_before == lyrics_before
+            and model_lyrics_after == lyrics_after
+        )
+        model_matches_raw = (
+            model_pitch_matches_raw
+            and model_annotations_match_raw
+            and model_lyrics_match_raw
         )
         protected_before = _protected_music_event_signature(baseline)
         protected_after = _protected_music_event_signature(final_xml)
@@ -1049,9 +1148,11 @@ def build_runtime_handlers(
                 "typed_baseline_count": len(model_before),
                 "raw_final_count": len(after),
                 "typed_final_count": len(model_after),
+                "annotation_signatures_match": model_annotations_match_raw,
+                "lyric_signatures_match": model_lyrics_match_raw,
                 "message": (
                     "The typed Music Model could not reproduce the raw XML "
-                    "pitched-event signature; do not promote this score."
+                    "pitch, annotation or lyric semantic signatures; do not promote this score."
                 ),
             })
         if before != after:
@@ -1108,8 +1209,14 @@ def build_runtime_handlers(
             "pitched_event_count_after": len(after),
             "pitched_event_signature_preserved": before == after,
             "music_model_signature_preserved": model_matches_raw and model_before == model_after,
+            "music_model_annotation_signature_preserved": model_annotations_match_raw and model_annotations_before == model_annotations_after,
+            "music_model_lyric_signature_preserved": model_lyrics_match_raw and model_lyrics_before == model_lyrics_after,
             "music_model_baseline_event_count": len(model_before),
             "music_model_final_event_count": len(model_after),
+            "music_model_baseline_annotation_count": sum(len(measure[1]) for part in model_annotations_before for measure in part[1]),
+            "music_model_final_annotation_count": sum(len(measure[1]) for part in model_annotations_after for measure in part[1]),
+            "music_model_baseline_lyric_note_count": sum(len(measure[1]) for part in model_lyrics_before for measure in part[1]),
+            "music_model_final_lyric_note_count": sum(len(measure[1]) for part in model_lyrics_after for measure in part[1]),
             "music_model_parse_error": model_parse_error,
             "protected_music_semantics_preserved": protected_before == protected_after,
             "engraving_annotations_preserved": annotations_before == annotations_after,
