@@ -537,12 +537,15 @@ def _ensure_lyric_anchor_address(
 
     measure_number = str(measure_node.get("number", anchor.get("measure", "")))
     measure_index = anchor.get("measure_index")
-    if measure_index is None:
-        measure_number_value = anchor.get("measure")
-        measure_index = (
-            int(measure_number_value) - 1
-            if str(measure_number_value).isdigit() and int(measure_number_value) > 0
-            else None
+    if measure_index is None and part is not None:
+        measure_index = next(
+            (
+                index for index, candidate in enumerate(
+                    node for node in part if _local(node) == "measure"
+                )
+                if candidate is measure_node
+            ),
+            None,
         )
     note_index = anchor.get("note_index")
     if note_index is None:
