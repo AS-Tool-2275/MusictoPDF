@@ -322,6 +322,68 @@ class TestScoreFlowMusicModel(unittest.TestCase):
         self.assertIn(("parentheses", "yes"), note.notehead.attributes)
         self.assertIn(("color", "#123456"), note.notehead.attributes)
 
+    def test_preserves_harmony_display_symbol_and_full_chord_components(self):
+        score = parse_musicxml(_score("""
+          <harmony placement="above" print-object="no">
+            <root><root-step>D</root-step></root>
+            <kind text="Dm">minor</kind>
+            <inversion>0</inversion>
+            <degree><degree-value>7</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>
+            <offset>2</offset><staff>1</staff>
+          </harmony>
+        """))
+        harmony = score.parts[0].measures[0].events[0].harmony
+        self.assertEqual((harmony.root_step, harmony.kind, harmony.kind_text), ("D", "minor", "Dm"))
+        self.assertIn(("text", "Dm"), harmony.kind_attributes)
+        self.assertEqual((harmony.inversion, harmony.offset, harmony.staff), ("0", "2", "1"))
+        self.assertEqual((harmony.placement, harmony.print_object), ("above", "no"))
+        self.assertEqual([item.kind for item in harmony.components],
+                         ["root", "kind", "inversion", "degree", "offset", "staff"])
+        self.assertEqual(harmony.components[3].children[0].kind, "degree-value")
+
+    def test_preserves_direction_word_typography_voice_staff_and_dynamic_attributes(self):
+        score = parse_musicxml(_score("""
+          <direction placement="above">
+            <direction-type>
+              <words font-family="Noto Sans" font-size="18" default-y="60" font-weight="bold">Dm</words>
+              <dynamics><f/><other-dynamics font-size="12">subito</other-dynamics></dynamics>
+            </direction-type>
+            <offset>3</offset><voice>1</voice><staff>1</staff>
+            <sound tempo="96" dynamics="72"/>
+          </direction>
+        """))
+        direction = score.parts[0].measures[0].events[0].direction
+        self.assertEqual(direction.words, ("Dm",))
+        self.assertEqual(direction.dynamics, ("f", "other-dynamics"))
+        self.assertEqual((direction.tempo, direction.offset, direction.placement), ("96", "3", "above"))
+        self.assertEqual((direction.voice, direction.staff), ("1", "1"))
+        word = direction.direction_types[0].children[0]
+        self.assertEqual(word.text, "Dm")
+        self.assertIn(("font-size", "18"), word.attributes)
+        self.assertEqual(word.attributes[-1], ("font-weight", "bold"))
+        self.assertIn(("dynamics", "72"), direction.sound_attributes)
+
+    def test_preserves_unknown_attributes_and_time_children_as_structured_xml(self):
+        score = parse_musicxml(_score("""
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+            <attributes>
+              <divisions>2</divisions>
+              <time number="2" symbol="cut">
+                <beats>2</beats><beat-type>2</beat-type>
+              </time>
+              <staff-details number="2"><staff-lines>1</staff-lines></staff-details>
+              <measure-style><multiple-rest>4</multiple-rest></measure-style>
+            </attributes>
+          </note>
+        """))
+        attrs = score.parts[0].measures[0].events[0].attributes
+        self.assertEqual(attrs.times[0].number, "2")
+        self.assertEqual(attrs.times[0].symbol, "cut")
+        self.assertEqual([item.kind for item in attrs.components],
+                         ["divisions", "time", "staff-details", "measure-style"])
+        self.assertEqual(attrs.components[2].children[0].kind, "staff-lines")
+        self.assertEqual(attrs.components[3].children[0].text, "4")
+
 
 if __name__ == "__main__":
     unittest.main()
