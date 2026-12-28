@@ -331,6 +331,30 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertEqual(report["pdf_text_extraction_status"], "PARTIAL")
             self.assertTrue(report["title_verified_from_svg"])
 
+    def test_pdf_content_verification_reports_missing_source_title_as_not_provided(self):
+        with tempfile.TemporaryDirectory() as td:
+            import pymupdf as fitz
+            pdf_path = Path(td) / "no_source_title.pdf"
+            document = fitz.open()
+            page = document.new_page(width=406.4, height=228.6)
+            page.insert_text((40, 60), "Interpreted score Hồng")
+            document.save(pdf_path)
+            document.close()
+
+            report = _pdf_content_verification(
+                pdf_path,
+                ["Hồng"],
+                None,
+                ["Hồng"],
+                ["Interpreted score", "Hồng"],
+            )
+
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["title_verification_status"], "NOT_PROVIDED")
+            self.assertIsNone(report["title_present"])
+            self.assertIsNone(report["title_verified_from_svg"])
+            self.assertIsNone(report["title_verified_from_pdf"])
+
     def test_pdf_content_verification_blocks_lyrics_missing_from_svg(self):
         with tempfile.TemporaryDirectory() as td:
             import pymupdf as fitz
