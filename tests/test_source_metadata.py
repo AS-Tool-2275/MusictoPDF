@@ -1,5 +1,10 @@
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
+import source_metadata
 from pathlib import Path
 
 from lxml import etree
@@ -9,6 +14,23 @@ from musicxml_qa import _check_schema
 
 
 class SourceMetadataTests(unittest.TestCase):
+    def test_header_ocr_completion_is_separate_from_resolved_metadata_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            image_path = Path(temp) / "source.png"
+            Image.new("RGB", (400, 600), "white").save(image_path)
+            fake_band = SimpleNamespace(top=100, bottom=120, spacing=10)
+            with (
+                patch("source_metadata.detect_staff_bands", return_value=[fake_band]),
+                patch("source_metadata._run_ocr", return_value="= SDE HONG AN CHUA FALE"),
+            ):
+                report = source_metadata.extract_source_metadata([image_path], dpi=72)
+
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["metadata_fields_status"], "REVIEW")
+        self.assertTrue(report["header_ocr_evidence_available"])
+        self.assertIsNone(report["title"])
+        self.assertIsNone(report["composer"])
+
     def test_extracts_title_author_links_email_channels_and_copyright(self):
         lines = [
             {"page": 2, "text": "Name: Hồng ân Chúa. Hồng ân Chúa ả ơi là tiếng hát ru của mẹ"},
