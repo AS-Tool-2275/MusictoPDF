@@ -169,6 +169,26 @@ class PdfVisualQaTests(unittest.TestCase):
             report = inspect_pdf_layout(path, expected_system_count=1)
             self.assertEqual(report["staff_lyric_clearance_issue_count"], 0)
 
+    def test_flags_lyrics_inside_the_configured_page_edge_safe_margin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "edge_margin.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            # The right edge remains inside the page, but leaves less than
+            # the 6.35 mm projection/print safe margin.
+            page.insert_text((555, 250), "Lành", fontsize=18)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(path)
+            self.assertEqual(report["out_of_page_text_count"], 0)
+            self.assertGreater(report["page_edge_clearance_issue_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+            self.assertTrue(any(
+                warning["code"] == "pdf_text_inside_unsafe_page_edge_margin"
+                for warning in report["warnings"]
+            ))
+
     def test_detects_overlapping_text_boxes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "score.pdf"
