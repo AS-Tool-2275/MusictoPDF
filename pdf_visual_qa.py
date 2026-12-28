@@ -11,6 +11,7 @@ import unicodedata
 import cv2
 import pymupdf as fitz
 import numpy as np
+from lxml import etree
 
 MIN_LYRIC_WORD_GAP_MM = 3.0
 MIN_LYRIC_WORD_GAP_PT = MIN_LYRIC_WORD_GAP_MM * 72.0 / 25.4
@@ -183,6 +184,68 @@ def _lyric_token_inventory(values: list[str] | None) -> set[str] | None:
     return tokens
 
 
+def musicxml_lyric_word_sequences(musicxml_path: str | Path | None) -> list[list[str]]:
+    """Return complete lyric words in source order, separated by part/staff/voice/verse.
+
+    MusicXML syllabic begin/middle/end fragments are joined into one word.
+    This prevents a valid multisyllabic word split across notes from being
+    misreported as two adjacent words fused together in the PDF.
+    """
+    if not musicxml_path:
+        return []
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(musicxml_path), parser).getroot()
+    sequences: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
+    for part in (node for node in root if etree.QName(node).localname == "part"):
+        part_id = part.get("id", "")
+        for measure in (node for node in part if etree.QName(node).localname == "measure"):
+            for note in (node for node in measure if etree.QName(node).localname == "note"):
+                voice_node = next((node for node in note if etree.QName(node).localname == "voice"), None)
+                staff_node = next((node for node in note if etree.QName(node).localname == "staff"), None)
+                voice = (voice_node.text or "").strip() if voice_node is not None else "1"
+                staff = (staff_node.text or "").strip() if staff_node is not None else "1"
+                for lyric in (node for node in note if etree.QName(node).localname == "lyric"):
+                    text_node = next((node for node in lyric if etree.QName(node).localname == "text"), None)
+                    text_value = (text_node.text or "").strip() if text_node is not None else ""
+                    if not text_value:
+                        continue
+                    syllabic_node = next((node for node in lyric if etree.QName(node).localname == "syllabic"), None)
+                    syllabic = (syllabic_node.text or "").strip().casefold() if syllabic_node is not None else "single"
+                    key = (part_id, staff, voice, lyric.get("number", "1"))
+                    sequences.setdefault(key, []).append((syllabic, text_value))
+
+    result: list[list[str]] = []
+    for sequence in sequences.values():
+        words: list[str] = []
+        pending: list[str] = []
+        for syllabic, text_value in sequence:
+            if syllabic == "begin":
+                if pending:
+                    pending = []
+                pending = [text_value]
+            elif syllabic == "middle":
+                if pending:
+                    pending.append(text_value)
+                else:
+                    pending = [text_value]
+            elif syllabic == "end":
+                if pending:
+                    pending.append(text_value)
+                    words.append("".join(pending))
+                    pending = []
+                else:
+                    words.append(text_value)
+            else:
+                if pending:
+                    # An incomplete source word is not a verified word boundary.
+                    pending = []
+                words.append(text_value)
+        # Do not treat an unfinished begin/middle fragment as a complete word.
+        if len(words) >= 2:
+            result.append(words)
+    return result
+
+
 def _fused_lyric_segments(token: str, lyric_sequence: list[str]) -> list[str] | None:
     """Find an exact contiguous lyric-token sequence fused into one PDF text box."""
     target = str(token or "")
@@ -261,15 +324,18 @@ def _text_geometry(
     dpi: int = 144, minimum_staff_clearance_pt: float = MIN_LYRIC_STAFF_CLEARANCE_PT,
     lyric_tokens: list[str] | None = None,
     chord_tokens: list[str] | None = None,
+    lyric_word_sequences: list[list[str]] | None = None,
     minimum_page_edge_clearance_pt: float = MIN_PAGE_EDGE_CLEARANCE_PT,
 ) -> dict[str, Any]:
     lyric_inventory = _lyric_token_inventory(lyric_tokens)
     chord_inventory = _lyric_token_inventory(chord_tokens)
-    lyric_sequence = [
-        _normalize_token(raw_token)
-        for value in (lyric_tokens or [])
-        for raw_token in str(value or "").split()
-        if _normalize_token(raw_token)
+    lyric_sequences = [
+        [
+            _normalize_token(word)
+            for word in sequence
+            if _normalize_token(word)
+        ]
+        for sequence in (lyric_word_sequences or [])
     ]
     words = _extract_visual_word_boxes(page)
     page_rect = page.rect
@@ -299,11 +365,15 @@ def _text_geometry(
     # as one PDF word box. Detect only exact concatenations of consecutive
     # source lyric tokens; do not rewrite the PDF text or MusicXML.
     fused_lyric_words = []
-    if lyric_inventory is not None and lyric_sequence:
+    if lyric_inventory is not None and lyric_sequences:
         for word in normalized:
             if word["is_lyric"] or word["is_chord"] or not word["token"]:
                 continue
-            segments = _fused_lyric_segments(word["token"], lyric_sequence)
+            segments = next((
+                match
+                for sequence in lyric_sequences
+                if (match := _fused_lyric_segments(word["token"], sequence))
+            ), None)
             if segments:
                 fused_lyric_words.append({
                     "text": word["text"],
@@ -548,6 +618,7 @@ def inspect_pdf_layout(
     expected_systems_per_page: list[int] | None = None,
     lyric_tokens: list[str] | None = None,
     chord_tokens: list[str] | None = None,
+    lyric_word_sequences: list[list[str]] | None = None,
     expected_page_size_mm: tuple[float, float] | None = None,
     page_size_tolerance_mm: float = PAGE_SIZE_TOLERANCE_MM,
     min_multi_system_vertical_occupancy: float = MIN_MULTI_SYSTEM_VERTICAL_OCCUPANCY,
@@ -569,6 +640,7 @@ def inspect_pdf_layout(
             geometry = _text_geometry(
                 page, staff_systems=systems, dpi=dpi, lyric_tokens=lyric_tokens,
                 chord_tokens=chord_tokens,
+                lyric_word_sequences=lyric_word_sequences,
                 minimum_page_edge_clearance_pt=minimum_page_edge_clearance_pt,
             )
             total_text_words += geometry["text_word_count"]
@@ -713,7 +785,7 @@ def inspect_pdf_layout(
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
-        "version": "1.7.0",
+        "version": "1.8.0",
         "pdf_file": path.name,
         "pages": len(pages),
         "actual_systems_per_page": actual_counts,
@@ -739,5 +811,5 @@ def inspect_pdf_layout(
         "staffless_pages": staffless_pages,
         "page_details": pages,
         "lyric_inventory_supplied": lyric_tokens is not None,
-        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; page size checked against expected physical dimensions; multi-system vertical occupancy measured; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, page overflow, and lyric/chord safe-edge margins at {dpi} DPI.",
+        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; page size checked against expected physical dimensions; multi-system vertical occupancy measured; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, page overflow, lyric/chord safe-edge margins, and fused lyric-word detection using MusicXML syllabic boundaries at {dpi} DPI.",
     }
