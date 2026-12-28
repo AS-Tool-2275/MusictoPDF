@@ -307,5 +307,35 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertFalse(relationships["music_content_modified"])
 
 
+
+    def test_playback_and_engraved_ties_can_cross_staff_within_same_voice(self):
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>1</staff><tie type="start"/>
+            <notations><tied type="start" number="1"/></notations>
+          </note>
+          <backup><duration>1</duration></backup>
+          <forward><duration>1</duration></forward>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>2</staff><tie type="stop"/>
+            <notations><tied type="stop" number="1"/></notations>
+          </note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cross_staff_tie.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        relationships = report["notation_relationships"]
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(relationships["counts"]["tie"], 2)
+        self.assertEqual(relationships["counts"]["tied"], 2)
+        self.assertEqual(relationships["boundary_markers"], [])
+        self.assertFalse(relationships["music_content_modified"])
+
+
 if __name__ == "__main__":
     unittest.main()
