@@ -525,6 +525,28 @@ class RuntimeAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Compressed .mxl"):
                 handlers["source_metadata"](context)
 
+    def test_typed_music_model_signature_matches_raw_pitch_duration_and_voice_order(self):
+        from scoreflow_agents.adapters import _music_model_pitched_signature
+        xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>4</divisions></attributes>
+            <note><pitch><step>C</step><alter>0</alter><octave>4</octave></pitch>
+              <duration>4</duration><voice>1</voice><staff>1</staff></note>
+            <backup><duration>4</duration></backup>
+            <note><pitch><step>E</step><alter>-1</alter><octave>3</octave></pitch>
+              <duration>2</duration><voice>2</voice><staff>2</staff></note>
+            <forward><duration>2</duration><voice>2</voice><staff>2</staff></forward>
+            <note><rest/><duration>2</duration><voice>2</voice><staff>2</staff></note>
+          </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "typed_model_signature.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            signature = _music_model_pitched_signature(path)
+        self.assertEqual(signature, [
+            ("C", "0", "4", "4", "1", "1"),
+            ("E", "-1", "3", "2", "2", "2"),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
