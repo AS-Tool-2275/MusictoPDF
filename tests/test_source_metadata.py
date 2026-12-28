@@ -61,6 +61,102 @@ class SourceMetadataTests(unittest.TestCase):
             )
             self.assertIn("title", report["updated_fields"])
 
+    def test_recovers_title_from_header_when_three_opening_lyric_words_match(self):
+        source_xml = """<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <work><work-title>Interpreted score</work-title></work>
+  <movement-title>Interpreted score</movement-title>
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>Hồng</text></lyric></note>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>ân</text></lyric></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>Chúa</text></lyric></note>
+  </measure></part>
+</score-partwise>"""
+        metadata = {
+            "title": None,
+            "composer": None,
+            "raw_lines": [
+                {"page": 1, "source": "tesseract", "zone": "header", "text": "= SDE HONG AN CHUA FALE"}
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source, output = Path(temp) / "in.musicxml", Path(temp) / "out.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            report = apply_source_metadata_to_musicxml(source, output, metadata)
+            tree = etree.parse(str(output))
+
+        self.assertEqual(report["title"], "Hồng ân Chúa")
+        self.assertIsNone(report["composer"])
+        self.assertEqual(report["title_resolution"]["status"], "RESOLVED")
+        self.assertEqual(
+            tree.xpath("string(//*[local-name()='work-title'])"),
+            "Hồng ân Chúa",
+        )
+        self.assertEqual(
+            tree.xpath("string(//*[local-name()='creator' and @type='composer'])"),
+            "",
+        )
+
+    def test_removes_unverified_interpreted_score_placeholders(self):
+        source_xml = """<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <work><work-title>Interpreted score</work-title></work>
+  <movement-title>Interpreted score</movement-title>
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>Hồng</text></lyric></note>
+  </measure></part>
+</score-partwise>"""
+        metadata = {
+            "title": None,
+            "composer": None,
+            "raw_lines": [
+                {"page": 1, "source": "tesseract", "zone": "header", "text": "interpreted score"}
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source, output = Path(temp) / "in.musicxml", Path(temp) / "out.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            report = apply_source_metadata_to_musicxml(source, output, metadata)
+            tree = etree.parse(str(output))
+
+        self.assertIsNone(report["title"])
+        self.assertEqual(report["title_resolution"]["status"], "NOT_RESOLVED")
+        self.assertEqual(tree.xpath("//*[local-name()='work-title']"), [])
+        self.assertEqual(tree.xpath("//*[local-name()='movement-title']"), [])
+
+    def test_does_not_infer_title_from_only_two_matching_words(self):
+        source_xml = """<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <work><work-title>Interpreted score</work-title></work>
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>Hồng</text></lyric></note>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>ân</text></lyric></note>
+  </measure></part>
+</score-partwise>"""
+        metadata = {
+            "title": None,
+            "composer": None,
+            "raw_lines": [
+                {"page": 1, "source": "tesseract", "zone": "header", "text": "HONG AN"}
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source, output = Path(temp) / "in.musicxml", Path(temp) / "out.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            report = apply_source_metadata_to_musicxml(source, output, metadata)
+
+        self.assertIsNone(report["title"])
+        self.assertEqual(report["title_resolution"]["status"], "NOT_RESOLVED")
+
     def test_maps_metadata_to_musicxml_without_creating_lyrics(self):
         source_xml = """<?xml version="1.0"?>
 <score-partwise version="4.0">
