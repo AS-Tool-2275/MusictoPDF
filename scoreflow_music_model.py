@@ -21,6 +21,46 @@ class Pitch:
 
 
 @dataclass(frozen=True)
+class LyricElement:
+    """Ordered lyric child such as syllabic, text, elision, or extend."""
+
+    kind: str
+    attributes: tuple[tuple[str, str], ...]
+    text: str | None
+    children: tuple["LyricElement", ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class GraceData:
+    slash: str | None
+    make_time: str | None
+    steal_time_previous: str | None
+    steal_time_following: str | None
+    attributes: tuple[tuple[str, str], ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class CursorMovementData:
+    kind: str
+    duration: str | None
+    voice: str | None
+    staff: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class TransposeData:
+    diatonic: str | None
+    chromatic: str | None
+    octave_change: str | None
+    double: bool
+    number: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
 class AccidentalData:
     """Printed accidental glyph; intentionally distinct from pitch.alter."""
 
@@ -75,6 +115,8 @@ class LyricSyllable:
     extend_type: str | None = None
     extend_attributes: tuple[tuple[str, str], ...] = ()
     time_only: str | None = None
+    syllabics: tuple[str, ...] = ()
+    elements: tuple[LyricElement, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -103,6 +145,10 @@ class NoteData:
     release: str | None = None
     time_only: str | None = None
     tie_details: tuple[TieData, ...] = ()
+    grace_data: GraceData | None = None
+    dynamics: str | None = None
+    end_dynamics: str | None = None
+    pizzicato: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +165,13 @@ class KeySignature:
     fifths: str | None
     mode: str | None
     source_xml: str
+    number: str | None = None
+    cancel: str | None = None
+    cancel_location: str | None = None
+    key_steps: tuple[str, ...] = ()
+    key_alters: tuple[str, ...] = ()
+    key_accidentals: tuple[str, ...] = ()
+    key_octaves: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -146,6 +199,7 @@ class AttributesData:
     clefs: tuple[Clef, ...]
     staves: str | None
     source_xml: str
+    transpositions: tuple[TransposeData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -166,6 +220,7 @@ class MusicEvent:
     harmony: HarmonyData | None = None
     attributes: AttributesData | None = None
     direction: DirectionData | None = None
+    cursor_movement: CursorMovementData | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +284,27 @@ def _notation_element(element: etree._Element) -> NotationElement:
     )
 
 
+def _lyric_element(element: etree._Element) -> LyricElement:
+    """Retain ordered lyric components, including elision boundaries."""
+    return LyricElement(
+        kind=_tag(element),
+        attributes=_attribute_items(element),
+        text=(element.text or "").strip() or None,
+        children=tuple(_lyric_element(child) for child in element),
+        source_xml=_xml(element),
+    )
+
+
+def _cursor_movement_data(element: etree._Element) -> CursorMovementData:
+    return CursorMovementData(
+        kind=_tag(element),
+        duration=_value(_first(element, "duration")),
+        voice=_value(_first(element, "voice")),
+        staff=_value(_first(element, "staff")),
+        source_xml=_xml(element),
+    )
+
+
 def _note_data(element: etree._Element) -> NoteData:
     pitch_node = _first(element, "pitch")
     pitch = None
@@ -253,6 +329,8 @@ def _note_data(element: etree._Element) -> NoteData:
             extend_type=extender.get("type") if extender is not None else None,
             extend_attributes=_attribute_items(extender) if extender is not None else (),
             time_only=lyric.get("time-only"),
+            syllabics=tuple(_value(item) or "" for item in syllabics),
+            elements=tuple(_lyric_element(child) for child in lyric),
         ))
 
     beams = tuple(
@@ -269,6 +347,18 @@ def _note_data(element: etree._Element) -> NoteData:
         )
         for child in tie_nodes
     )
+    grace_node = _first(element, "grace")
+    grace_data = None
+    if grace_node is not None:
+        grace_data = GraceData(
+            slash=grace_node.get("slash"),
+            make_time=grace_node.get("make-time"),
+            steal_time_previous=grace_node.get("steal-time-previous"),
+            steal_time_following=grace_node.get("steal-time-following"),
+            attributes=_attribute_items(grace_node),
+            source_xml=_xml(grace_node),
+        )
+
     unpitched_node = _first(element, "unpitched")
     unpitched = None
     if unpitched_node is not None:
@@ -334,6 +424,10 @@ def _note_data(element: etree._Element) -> NoteData:
         release=element.get("release"),
         time_only=element.get("time-only"),
         tie_details=tie_details,
+        grace_data=grace_data,
+        dynamics=element.get("dynamics"),
+        end_dynamics=element.get("end-dynamics"),
+        pizzicato=element.get("pizzicato"),
     )
 
 
@@ -353,10 +447,21 @@ def _harmony_data(element: etree._Element) -> HarmonyData:
 def _attributes_data(element: etree._Element) -> AttributesData:
     keys = []
     for node in (child for child in element if _tag(child) == "key"):
+        cancel = _first(node, "cancel")
         keys.append(KeySignature(
             fifths=_value(_first(node, "fifths")),
             mode=_value(_first(node, "mode")),
             source_xml=_xml(node),
+            number=node.get("number"),
+            cancel=_value(cancel),
+            cancel_location=cancel.get("location") if cancel is not None else None,
+            key_steps=tuple(_value(x) or "" for x in node if _tag(x) == "key-step"),
+            key_alters=tuple(_value(x) or "" for x in node if _tag(x) == "key-alter"),
+            key_accidentals=tuple(_value(x) or "" for x in node if _tag(x) == "key-accidental"),
+            key_octaves=tuple(
+                (x.get("number", ""), _value(x) or "")
+                for x in node if _tag(x) == "key-octave"
+            ),
         ))
     times = []
     for node in (child for child in element if _tag(child) == "time"):
@@ -375,6 +480,16 @@ def _attributes_data(element: etree._Element) -> AttributesData:
             number=node.get("number"),
             source_xml=_xml(node),
         ))
+    transpositions = []
+    for node in (child for child in element if _tag(child) == "transpose"):
+        transpositions.append(TransposeData(
+            diatonic=_value(_first(node, "diatonic")),
+            chromatic=_value(_first(node, "chromatic")),
+            octave_change=_value(_first(node, "octave-change")),
+            double=_first(node, "double") is not None,
+            number=node.get("number"),
+            source_xml=_xml(node),
+        ))
     return AttributesData(
         divisions=_value(_first(element, "divisions")),
         keys=tuple(keys),
@@ -382,6 +497,7 @@ def _attributes_data(element: etree._Element) -> AttributesData:
         clefs=tuple(clefs),
         staves=_value(_first(element, "staves")),
         source_xml=_xml(element),
+        transpositions=tuple(transpositions),
     )
 
 
@@ -495,8 +611,11 @@ def parse_musicxml(source: str | Path | bytes) -> Score:
                 harmony = _harmony_data(child) if kind == "harmony" else None
                 attributes = _attributes_data(child) if kind == "attributes" else None
                 direction = _direction_data(child) if kind == "direction" else None
+                cursor_movement = (
+                    _cursor_movement_data(child) if kind in {"backup", "forward"} else None
+                )
                 events.append(MusicEvent(
-                    kind, _xml(child), note, harmony, attributes, direction
+                    kind, _xml(child), note, harmony, attributes, direction, cursor_movement
                 ))
             measures.append(Measure(
                 number=measure_node.get("number", ""),
