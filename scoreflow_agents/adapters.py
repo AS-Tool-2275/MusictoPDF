@@ -540,81 +540,84 @@ def _raw_musicxml_tree_signature(path: str | Path) -> tuple[Any, ...]:
 
 
 def _music_model_note_anchor_signature(path: str | Path) -> tuple[Any, ...]:
-    """Index every note/rest by stable score position and typed musical semantics.
+    """Index every note/rest using typed fields plus its structured note subtree.
 
-    Lyrics and harmony/direction annotations are deliberately excluded because
-    dedicated OCR/mapping stages are allowed to add or normalize them. Note,
-    rest, pitch, duration, voice/staff and notation semantics remain protected.
+    Lyric children are intentionally excluded because OCR/normalization stages
+    may add or change them. Harmony and direction events are outside the note
+    index. All other note children and attributes, including unknown MusicXML
+    extensions, remain protected.
     """
     from scoreflow_music_model import parse_musicxml
 
     score = parse_musicxml(Path(path))
+    if score.semantic_data is None:
+        raise ValueError("Music Model semantic tree is required for note anchoring.")
 
-    def notation_item(item: Any) -> tuple[Any, ...]:
-        return (
-            item.kind,
-            item.attributes,
-            item.text,
-            tuple(notation_item(child) for child in item.children),
-        )
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+        "placement", "justify", "print-object", "print-spacing",
+        "page", "halign", "valign", "rotation",
+    }
 
-    def note_signature(note: Any) -> tuple[Any, ...]:
-        pitch = None if note.pitch is None else (
-            note.pitch.step,
-            note.pitch.alter if note.pitch.alter is not None else "0",
-            note.pitch.octave,
+    def tree_signature(node: Any, *, is_lyric_child: bool = False) -> tuple[Any, ...]:
+        attributes = tuple(
+            (key, value) for key, value in node.attributes
+            if local_attribute(key) not in layout_attributes
         )
-        unpitched = None if note.unpitched is None else (
-            note.unpitched.display_step, note.unpitched.display_octave,
-        )
-        rest = None if note.rest_data is None else (
-            note.rest_data.measure, note.rest_data.display_step,
-            note.rest_data.display_octave, note.rest_data.attributes,
-        )
-        accidental = None if note.accidental is None else (
-            note.accidental.value, note.accidental.attributes,
-        )
-        modification = None if note.time_modification is None else (
-            note.time_modification.actual_notes,
-            note.time_modification.normal_notes,
-            note.time_modification.normal_type,
-            note.time_modification.normal_dots,
-        )
-        notehead = None if note.notehead is None else (
-            note.notehead.value, note.notehead.attributes,
-        )
-        grace = None if note.grace_data is None else (
-            note.grace_data.slash, note.grace_data.make_time,
-            note.grace_data.steal_time_previous,
-            note.grace_data.steal_time_following,
-            note.grace_data.attributes,
-        )
-        ties = tuple((tie.tie_type, tie.time_only) for tie in note.tie_details)
-        notation_groups = tuple(
-            (group.attributes, tuple(notation_item(item) for item in group.elements))
-            for group in note.notation_groups
+        children = tuple(
+            tree_signature(child, is_lyric_child=(child.kind == "lyric"))
+            for child in node.children
+            if child.kind != "lyric"
         )
         return (
-            pitch, unpitched, note.is_rest, rest, note.duration,
-            note.voice or "1", note.staff or "1", note.note_type, note.dots,
-            note.chord_member, note.grace, note.cue, note.stem, note.beams,
-            note.ties, ties, accidental, modification, notation_groups,
-            notehead, note.instrument_ids, note.attack, note.release,
-            note.time_only, grace, note.dynamics, note.end_dynamics,
-            note.pizzicato,
+            node.kind,
+            node.namespace,
+            attributes,
+            node.text,
+            node.tail,
+            node.target,
+            children,
         )
+
+    root = score.semantic_data
+    part_nodes = [node for node in root.children if node.kind == "part"]
+    if len(part_nodes) != len(score.parts):
+        raise ValueError("Structured Music Model part tree does not match typed parts.")
 
     result = []
-    for part in score.parts:
+    for part, part_node in zip(score.parts, part_nodes):
+        measure_nodes = [node for node in part_node.children if node.kind == "measure"]
+        if len(measure_nodes) != len(part.measures):
+            raise ValueError(f"Structured Music Model measure tree mismatch in part {part.part_id}.")
         measures = []
-        for measure in part.measures:
+        for measure, measure_node in zip(part.measures, measure_nodes):
+            note_nodes = [node for node in measure_node.children if node.kind == "note"]
+            note_events = [event.note for event in measure.events if event.kind == "note"]
+            if len(note_nodes) != len(note_events):
+                raise ValueError(
+                    f"Structured Music Model note tree mismatch in part {part.part_id}, "
+                    f"measure {measure.number}."
+                )
             notes = []
-            note_index = 0
-            for event in measure.events:
-                if event.kind != "note" or event.note is None:
-                    continue
-                notes.append((note_index, note_signature(event.note)))
-                note_index += 1
+            for note_index, (note, note_node) in enumerate(zip(note_events, note_nodes)):
+                if note is None:
+                    raise ValueError("A note event is missing its typed NoteData.")
+                pitch = None if note.pitch is None else (
+                    note.pitch.step,
+                    note.pitch.alter if note.pitch.alter is not None else "0",
+                    note.pitch.octave,
+                )
+                notes.append((
+                    note_index,
+                    pitch,
+                    note.is_rest,
+                    note.duration,
+                    note.voice or "1",
+                    note.staff or "1",
+                    tree_signature(note_node),
+                ))
             measures.append((measure.number, measure.implicit, tuple(notes)))
         result.append((part.part_id, tuple(measures)))
     return tuple(result)
