@@ -1055,19 +1055,7 @@ elif run and uploaded:
 
                             # Keep non-lyric metadata in MusicXML identification/miscellaneous
                             # fields. Do not place titles, links or credits on lyric syllables.
-                            metadata_header_evidence_available = bool(
-                                source_metadata_report
-                                and any(
-                                    isinstance(item, dict)
-                                    and str(item.get("zone", "")).casefold() == "header"
-                                    and str(item.get("text", "")).strip()
-                                    for item in source_metadata_report.get("raw_lines", [])
-                                )
-                            )
-                            if source_metadata_report and (
-                                source_metadata_report.get("status") == "PASS"
-                                or metadata_header_evidence_available
-                            ):
+                            if source_metadata_report:
                                 try:
                                     metadata_musicxml = work / f"{output_stem}.metadata.musicxml"
                                     source_metadata_apply_report = apply_source_metadata_to_musicxml(
@@ -1618,6 +1606,13 @@ elif run and uploaded:
                                     release_blockers.append("PDF Visual QA chưa PASS; không chấp nhận bỏ qua kiểm tra trang.")
                                 elif pdf_visual_report.get("text_geometry_status") not in {"PASS", None}:
                                     release_blockers.append("PDF text geometry còn va chạm/khoảng cách chữ cần review.")
+                                if not is_musicxml and (
+                                    source_metadata_apply_report is None
+                                    or not source_metadata_apply_report.get("title")
+                                ):
+                                    release_blockers.append(
+                                        "Tên bài chưa được xác minh từ metadata nguồn/header; placeholder đã được loại khỏi MusicXML."
+                                    )
                                 if release_blockers:
                                     st.warning(
                                         "Đã tạo PDF preview, nhưng CHƯA ĐỦ ĐIỀU KIỆN phát hành chính thức:\n- "
