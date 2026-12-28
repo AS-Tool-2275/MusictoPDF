@@ -40,6 +40,25 @@ class ScoreFlowOutputPackageTests(unittest.TestCase):
 
         self.assertTrue(all(len(item["sha256"]) == 64 for item in manifest["artifacts"]))
 
+    def test_accepts_multi_agent_stage_report_names_as_core_reports(self):
+        artifacts = [
+            {"file_name": "song.musicxml", "data": b"<score/>"},
+            {"file_name": "song.pdf", "data": b"%PDF-test"},
+            {"file_name": "layout.json", "mime": "application/json", "data": b'{"status":"PASS"}'},
+            {"file_name": "render_pdf.json", "mime": "application/json", "data": b'{"status":"PASS"}'},
+        ]
+        payload, manifest = build_output_package(
+            artifacts,
+            package_stem="song",
+            quality_gates={"pipeline": True, "validator": True},
+        )
+        self.assertEqual(manifest["status"], "RELEASE_READY")
+        self.assertTrue(manifest["required_artifacts_present"]["spacing_optimizer"])
+        self.assertTrue(manifest["required_artifacts_present"]["render_report"])
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            self.assertIn("song.spacing_optimizer.json", archive.namelist())
+            self.assertIn("song.render_report.json", archive.namelist())
+
     def test_missing_core_artifact_is_incomplete_even_when_gates_pass(self):
         artifacts = [item for item in self._core_artifacts() if not item["file_name"].endswith(".pdf")]
         payload, manifest = build_output_package(
