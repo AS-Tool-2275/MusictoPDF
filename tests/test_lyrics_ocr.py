@@ -25,6 +25,7 @@ from lyrics_ocr import (
     _merge_ocr_candidate_lines,
     _has_unmatched_lyric_between,
     _resolve_lyric_track_for_system,
+    _ensure_lyric_anchor_address,
     _resolve_lyric_verse,
     _advance_chorus_state_before_row,
     recover_lyrics_from_source,
@@ -836,5 +837,33 @@ class LyricsOcrTests(unittest.TestCase):
                     "4": ["Chúa", "ơi", "Chúa", "đưa"],
                 },
             )
+    def test_lyric_anchor_uses_measure_order_not_display_measure_number(self):
+        part = etree.fromstring(
+            b"""<part id="P1">
+              <measure number="4">
+                <note><rest/><duration>4</duration><voice>1</voice><staff>1</staff></note>
+              </measure>
+              <measure number="9">
+                <note><rest/><duration>4</duration><voice>1</voice><staff>1</staff></note>
+                <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration>
+                  <voice>2</voice><staff>2</staff></note>
+              </measure>
+            </part>"""
+        )
+        note = part.xpath("./measure[2]/note[2]")[0]
+        anchor = {"note": note, "measure": 9}
+        result = _ensure_lyric_anchor_address(
+            anchor, part=part, eligible_part_index=0
+        )
+        self.assertEqual(result["measure_number"], "9")
+        self.assertEqual(result["measure_index"], 1)
+        self.assertEqual(result["note_index"], 2)
+        self.assertEqual(result["voice"], "2")
+        self.assertEqual(result["staff"], "2")
+        self.assertEqual(result["pitch"], {
+            "step": "D", "alter": "0", "octave": "4",
+        })
+
+
 if __name__ == "__main__":
     unittest.main()
