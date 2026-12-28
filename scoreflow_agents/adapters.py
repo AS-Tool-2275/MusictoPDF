@@ -487,6 +487,41 @@ def _music_model_pitched_signature(path: str | Path) -> list[tuple[str, str, str
     return signature
 
 
+def _raw_musicxml_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
+    """Build a normalized semantic signature directly from XML for cross-checking."""
+    from lxml import etree
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(path), parser).getroot()
+
+    def local(node: Any) -> str:
+        return etree.QName(node).localname
+
+    def child(node: Any, name: str) -> Any:
+        return next((x for x in node if local(x) == name), None)
+
+    def value(node: Any, name: str, default: str = "") -> str:
+        found = child(node, name)
+        return (found.text or "").strip() if found is not None else default
+
+    signature = []
+    for part in (x for x in root if local(x) == "part"):
+        for measure in (x for x in part if local(x) == "measure"):
+            for note in (x for x in measure if local(x) == "note"):
+                pitch = child(note, "pitch")
+                if pitch is None:
+                    continue
+                signature.append((
+                    value(pitch, "step"),
+                    value(pitch, "alter", "0"),
+                    value(pitch, "octave"),
+                    value(note, "duration"),
+                    value(note, "voice", "1"),
+                    value(note, "staff", "1"),
+                ))
+    return signature
+
+
 def _resolve_confirmed_musicxml_baseline(
     config: Mapping[str, Any], sources: list[Path], omr_baseline: Path,
 ) -> tuple[Path, bool, str]:
@@ -972,32 +1007,8 @@ def build_runtime_handlers(
         # durations of sounding notes.
         from lxml import etree
 
-        def pitched_signature(path: Path) -> list[tuple[str, str, str, str, str, str]]:
-            parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
-            root = etree.parse(str(path), parser).getroot()
-            def local(node: Any) -> str:
-                return etree.QName(node).localname
-            def child(node: Any, name: str) -> Any:
-                return next((x for x in node if local(x) == name), None)
-            signature = []
-            for part in (x for x in root if local(x) == "part"):
-                for measure in (x for x in part if local(x) == "measure"):
-                    for note in (x for x in measure if local(x) == "note"):
-                        pitch = child(note, "pitch")
-                        if pitch is None:
-                            continue
-                        signature.append((
-                            child(pitch, "step").text or "",
-                            child(pitch, "alter").text if child(pitch, "alter") is not None else "0",
-                            child(pitch, "octave").text or "",
-                            child(note, "duration").text if child(note, "duration") is not None else "",
-                            child(note, "voice").text if child(note, "voice") is not None else "1",
-                            child(note, "staff").text if child(note, "staff") is not None else "1",
-                        ))
-            return signature
-
-        before = pitched_signature(baseline)
-        after = pitched_signature(final_xml)
+        before = _raw_musicxml_pitched_signature(baseline)
+        after = _raw_musicxml_pitched_signature(final_xml)
         model_before: list[tuple[str, str, str, str, str, str]] = []
         model_after: list[tuple[str, str, str, str, str, str]] = []
         model_parse_error = None
