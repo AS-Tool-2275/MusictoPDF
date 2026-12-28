@@ -588,5 +588,37 @@ class RuntimeAdapterTests(unittest.TestCase):
 
 
 
+
+    def test_raw_and_typed_semantic_signatures_handle_xml_comments_and_processing_instructions(self):
+        from scoreflow_agents.adapters import (
+            _raw_musicxml_pitched_signature, _music_model_pitched_signature,
+            _engraving_annotation_signature, _music_model_annotation_signature,
+            _lyric_assignment_signature, _music_model_lyric_assignment_signature,
+        )
+        xml = """<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <!-- header comment -->
+          <?score-editor source="test"?>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <!-- before first note -->
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+              <voice>1</voice><staff>1</staff>
+              <lyric number="1"><syllabic>single</syllabic><text>Ánh</text></lyric>
+            </note>
+            <!-- between note and harmony -->
+            <harmony><root><root-step>C</root-step></root><kind text="C">major</kind></harmony>
+            <direction><direction-type><words>C</words></direction-type></direction>
+          </measure></part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "xml_comments.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            self.assertEqual(_music_model_pitched_signature(path), _raw_musicxml_pitched_signature(path))
+            raw_annotations = _engraving_annotation_signature(path)
+            raw_lyrics = _lyric_assignment_signature(path)
+            self.assertEqual(_music_model_annotation_signature(path), raw_annotations[2])
+            self.assertEqual(_music_model_lyric_assignment_signature(path), raw_lyrics)
+
 if __name__ == "__main__":
     unittest.main()
