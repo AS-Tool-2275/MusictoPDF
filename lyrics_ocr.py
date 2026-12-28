@@ -523,6 +523,50 @@ def _lyric_lanes_for_systems(
     return lanes
 
 
+
+
+def _validate_typed_note_matches_xml(
+    note: etree._Element,
+    typed_note: Any,
+    *,
+    part_id: str,
+    measure_index: int,
+    note_index: int,
+) -> None:
+    """Fail closed if typed note fields are stale or differ from the XML node."""
+    pitch_node = _child(note, "pitch")
+    typed_pitch = getattr(typed_note, "pitch", None)
+    raw_pitch = None if pitch_node is None else (
+        _text(_child(pitch_node, "step")).upper(),
+        _text(_child(pitch_node, "alter")) or "0",
+        _text(_child(pitch_node, "octave")),
+    )
+    model_pitch = None if typed_pitch is None else (
+        str(typed_pitch.step).upper(),
+        str(typed_pitch.alter) if typed_pitch.alter is not None else "0",
+        str(typed_pitch.octave),
+    )
+    raw_duration = _text(_child(note, "duration"))
+    model_duration = str(getattr(typed_note, "duration", None) or "")
+    raw_track = _note_track_key(note)
+    model_track = _note_track_key(note, typed_note)
+    raw_is_rest = _child(note, "rest") is not None
+    model_is_rest = bool(getattr(typed_note, "is_rest", False))
+    if (
+        raw_pitch != model_pitch
+        or raw_duration != model_duration
+        or raw_track != model_track
+        or raw_is_rest != model_is_rest
+    ):
+        raise ValueError(
+            "Typed Music Model/XML note mismatch at "
+            f"{part_id}/{measure_index}/{note_index}: "
+            f"pitch={raw_pitch!r}/{model_pitch!r}, "
+            f"duration={raw_duration!r}/{model_duration!r}, "
+            f"track={raw_track!r}/{model_track!r}, "
+            f"rest={raw_is_rest!r}/{model_is_rest!r}."
+        )
+
 def _note_track_key(
     note: etree._Element,
     typed_note: Any | None = None,
@@ -823,6 +867,13 @@ def _resolve_lyric_track_for_system(
                     raise ValueError(
                         "Typed Music Model note missing while selecting melody track: "
                         f"{candidate_part.get('id')}/{measure_index}/{note_index}."
+                    )
+                if typed_note is not None:
+                    _validate_typed_note_matches_xml(
+                        note, typed_note,
+                        part_id=str(candidate_part.get("id")),
+                        measure_index=measure_index,
+                        note_index=note_index,
                     )
                 tracks.add(_note_track_key(note, typed_note))
         for track_key in sorted(tracks):
