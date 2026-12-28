@@ -641,16 +641,16 @@ def _music_model_note_anchor_guard(
         }
 
     before_map = {
-        (part_id, measure_number, note_index): signature
+        (part_id, measure_number, note_record[0]): note_record[1:]
         for part_id, measures in before
         for measure_number, _, notes in measures
-        for note_index, signature in notes
+        for note_record in notes
     }
     after_map = {
-        (part_id, measure_number, note_index): signature
+        (part_id, measure_number, note_record[0]): note_record[1:]
         for part_id, measures in after
         for measure_number, _, notes in measures
-        for note_index, signature in notes
+        for note_record in notes
     }
     all_keys = sorted(set(before_map) | set(after_map))
     first_difference = next(
