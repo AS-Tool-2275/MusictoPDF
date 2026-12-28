@@ -304,6 +304,24 @@ class TestScoreFlowMusicModel(unittest.TestCase):
             ["slur", "articulations", "ornaments"],
         )
 
+    def test_parses_measure_rest_and_notehead_style_without_losing_legacy_flags(self):
+        score = parse_musicxml(_score("""
+          <note>
+            <rest measure="yes"><display-step>G</display-step><display-octave>4</display-octave></rest>
+            <duration>4</duration><voice>1</voice><type>whole</type>
+            <notehead parentheses="yes" color="#123456">diamond</notehead>
+          </note>
+        """))
+        note = score.parts[0].measures[0].events[0].note
+        self.assertTrue(note.is_rest)
+        self.assertTrue(note.rest_data.measure)
+        self.assertEqual(note.rest_data.display_step, "G")
+        self.assertEqual(note.rest_data.display_octave, "4")
+        self.assertIn(("measure", "yes"), note.rest_data.attributes)
+        self.assertEqual(note.notehead.value, "diamond")
+        self.assertIn(("parentheses", "yes"), note.notehead.attributes)
+        self.assertIn(("color", "#123456"), note.notehead.attributes)
+
 
 if __name__ == "__main__":
     unittest.main()
