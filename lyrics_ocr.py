@@ -670,13 +670,10 @@ def _match_notes(
                     raise ValueError("A part ID is required when typed note indexing is enabled.")
                 typed_note = typed_note_index.get((part_id, global_index, note_indices[node]))
                 if typed_note is None:
-                    issues.append({
-                        "code": "TYPED_MUSIC_MODEL_NOTE_MISSING",
-                        "part_id": part_id,
-                        "measure_index": global_index,
-                        "note_index": note_indices[node],
-                    })
-                    continue
+                    raise ValueError(
+                        "Typed Music Model note missing during OMR alignment: "
+                        f"{part_id}/{global_index}/{note_indices[node]}."
+                    )
                 typed_by_note[node] = typed_note
             note_track = _note_track_key(node, typed_note)
             if track_key is None or note_track == track_key:
@@ -823,7 +820,10 @@ def _resolve_lyric_track_for_system(
                     if typed_note_index is not None else None
                 )
                 if typed_note_index is not None and typed_note is None:
-                    continue
+                    raise ValueError(
+                        "Typed Music Model note missing while selecting melody track: "
+                        f"{candidate_part.get('id')}/{measure_index}/{note_index}."
+                    )
                 tracks.add(_note_track_key(note, typed_note))
         for track_key in sorted(tracks):
             candidate_tracks.append((part_index, candidate_part, candidate_measures, track_key))
