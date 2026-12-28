@@ -673,7 +673,7 @@ def inspect_pdf_layout(
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
-        "version": "1.4.0",
+        "version": "1.5.0",
         "pdf_file": path.name,
         "pages": len(pages),
         "actual_systems_per_page": actual_counts,
