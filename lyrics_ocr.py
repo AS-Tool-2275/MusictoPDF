@@ -550,10 +550,13 @@ def _match_notes(
         global_index = offset + local_index
         if global_index >= len(measures):
             continue
+        all_measure_notes = [
+            node for node in measures[global_index] if _local(node) == "note"
+        ]
+        note_indices = {node: index for index, node in enumerate(all_measure_notes, 1)}
         xml_notes = [
-            node for node in measures[global_index]
-            if _local(node) == "note"
-            and _child(node, "pitch") is not None
+            node for node in all_measure_notes
+            if _child(node, "pitch") is not None
             and (track_key is None or _note_track_key(node) == track_key)
         ]
         omr_notes = sorted(
@@ -627,10 +630,21 @@ def _match_notes(
                 _local(child) == "tie" and child.get("type") == "stop"
                 for child in xml_note
             )
+            pitch_node = _child(xml_note, "pitch")
+            pitch_address = {
+                "step": _text(_child(pitch_node, "step")),
+                "alter": _text(_child(pitch_node, "alter")) or "0",
+                "octave": _text(_child(pitch_node, "octave")),
+            } if pitch_node is not None else None
             mapped.append({
                 "x": x,
                 "note": xml_note,
                 "measure": global_index + 1,
+                "note_index": note_indices.get(xml_note),
+                "voice": _text(_child(xml_note, "voice")) or "1",
+                "staff": _text(_child(xml_note, "staff")) or "1",
+                "pitch": pitch_address,
+                "duration": _text(_child(xml_note, "duration")),
                 "tie_continuation": tie,
                 "pitch_error_steps": delta,
             })
@@ -807,6 +821,12 @@ def _resolve_lyric_track_for_system(
         for anchor in anchors:
             anchor["part"] = best["part"]
             anchor["part_id"] = best["part"].get("id")
+            anchor["part_index"] = best["part_index"]
+            anchor["measure_index"] = global_index
+            anchor["measure_number"] = (
+                _text(_child(best["measures"][global_index].getparent(), "number"))
+                if False else str(best["measures"][global_index].get("number", global_index + 1))
+            )
             anchor["track_key"] = list(best["track_key"])
         selected_anchors[global_index] = anchors
 
@@ -1295,6 +1315,7 @@ def recover_lyrics_from_source(
 
     selected_tracks: list[tuple[etree._Element, tuple[str, str], set[int]]] = []
     insertions, unresolved, page_reports = [], [], []
+    mapping_records: list[dict[str, Any]] = []
     section_measures: dict[int, set[int]] = defaultdict(set)
     extenders = 0
     offset = 0
@@ -1512,6 +1533,7 @@ def recover_lyrics_from_source(
                         ),
                         None,
                     )
+                    inserted_lyric = False
                     if existing_lyric is not None:
                         existing_text = _text(_child(existing_lyric, "text"))
                         if unicodedata.normalize("NFC", existing_text) != unicodedata.normalize("NFC", word["text"]):
@@ -1523,13 +1545,41 @@ def recover_lyrics_from_source(
                             unaligned.append(word["text"])
                             continue
                         total_inserted += 1
+                        inserted_lyric = True
                         insertions.append({
                             "word": word["text"], "verse": verse,
+                            "part_id": anchor.get("part_id"),
+                            "part_index": anchor.get("part_index"),
                             "measure": anchor["measure"],
+                            "measure_index": anchor.get("measure_index"),
+                            "note_index": anchor.get("note_index"),
+                            "voice": anchor.get("voice"),
+                            "staff": anchor.get("staff"),
+                            "pitch": anchor.get("pitch"),
+                            "duration": anchor.get("duration"),
                             "distance": round(distance, 5),
                             "confidence": round(word["confidence"], 1),
                         })
                     matches.append(word["text"])
+                    mapping_records.append({
+                        "part_id": anchor.get("part_id"),
+                        "part_index": anchor.get("part_index"),
+                        "measure": anchor["measure"],
+                        "measure_index": anchor.get("measure_index"),
+                        "note_index": anchor.get("note_index"),
+                        "voice": anchor.get("voice"),
+                        "staff": anchor.get("staff"),
+                        "pitch": anchor.get("pitch"),
+                        "duration": anchor.get("duration"),
+                        "lyric_number": verse,
+                        "text": word["text"],
+                        "syllabic": "single",
+                        "inserted": inserted_lyric,
+                        "distance": round(distance, 5),
+                        "confidence": round(float(word.get("confidence", 0.0)), 1),
+                        "page": page_number,
+                        "system": system_index + 1,
+                    })
                     matched_anchors.append({
                         "anchor_index": anchor_index,
                         "anchor": anchor,
@@ -1637,6 +1687,12 @@ def recover_lyrics_from_source(
         "unresolved_words": unresolved,
         "sections": sections,
         "allowed_incomplete_measures": sorted(allowed),
+        "mapping_index": {
+            "kind": "note_to_lyric",
+            "address": "part_id/measure_index/note_index",
+            "mapping_count": len(mapping_records),
+            "mappings": mapping_records,
+        },
         "pages": page_reports,
         "review_required": status != "PASS",
         "alignment_method": "omr_pitch_validated_part_staff_voice_selection_then_monotonic_word_note_geometry",
