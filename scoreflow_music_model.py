@@ -70,6 +70,26 @@ class AccidentalData:
 
 
 @dataclass(frozen=True)
+class RestData:
+    """Rest notation, including measure-rest identity and display position."""
+
+    measure: bool
+    display_step: str | None
+    display_octave: str | None
+    attributes: tuple[tuple[str, str], ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class NoteheadData:
+    """Printed notehead style and non-semantic display attributes."""
+
+    value: str | None
+    attributes: tuple[tuple[str, str], ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
 class UnpitchedData:
     display_step: str | None
     display_octave: str | None
@@ -150,6 +170,8 @@ class NoteData:
     time_modification: TimeModificationData | None = None
     notations: tuple[NotationElement, ...] = ()
     notation_groups: tuple[NotationGroup, ...] = ()
+    rest_data: RestData | None = None
+    notehead: NoteheadData | None = None
     instrument_ids: tuple[str, ...] = ()
     attack: str | None = None
     release: str | None = None
@@ -369,6 +391,26 @@ def _note_data(element: etree._Element) -> NoteData:
             source_xml=_xml(grace_node),
         )
 
+    rest_node = _first(element, "rest")
+    rest_data = None
+    if rest_node is not None:
+        rest_data = RestData(
+            measure=rest_node.get("measure", "no") == "yes",
+            display_step=_value(_first(rest_node, "display-step")),
+            display_octave=_value(_first(rest_node, "display-octave")),
+            attributes=_attribute_items(rest_node),
+            source_xml=_xml(rest_node),
+        )
+
+    notehead_node = _first(element, "notehead")
+    notehead = None
+    if notehead_node is not None:
+        notehead = NoteheadData(
+            value=_value(notehead_node),
+            attributes=_attribute_items(notehead_node),
+            source_xml=_xml(notehead_node),
+        )
+
     unpitched_node = _first(element, "unpitched")
     unpitched = None
     if unpitched_node is not None:
@@ -439,6 +481,8 @@ def _note_data(element: etree._Element) -> NoteData:
         time_modification=time_modification,
         notations=notations,
         notation_groups=notation_groups,
+        rest_data=rest_data,
+        notehead=notehead,
         instrument_ids=instrument_ids,
         attack=element.get("attack"),
         release=element.get("release"),
