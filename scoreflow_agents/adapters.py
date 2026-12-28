@@ -464,6 +464,29 @@ def local_attribute(name: str) -> str:
     return name.rsplit("}", 1)[-1]
 
 
+def _music_model_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
+    """Read pitched events through the typed model in the same stable order as XML."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    signature = []
+    for part in score.parts:
+        for measure in part.measures:
+            for event in measure.events:
+                note = event.note
+                if note is None or note.pitch is None:
+                    continue
+                signature.append((
+                    note.pitch.step,
+                    note.pitch.alter if note.pitch.alter is not None else "0",
+                    str(note.pitch.octave),
+                    note.duration or "",
+                    note.voice or "1",
+                    note.staff or "1",
+                ))
+    return signature
+
+
 def _resolve_confirmed_musicxml_baseline(
     config: Mapping[str, Any], sources: list[Path], omr_baseline: Path,
 ) -> tuple[Path, bool, str]:
@@ -975,6 +998,21 @@ def build_runtime_handlers(
 
         before = pitched_signature(baseline)
         after = pitched_signature(final_xml)
+        model_before: list[tuple[str, str, str, str, str, str]] = []
+        model_after: list[tuple[str, str, str, str, str, str]] = []
+        model_parse_error = None
+        try:
+            model_before = _music_model_pitched_signature(baseline)
+            model_after = _music_model_pitched_signature(final_xml)
+        except Exception as exc:
+            # A malformed/unsupported score must not silently bypass the
+            # independent typed-model comparison.
+            model_parse_error = f"{type(exc).__name__}: {exc}"
+        model_matches_raw = (
+            model_parse_error is None
+            and model_before == before
+            and model_after == after
+        )
         protected_before = _protected_music_event_signature(baseline)
         protected_after = _protected_music_event_signature(final_xml)
         annotations_baseline = _artifact(typography, "musicxml")
@@ -990,6 +1028,19 @@ def build_runtime_handlers(
                 "message": (
                     "Pitch/duration match only the provisional OMR baseline. "
                     "A human-confirmed MusicXML source or explicit attestation is required for PASS."
+                ),
+            })
+        if not model_matches_raw:
+            issues.append({
+                "code": "MUSIC_MODEL_SIGNATURE_DIVERGENCE",
+                "model_parse_error": model_parse_error,
+                "raw_baseline_count": len(before),
+                "typed_baseline_count": len(model_before),
+                "raw_final_count": len(after),
+                "typed_final_count": len(model_after),
+                "message": (
+                    "The typed Music Model could not reproduce the raw XML "
+                    "pitched-event signature; do not promote this score."
                 ),
             })
         if before != after:
@@ -1045,6 +1096,10 @@ def build_runtime_handlers(
             "pitched_event_count_before": len(before),
             "pitched_event_count_after": len(after),
             "pitched_event_signature_preserved": before == after,
+            "music_model_signature_preserved": model_matches_raw and model_before == model_after,
+            "music_model_baseline_event_count": len(model_before),
+            "music_model_final_event_count": len(model_after),
+            "music_model_parse_error": model_parse_error,
             "protected_music_semantics_preserved": protected_before == protected_after,
             "engraving_annotations_preserved": annotations_before == annotations_after,
             "lyric_assignment_preserved": lyrics_before == lyrics_after,
