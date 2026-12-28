@@ -127,6 +127,46 @@ def _dep(context: AgentContext, task: str) -> dict[str, Any]:
     return dict(value)
 
 
+def _qa_gate_states(
+    dependencies: Mapping[str, Any],
+    stage_names: tuple[str, ...] = (
+        "omr_rest_reconciliation",
+        "lyrics_ocr",
+        "section_lyric_normalization",
+        "source_metadata_apply",
+        "chord_ocr",
+        "typography_resolution",
+        "layout",
+        "musicxml_qa",
+        "musicxml_theory_qa",
+        "musicxml_integrity_qa",
+        "render_pdf",
+        "pdf_visual_qa",
+    ),
+) -> tuple[list[str], list[str]]:
+    """Return failed and review QA stages, ignoring explicitly skipped stages."""
+    failed: list[str] = []
+    review: list[str] = []
+    for name in stage_names:
+        manifest = dependencies.get(name)
+        if not isinstance(manifest, Mapping):
+            continue
+        stage_status = str(manifest.get("status", "")).upper()
+        report = manifest.get("report")
+        report_status = (
+            str(report.get("status", "")).upper()
+            if isinstance(report, Mapping) else ""
+        )
+        statuses = {value for value in (stage_status, report_status) if value}
+        if "FAIL" in statuses or "BLOCKED" in statuses:
+            failed.append(name)
+        elif "REVIEW" in statuses:
+            review.append(name)
+        # PASS and SKIPPED are not blockers. Optional stages are allowed to skip.
+
+    return failed, review
+
+
 def _artifact(manifest: Mapping[str, Any], key: str) -> Path:
     value = manifest.get("artifacts", {}).get(key)
     if not value:
@@ -662,12 +702,16 @@ def build_runtime_handlers(
         metadata = _dep(context, "source_metadata")
         source = _artifact(sections, "musicxml")
         report = metadata.get("report")
-        if _is_musicxml(cfg, sources) or not isinstance(report, Mapping) or _status(report) != "PASS":
+        if _is_musicxml(cfg, sources) or not isinstance(report, Mapping):
             return _manifest("source_metadata_apply", status="SKIPPED",
                              artifacts={"musicxml": str(source)})
         modules = _load_modules()
         output = _workdir(cfg) / "score.metadata.musicxml"
-        result = modules["source_metadata"].apply_source_metadata_to_musicxml(source, output, dict(report))
+        metadata_report = dict(report)
+        result = modules["source_metadata"].apply_source_metadata_to_musicxml(source, output, metadata_report)
+        source_metadata_report_path = metadata.get("artifacts", {}).get("report")
+        if source_metadata_report_path:
+            _write_json(Path(source_metadata_report_path), metadata_report)
         if not output.is_file():
             return _manifest("source_metadata_apply", status="FAIL", report=result,
                              artifacts={"musicxml": str(output)})
@@ -829,10 +873,12 @@ def build_runtime_handlers(
         musicxml = _artifact(qa, "musicxml")
         modules = _load_modules()
         lyric_tokens = modules["scoreflow_direct_verovio"]._musicxml_lyric_texts(musicxml)
+        lyric_word_sequences = modules["pdf_visual_qa"].musicxml_lyric_word_sequences(musicxml)
         chord_tokens = modules["pdf_visual_qa"].musicxml_chord_tokens(musicxml)
         options = dict(cfg.get("pdf_qa_options") or {})
         options.pop("lyric_tokens", None)
         options.pop("chord_tokens", None)
+        options.pop("lyric_word_sequences", None)
         options["expected_page_size_mm"] = modules["pdf_visual_qa"].TARGET_PAGE_SIZE_MM
         layout_result = _dep(context, "layout")
         layout_report = layout_result.get("report") or {}
@@ -869,7 +915,11 @@ def build_runtime_handlers(
         options.setdefault("expected_system_count", expected_system_count)
         options.setdefault("expected_systems_per_page", expected_distribution)
         report = modules["pdf_visual_qa"].inspect_pdf_layout(
-            pdf, lyric_tokens=lyric_tokens, chord_tokens=chord_tokens, **options
+            pdf,
+            lyric_tokens=lyric_tokens,
+            chord_tokens=chord_tokens,
+            lyric_word_sequences=lyric_word_sequences,
+            **options,
         )
         report_path = _workdir(cfg) / _REPORT_NAME["pdf_visual_qa"]
         _write_json(report_path, report)
@@ -979,17 +1029,12 @@ def build_runtime_handlers(
             })
         if not final_pdf.is_file() or final_pdf.stat().st_size <= 0:
             issues.append({"code": "PDF_MISSING_OR_EMPTY"})
-        for name, result in (
-            ("musicxml_qa", qa), ("musicxml_theory_qa", theory),
-            ("musicxml_integrity_qa", integrity), ("render_pdf", render),
-            ("pdf_visual_qa", pdfqa),
-        ):
-            if _status(result.get("report")) == "FAIL":
-                issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
-        upstream_review = any(
-            _status(x.get("report")) == "REVIEW"
-            for x in (qa, theory, integrity, render, pdfqa)
-        )
+        failed_gate_stages, review_gate_stages = _qa_gate_states(context.dependencies)
+        for name in failed_gate_stages:
+            issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
+        for name in review_gate_stages:
+            review_items.append({"code": "UPSTREAM_QA_REVIEW", "stage": name})
+        upstream_review = bool(review_gate_stages)
         report = {
             "status": "FAIL" if issues else (
                 "REVIEW" if review_items or upstream_review else "PASS"

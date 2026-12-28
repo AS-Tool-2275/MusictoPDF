@@ -6,7 +6,11 @@ import pymupdf as fitz
 
 from pdf_visual_qa import MIN_LYRIC_WORD_GAP_PT, MIN_LYRIC_STAFF_CLEARANCE_PT, MIN_LYRIC_CHORD_GAP_PT
 
-from pdf_visual_qa import inspect_pdf_layout, _staff_system_count
+from pdf_visual_qa import (
+    inspect_pdf_layout,
+    _staff_system_count,
+    musicxml_lyric_word_sequences,
+)
 
 
 def _draw_system(page, top):
@@ -169,6 +173,95 @@ class PdfVisualQaTests(unittest.TestCase):
             report = inspect_pdf_layout(path, expected_system_count=1)
             self.assertEqual(report["staff_lyric_clearance_issue_count"], 0)
 
+    def test_flags_lyrics_inside_the_configured_page_edge_safe_margin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "edge_margin.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            # The right edge remains inside the page, but leaves less than
+            # the 6.35 mm projection/print safe margin.
+            page.insert_text((555, 250), "Lành", fontsize=18)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(path)
+            self.assertEqual(report["out_of_page_text_count"], 0)
+            self.assertGreater(report["page_edge_clearance_issue_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+            self.assertTrue(any(
+                warning["code"] == "pdf_text_inside_unsafe_page_edge_margin"
+                for warning in report["warnings"]
+            ))
+
+    def test_musicxml_lyric_word_sequences_join_syllabic_fragments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "syllabic.musicxml"
+            path.write_text("""<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>begin</syllabic><text>Al</text></lyric></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>end</syllabic><text>pha</text></lyric></note>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>Beta</text></lyric></note>
+  </measure></part>
+</score-partwise>""", encoding="utf-8")
+            sequences = musicxml_lyric_word_sequences(path)
+
+        self.assertEqual(sequences, [["Alpha", "Beta"]])
+
+    def test_detects_adjacent_lyric_words_fused_into_one_pdf_text_box(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fused_lyrics.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((100, 250), "AlphaBeta", fontsize=24)
+            page.insert_text((100, 220), "C", fontsize=18)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=1,
+                lyric_tokens=["Alpha", "Beta"],
+                lyric_word_sequences=[["Alpha", "Beta"]],
+                chord_tokens=["C"],
+            )
+
+            self.assertGreater(report["fused_lyric_word_count"], 0)
+            self.assertGreater(report["lyric_chord_clearance_issue_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+            issue = report["page_details"][0]["text_geometry"]["fused_lyric_words"][0]
+            self.assertEqual(issue["segments"], ["alpha", "beta"])
+            self.assertTrue(any(
+                warning["code"] == "pdf_fused_lyric_words"
+                for warning in report["warnings"]
+            ))
+
+    def test_does_not_flag_one_legitimate_multisyllabic_word_as_fused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "one_word.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((100, 250), "AlphaBeta", fontsize=24)
+            page.insert_text((100, 220), "C", fontsize=18)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=1,
+                lyric_tokens=["Al", "pha"],
+                lyric_word_sequences=[["AlphaBeta"]],
+                chord_tokens=["C"],
+            )
+
+            self.assertEqual(report["fused_lyric_word_count"], 0)
+            self.assertEqual(report["page_details"][0]["text_geometry"]["lyric_tokens_checked"], 1)
+            self.assertGreater(report["lyric_chord_clearance_issue_count"], 0)
+
     def test_detects_overlapping_text_boxes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "score.pdf"
@@ -293,6 +386,33 @@ class PdfVisualQaTests(unittest.TestCase):
             self.assertEqual(issue["chord"], "Am")
             self.assertLess(issue["vertical_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
             self.assertEqual(issue["required_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
+
+    def test_detects_chord_overlapping_lyric_within_the_same_system(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "same_system_lyric_chord_collision.pdf"
+            document = fitz.open()
+            page = document.new_page(width=600, height=800)
+            _draw_system(page, 100)
+            # Use ASCII here so the default Helvetica test font does not
+            # corrupt a Vietnamese glyph before the geometry logic runs.
+            page.insert_text((100, 250), "Hong an Chua", fontsize=28)
+            # Separate text baselines but overlapping glyph boxes, as a
+            # rendered chord positioned too close above a lyric row.
+            page.insert_text((100, 220), "Bb", fontsize=18)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=1,
+                lyric_tokens=["Hong", "an", "Chua"],
+                chord_tokens=["Bb"],
+            )
+            self.assertGreater(report["lyric_chord_clearance_issue_count"], 0)
+            issue = report["page_details"][0]["text_geometry"]["lyric_chord_clearance_issues"][0]
+            self.assertEqual(issue["chord"], "Bb")
+            self.assertEqual(issue["scope"], "same_page")
+            self.assertLess(issue["vertical_gap_pt"], MIN_LYRIC_CHORD_GAP_PT)
 
     def test_accepts_lyric_and_chord_with_safe_cross_system_gap(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,13 +1,15 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from scoreflow_agents import AgentContext
 from scoreflow_agents.adapters import (
     build_runtime_handlers, _musicxml_integrity_report,
     _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
     _protected_music_event_signature, _engraving_annotation_signature,
-    _lyric_assignment_signature,
+    _lyric_assignment_signature, _qa_gate_states,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -363,6 +365,101 @@ class RuntimeAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be positive"):
             _apply_tv_layout_contract({"lyric_font_size_pt": 0})
 
+
+    def test_multi_agent_pdf_qa_passes_musicxml_syllabic_word_sequences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            musicxml = work / "score.musicxml"
+            pdf = work / "score.pdf"
+            musicxml.write_text("<score-partwise/>", encoding="utf-8")
+            pdf.write_bytes(b"%PDF-test")
+
+            word_sequences = [["Alpha", "Beta"]]
+            inspector = Mock(return_value={"status": "PASS", "text_geometry_status": "PASS"})
+            fake_modules = {
+                "scoreflow_direct_verovio": SimpleNamespace(
+                    _musicxml_lyric_texts=Mock(return_value=["Al", "pha", "Beta"])
+                ),
+                "pdf_visual_qa": SimpleNamespace(
+                    musicxml_lyric_word_sequences=Mock(return_value=word_sequences),
+                    musicxml_chord_tokens=Mock(return_value=["C"]),
+                    TARGET_PAGE_SIZE_MM=(406.4, 228.6),
+                    inspect_pdf_layout=inspector,
+                ),
+            }
+            context = AgentContext(
+                run_id="pdf-qa-word-boundaries",
+                task_name="pdf_visual_qa",
+                inputs={"scoreflow": {
+                    "source_paths": [str(musicxml)],
+                    "workdir": str(work),
+                    "input_kind": "musicxml",
+                }},
+                dependencies={
+                    "render_pdf": {
+                        "status": "PASS",
+                        "artifacts": {"pdf": str(pdf)},
+                    },
+                    "musicxml_qa": {
+                        "status": "PASS",
+                        "artifacts": {"musicxml": str(musicxml)},
+                    },
+                    "layout": {
+                        "status": "PASS",
+                        "report": {
+                            "system_count": 1,
+                            "systems_per_page_actual": [1],
+                        },
+                    },
+                },
+            )
+
+            with patch("scoreflow_agents.adapters._load_modules", return_value=fake_modules):
+                result = build_runtime_handlers(omr_runner=None)["pdf_visual_qa"](context)
+
+        self.assertEqual(result["status"], "PASS")
+        inspector.assert_called_once()
+        kwargs = inspector.call_args.kwargs
+        self.assertEqual(kwargs["lyric_word_sequences"], word_sequences)
+        self.assertEqual(kwargs["lyric_tokens"], ["Al", "pha", "Beta"])
+        self.assertEqual(kwargs["chord_tokens"], ["C"])
+
+    def test_independent_qa_gates_include_ocr_metadata_rest_and_layout_review(self):
+        dependencies = {
+            "source_metadata_apply": {
+                "status": "REVIEW",
+                "report": {
+                    "status": "REVIEW",
+                    "title_resolution": {"status": "NOT_RESOLVED"},
+                },
+            },
+            "lyrics_ocr": {"status": "REVIEW", "report": {"status": "REVIEW"}},
+            "chord_ocr": {"status": "REVIEW", "report": {"status": "REVIEW"}},
+            "layout": {"status": "PASS", "report": {"status": "PASS"}},
+            "musicxml_qa": {"status": "PASS", "report": {"status": "PASS"}},
+            "pdf_visual_qa": {"status": "PASS", "report": {"status": "PASS"}},
+            "knowledge_research": {"status": "SKIPPED", "report": {"research_state": "NO_PROVIDER"}},
+        }
+
+        failed, reviewed = _qa_gate_states(dependencies)
+
+        self.assertEqual(failed, [])
+        self.assertEqual(
+            reviewed,
+            ["lyrics_ocr", "source_metadata_apply", "chord_ocr"],
+        )
+
+    def test_independent_qa_gates_propagate_failure_and_ignore_optional_skips(self):
+        dependencies = {
+            "omr_rest_reconciliation": {"status": "FAIL"},
+            "typography_resolution": {"status": "SKIPPED"},
+            "pdf_visual_qa": {"status": "REVIEW", "report": {"status": "REVIEW"}},
+        }
+
+        failed, reviewed = _qa_gate_states(dependencies)
+
+        self.assertEqual(failed, ["omr_rest_reconciliation"])
+        self.assertEqual(reviewed, ["pdf_visual_qa"])
 
     def test_factory_does_not_require_omr_until_an_omr_stage_runs(self):
         handlers = build_runtime_handlers(omr_runner=None)

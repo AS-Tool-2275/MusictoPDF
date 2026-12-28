@@ -11,11 +11,14 @@ import unicodedata
 import cv2
 import pymupdf as fitz
 import numpy as np
+from lxml import etree
 
 MIN_LYRIC_WORD_GAP_MM = 3.0
 MIN_LYRIC_WORD_GAP_PT = MIN_LYRIC_WORD_GAP_MM * 72.0 / 25.4
 MIN_LYRIC_STAFF_CLEARANCE_PT = 10.0
 MIN_LYRIC_CHORD_GAP_PT = 14.0
+MIN_PAGE_EDGE_CLEARANCE_MM = 6.35
+MIN_PAGE_EDGE_CLEARANCE_PT = MIN_PAGE_EDGE_CLEARANCE_MM * 72.0 / 25.4
 TARGET_PAGE_SIZE_MM = (406.4, 228.6)
 PAGE_SIZE_TOLERANCE_MM = 0.5
 MIN_MULTI_SYSTEM_VERTICAL_OCCUPANCY = 0.28
@@ -181,6 +184,82 @@ def _lyric_token_inventory(values: list[str] | None) -> set[str] | None:
     return tokens
 
 
+def musicxml_lyric_word_sequences(musicxml_path: str | Path | None) -> list[list[str]]:
+    """Return complete lyric words in source order, separated by part/staff/voice/verse.
+
+    MusicXML syllabic begin/middle/end fragments are joined into one word.
+    This prevents a valid multisyllabic word split across notes from being
+    misreported as two adjacent words fused together in the PDF.
+    """
+    if not musicxml_path:
+        return []
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(musicxml_path), parser).getroot()
+    sequences: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
+    for part in (node for node in root if etree.QName(node).localname == "part"):
+        part_id = part.get("id", "")
+        for measure in (node for node in part if etree.QName(node).localname == "measure"):
+            for note in (node for node in measure if etree.QName(node).localname == "note"):
+                voice_node = next((node for node in note if etree.QName(node).localname == "voice"), None)
+                staff_node = next((node for node in note if etree.QName(node).localname == "staff"), None)
+                voice = (voice_node.text or "").strip() if voice_node is not None else "1"
+                staff = (staff_node.text or "").strip() if staff_node is not None else "1"
+                for lyric in (node for node in note if etree.QName(node).localname == "lyric"):
+                    text_node = next((node for node in lyric if etree.QName(node).localname == "text"), None)
+                    text_value = (text_node.text or "").strip() if text_node is not None else ""
+                    if not text_value:
+                        continue
+                    syllabic_node = next((node for node in lyric if etree.QName(node).localname == "syllabic"), None)
+                    syllabic = (syllabic_node.text or "").strip().casefold() if syllabic_node is not None else "single"
+                    key = (part_id, staff, voice, lyric.get("number", "1"))
+                    sequences.setdefault(key, []).append((syllabic, text_value))
+
+    result: list[list[str]] = []
+    for sequence in sequences.values():
+        words: list[str] = []
+        pending: list[str] = []
+        for syllabic, text_value in sequence:
+            if syllabic == "begin":
+                if pending:
+                    pending = []
+                pending = [text_value]
+            elif syllabic == "middle":
+                if pending:
+                    pending.append(text_value)
+                else:
+                    pending = [text_value]
+            elif syllabic == "end":
+                if pending:
+                    pending.append(text_value)
+                    words.append("".join(pending))
+                    pending = []
+                else:
+                    words.append(text_value)
+            else:
+                if pending:
+                    # An incomplete source word is not a verified word boundary.
+                    pending = []
+                words.append(text_value)
+        # Do not treat an unfinished begin/middle fragment as a complete word.
+        if words:
+            result.append(words)
+    return result
+
+
+def _fused_lyric_segments(token: str, lyric_sequence: list[str]) -> list[str] | None:
+    """Find an exact contiguous lyric-token sequence fused into one PDF text box."""
+    target = str(token or "")
+    if not target or len(lyric_sequence) < 2:
+        return None
+    maximum = min(5, len(lyric_sequence))
+    for size in range(2, maximum + 1):
+        for start in range(0, len(lyric_sequence) - size + 1):
+            candidate = lyric_sequence[start:start + size]
+            if "".join(candidate) == target:
+                return candidate
+    return None
+
+
 def _extract_visual_word_boxes(page: fitz.Page) -> list[tuple[float, float, float, float, str]]:
     """Extract words from character boxes without merging tight neighbours."""
     result: list[tuple[float, float, float, float, str]] = []
@@ -245,9 +324,30 @@ def _text_geometry(
     dpi: int = 144, minimum_staff_clearance_pt: float = MIN_LYRIC_STAFF_CLEARANCE_PT,
     lyric_tokens: list[str] | None = None,
     chord_tokens: list[str] | None = None,
+    lyric_word_sequences: list[list[str]] | None = None,
+    minimum_page_edge_clearance_pt: float = MIN_PAGE_EDGE_CLEARANCE_PT,
 ) -> dict[str, Any]:
     lyric_inventory = _lyric_token_inventory(lyric_tokens)
     chord_inventory = _lyric_token_inventory(chord_tokens)
+    lyric_sequences = [
+        [
+            _normalize_token(word)
+            for word in sequence
+            if _normalize_token(word)
+        ]
+        for sequence in (lyric_word_sequences or [])
+    ]
+    # Add complete words reconstructed from MusicXML syllabic boundaries to
+    # the geometry classifier only. Keep caller-supplied lyric token counts
+    # unchanged for report comparability.
+    if lyric_inventory is not None:
+        complete_word_tokens = {
+            token
+            for sequence in lyric_sequences
+            for word in sequence
+            if (token := _normalize_token(word))
+        }
+        lyric_inventory.update(complete_word_tokens)
     words = _extract_visual_word_boxes(page)
     page_rect = page.rect
     scale = float(dpi) / 72.0
@@ -271,6 +371,29 @@ def _text_geometry(
         normalized.append(record)
         if x0 < 1.0 or y0 < 1.0 or x1 > page_rect.width - 1.0 or y1 > page_rect.height - 1.0:
             out_of_page.append({"text": text, "bbox": record["bbox"]})
+
+    # A missing inter-word gap may cause adjacent lyric tokens to be extracted
+    # as one PDF word box. Detect only exact concatenations of consecutive
+    # source lyric tokens; do not rewrite the PDF text or MusicXML.
+    fused_lyric_words = []
+    if lyric_inventory is not None and lyric_sequences:
+        for word in normalized:
+            if word["is_lyric"] or word["is_chord"] or not word["token"]:
+                continue
+            segments = next((
+                match
+                for sequence in lyric_sequences
+                if (match := _fused_lyric_segments(word["token"], sequence))
+            ), None)
+            if segments:
+                # Reclassify a proven concatenation as lyric geometry too, so
+                # staff/chord/page-edge checks do not silently skip fused words.
+                word["is_lyric"] = True
+                fused_lyric_words.append({
+                    "text": word["text"],
+                    "segments": segments,
+                    "bbox": word["bbox"],
+                })
 
     lyric_inventory_match_mode = "exact" if lyric_inventory is not None else "not_supplied"
     if lyric_inventory is not None and not any(word["is_lyric"] for word in normalized):
@@ -297,6 +420,34 @@ def _text_geometry(
                 ):
                     word["is_lyric"] = True
         lyric_inventory_match_mode = "spatial_fallback_no_text_layer_matches"
+
+    # Keep lyric and chord glyphs inside the same physical safe margin
+    # used by the 16:9 page contract. Being technically inside the PDF page is
+    # not enough: text within this keep-out band can be clipped by TV overscan,
+    # print trimming, or a viewer's fit-to-screen crop.
+    page_edge_clearance_issues = []
+    for word in normalized:
+        if not (word["is_lyric"] or word["is_chord"]):
+            continue
+        x0, y0, x1, y1 = word["bbox"]
+        clearances = {
+            "left": x0,
+            "right": page_rect.width - x1,
+            "top": y0,
+            "bottom": page_rect.height - y1,
+        }
+        unsafe_edges = {
+            edge: round(float(clearance), 2)
+            for edge, clearance in clearances.items()
+            if clearance < minimum_page_edge_clearance_pt
+        }
+        if unsafe_edges:
+            page_edge_clearance_issues.append({
+                "text": word["text"],
+                "unsafe_edges_pt": unsafe_edges,
+                "minimum_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
+                "bbox": word["bbox"],
+            })
 
     # Measure true 2D overlap. Stacked verses are allowed to be close, but
     # they must not occupy the same vertical glyph area. The previous
@@ -386,60 +537,58 @@ def _text_geometry(
                 })
 
     lyric_chord_clearance_issues = []
-    if chord_inventory and staff_systems and len(staff_systems) > 1:
-        ordered_staff = sorted(staff_systems, key=lambda item: float(item.get("top_px", 0)))
-        for previous_staff, next_staff in zip(ordered_staff, ordered_staff[1:]):
-            previous_bottom = float(previous_staff.get("bottom_px", 0)) / scale
-            next_top = float(next_staff.get("top_px", 0)) / scale
-            previous_right = float(previous_staff.get("right_ratio", 1.0)) * page_rect.width
-            previous_left = float(previous_staff.get("left_ratio", 0.0)) * page_rect.width
-            next_right = float(next_staff.get("right_ratio", 1.0)) * page_rect.width
-            next_left = float(next_staff.get("left_ratio", 0.0)) * page_rect.width
-            lyrics_between = [
-                word for word in normalized
-                if word["is_lyric"]
-                and word["bbox"][1] >= previous_bottom
-                and word["bbox"][1] < next_top
-                and word["bbox"][2] > previous_left
-                and word["bbox"][0] < previous_right
-            ]
-            chords_above_next = [
-                word for word in normalized
-                if word["is_chord"]
-                and word["bbox"][3] <= next_top + 8.0
-                and word["bbox"][3] >= next_top - 48.0
-                and word["bbox"][2] > next_left
-                and word["bbox"][0] < next_right
-            ]
-            for lyric in lyrics_between:
-                for chord in chords_above_next:
-                    overlap_x = min(lyric["bbox"][2], chord["bbox"][2]) - max(lyric["bbox"][0], chord["bbox"][0])
-                    if overlap_x <= 0.8:
-                        continue
-                    vertical_gap = chord["bbox"][1] - lyric["bbox"][3]
-                    if vertical_gap < MIN_LYRIC_CHORD_GAP_PT:
-                        lyric_chord_clearance_issues.append({
-                            "previous_staff_bottom_pt": round(previous_bottom, 2),
-                            "next_staff_top_pt": round(next_top, 2),
-                            "lyric": lyric["text"],
-                            "chord": chord["text"],
-                            "vertical_gap_pt": round(vertical_gap, 2),
-                            "required_gap_pt": MIN_LYRIC_CHORD_GAP_PT,
-                            "overlap_x_pt": round(overlap_x, 2),
-                            "lyric_bbox": lyric["bbox"],
-                            "chord_bbox": chord["bbox"],
-                        })
+    if chord_inventory:
+        # Compare every lyric/chord pair on the page, not only text between
+        # adjacent systems. Chord labels can collide with lyrics in the same
+        # system when note spacing is insufficient, as well as across a
+        # system boundary. Bounding-box overlap is represented as a negative
+        # vertical gap; separate boxes must retain the physical 14 pt gap.
+        lyric_words = [word for word in normalized if word["is_lyric"]]
+        chord_words = [word for word in normalized if word["is_chord"]]
+        for lyric in lyric_words:
+            for chord in chord_words:
+                if lyric is chord or lyric["bbox"] == chord["bbox"]:
+                    continue
+                overlap_x = min(lyric["bbox"][2], chord["bbox"][2]) - max(lyric["bbox"][0], chord["bbox"][0])
+                if overlap_x <= 0.8:
+                    continue
+                lyric_top, lyric_bottom = lyric["bbox"][1], lyric["bbox"][3]
+                chord_top, chord_bottom = chord["bbox"][1], chord["bbox"][3]
+                overlap_y = min(lyric_bottom, chord_bottom) - max(lyric_top, chord_top)
+                if overlap_y > 0.0:
+                    vertical_gap = -overlap_y
+                elif lyric_bottom <= chord_top:
+                    vertical_gap = chord_top - lyric_bottom
+                else:
+                    vertical_gap = lyric_top - chord_bottom
+                if vertical_gap < MIN_LYRIC_CHORD_GAP_PT:
+                    lyric_chord_clearance_issues.append({
+                        "scope": "same_page",
+                        "lyric": lyric["text"],
+                        "chord": chord["text"],
+                        "vertical_gap_pt": round(vertical_gap, 2),
+                        "required_gap_pt": MIN_LYRIC_CHORD_GAP_PT,
+                        "overlap_x_pt": round(overlap_x, 2),
+                        "overlap_y_pt": round(max(0.0, overlap_y), 2),
+                        "lyric_bbox": lyric["bbox"],
+                        "chord_bbox": chord["bbox"],
+                    })
 
     return {
         "text_word_count": len(normalized),
         "text_collision_count": len(collisions),
         "text_collisions": collisions[:40],
+        "fused_lyric_word_count": len(fused_lyric_words),
+        "fused_lyric_words": fused_lyric_words[:40],
         "lyric_chord_clearance_issue_count": len(lyric_chord_clearance_issues),
         "lyric_chord_clearance_issues": lyric_chord_clearance_issues[:40],
         "tight_word_gap_count": len(tight_gaps),
         "tight_word_gaps": tight_gaps[:40],
         "out_of_page_text_count": len(out_of_page),
         "out_of_page_text": out_of_page[:20],
+        "page_edge_clearance_issue_count": len(page_edge_clearance_issues),
+        "page_edge_clearance_issues": page_edge_clearance_issues[:40],
+        "minimum_page_edge_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
         "staff_lyric_clearance_issue_count": len(staff_clearance_issues),
         "staff_lyric_clearance_issues": staff_clearance_issues[:40],
         "minimum_staff_clearance_pt": minimum_staff_clearance_pt,
@@ -483,9 +632,11 @@ def inspect_pdf_layout(
     expected_systems_per_page: list[int] | None = None,
     lyric_tokens: list[str] | None = None,
     chord_tokens: list[str] | None = None,
+    lyric_word_sequences: list[list[str]] | None = None,
     expected_page_size_mm: tuple[float, float] | None = None,
     page_size_tolerance_mm: float = PAGE_SIZE_TOLERANCE_MM,
     min_multi_system_vertical_occupancy: float = MIN_MULTI_SYSTEM_VERTICAL_OCCUPANCY,
+    minimum_page_edge_clearance_pt: float = MIN_PAGE_EDGE_CLEARANCE_PT,
     dpi: int = 144,
 ) -> dict[str, Any]:
     path = Path(pdf_path)
@@ -496,12 +647,15 @@ def inspect_pdf_layout(
     out_of_page_total = 0
     staff_clearance_total = 0
     lyric_chord_clearance_total = 0
+    page_edge_clearance_total = 0
     with fitz.open(path) as document:
         for page_index, page in enumerate(document, 1):
             count, systems = _staff_system_count(page, dpi=dpi)
             geometry = _text_geometry(
                 page, staff_systems=systems, dpi=dpi, lyric_tokens=lyric_tokens,
                 chord_tokens=chord_tokens,
+                lyric_word_sequences=lyric_word_sequences,
+                minimum_page_edge_clearance_pt=minimum_page_edge_clearance_pt,
             )
             total_text_words += geometry["text_word_count"]
             collision_total += geometry["text_collision_count"]
@@ -509,6 +663,7 @@ def inspect_pdf_layout(
             out_of_page_total += geometry["out_of_page_text_count"]
             staff_clearance_total += geometry["staff_lyric_clearance_issue_count"]
             lyric_chord_clearance_total += geometry["lyric_chord_clearance_issue_count"]
+            page_edge_clearance_total += geometry["page_edge_clearance_issue_count"]
             pages.append({
                 "page": page_index,
                 "systems_detected": count,
@@ -597,17 +752,33 @@ def inspect_pdf_layout(
             "count": collision_total,
             "message": "Có các hộp chữ giao nhau trong PDF; cần kiểm tra lyric/chord labels.",
         })
+    fused_lyric_total = sum(
+        page["text_geometry"]["fused_lyric_word_count"] for page in pages
+    )
+    if fused_lyric_total:
+        warnings.append({
+            "code": "pdf_fused_lyric_words",
+            "count": fused_lyric_total,
+            "message": "Một hộp chữ PDF chứa nhiều từ lời ca liền nhau mà không có khoảng cách đọc được.",
+        })
     if out_of_page_total:
         warnings.append({
             "code": "pdf_text_out_of_page",
             "count": out_of_page_total,
             "message": "Có text vượt ra ngoài vùng trang PDF.",
         })
+    if page_edge_clearance_total:
+        warnings.append({
+            "code": "pdf_text_inside_unsafe_page_edge_margin",
+            "count": page_edge_clearance_total,
+            "minimum_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
+            "message": "Lời ca/hợp âm nằm trong vùng lề an toàn; có nguy cơ bị cắt khi trình chiếu hoặc in.",
+        })
     if lyric_chord_clearance_total:
         warnings.append({
             "code": "pdf_lyric_chord_cross_system_collision",
             "count": lyric_chord_clearance_total,
-            "message": "Lời ca của hệ trước quá sát hoặc chồng lên hợp âm của hệ kế tiếp.",
+            "message": "Lời ca và hợp âm trên cùng trang quá sát hoặc chồng lấn trong cùng hệ hoặc giữa các hệ.",
         })
     if staff_clearance_total:
         warnings.append({
@@ -624,11 +795,11 @@ def inspect_pdf_layout(
 
     geometry_status = "PASS" if not (
         collision_total or out_of_page_total or tight_gap_total or staff_clearance_total
-        or lyric_chord_clearance_total
+        or lyric_chord_clearance_total or page_edge_clearance_total or fused_lyric_total
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
-        "version": "1.4.0",
+        "version": "1.8.0",
         "pdf_file": path.name,
         "pages": len(pages),
         "actual_systems_per_page": actual_counts,
@@ -642,8 +813,11 @@ def inspect_pdf_layout(
         "text_geometry_status": geometry_status,
         "text_word_count": total_text_words,
         "text_collision_count": collision_total,
+        "fused_lyric_word_count": fused_lyric_total,
         "tight_word_gap_count": tight_gap_total,
         "out_of_page_text_count": out_of_page_total,
+        "page_edge_clearance_issue_count": page_edge_clearance_total,
+        "minimum_page_edge_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
         "staff_lyric_clearance_issue_count": staff_clearance_total,
         "lyric_chord_clearance_issue_count": lyric_chord_clearance_total,
         "status": "PASS" if not warnings else "REVIEW",
@@ -651,5 +825,5 @@ def inspect_pdf_layout(
         "staffless_pages": staffless_pages,
         "page_details": pages,
         "lyric_inventory_supplied": lyric_tokens is not None,
-        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; page size checked against expected physical dimensions; multi-system vertical occupancy measured; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, and page overflow at {dpi} DPI.",
+        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; page size checked against expected physical dimensions; multi-system vertical occupancy measured; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, page overflow, lyric/chord safe-edge margins, and fused lyric-word detection using MusicXML syllabic boundaries at {dpi} DPI.",
     }

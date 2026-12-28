@@ -33,7 +33,12 @@ from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
 from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
 from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
 from chord_ocr import recover_chords_from_source, normalize_musicxml_chord_display  # noqa: E402
-from pdf_visual_qa import TARGET_PAGE_SIZE_MM, inspect_pdf_layout, musicxml_chord_tokens  # noqa: E402
+from pdf_visual_qa import (  # noqa: E402
+    TARGET_PAGE_SIZE_MM,
+    inspect_pdf_layout,
+    musicxml_chord_tokens,
+    musicxml_lyric_word_sequences,
+)
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_unbacked_omr_rests  # noqa: E402
 from scoreflow_layout_controller import apply_unified_score_layout  # noqa: E402
@@ -833,6 +838,8 @@ elif run and uploaded:
                                 st.write("**Source Metadata / Credits OCR**")
                                 st.json({
                                     "status": source_metadata_report.get("status"),
+                                    "metadata_fields_status": source_metadata_report.get("metadata_fields_status"),
+                                    "header_ocr_evidence_available": source_metadata_report.get("header_ocr_evidence_available"),
                                     "title": source_metadata_report.get("title"),
                                     "composer": source_metadata_report.get("composer"),
                                     "source_url": source_metadata_report.get("source_url"),
@@ -1053,7 +1060,7 @@ elif run and uploaded:
 
                             # Keep non-lyric metadata in MusicXML identification/miscellaneous
                             # fields. Do not place titles, links or credits on lyric syllables.
-                            if source_metadata_report and source_metadata_report.get("status") == "PASS":
+                            if source_metadata_report:
                                 try:
                                     metadata_musicxml = work / f"{output_stem}.metadata.musicxml"
                                     source_metadata_apply_report = apply_source_metadata_to_musicxml(
@@ -1062,6 +1069,16 @@ elif run and uploaded:
                                         source_metadata_report,
                                     )
                                     source_for_render = metadata_musicxml
+                                    source_metadata_json.write_text(
+                                        json.dumps(source_metadata_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    process_log.append(
+                                        "[METADATA] "
+                                        f"title={source_metadata_report.get('title') or 'NOT_PROVIDED'} · "
+                                        f"composer={source_metadata_report.get('composer') or 'NOT_PROVIDED'} · "
+                                        f"resolution={(source_metadata_apply_report or {}).get('title_resolution', {}).get('status', 'UNKNOWN')}"
+                                    )
                                 except Exception as metadata_apply_exc:
                                     st.warning(
                                         "Không gắn được metadata vào MusicXML: "
@@ -1488,12 +1505,16 @@ elif run and uploaded:
                                 # Always inspect the actual PDF, even for MusicXML-only
                                 # inputs. Missing source-system inventory suppresses only
                                 # the comparison, never text/page geometry QA.
+                                lyric_word_sequences = musicxml_lyric_word_sequences(source_for_render)
+                                # Keep the MusicXML syllable inventory stable;
+                                # completed words are added inside PDF QA's classifier.
                                 lyric_inventory = _musicxml_lyric_texts(source_for_render)
                                 pdf_visual_report = inspect_pdf_layout(
                                     out_pdf,
                                     expected_system_count=expected_system_count,
                                     expected_systems_per_page=expected_distribution,
                                     lyric_tokens=lyric_inventory,
+                                    lyric_word_sequences=lyric_word_sequences,
                                     chord_tokens=musicxml_chord_tokens(source_for_render),
                                     expected_page_size_mm=TARGET_PAGE_SIZE_MM,
                                 )
@@ -1511,6 +1532,9 @@ elif run and uploaded:
                                     "warnings": pdf_visual_report.get("warnings"),
                                     "lyric_chord_clearance_issue_count": pdf_visual_report.get("lyric_chord_clearance_issue_count"),
                                     "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
+                                    "page_edge_clearance_issue_count": pdf_visual_report.get("page_edge_clearance_issue_count"),
+                                    "fused_lyric_word_count": pdf_visual_report.get("fused_lyric_word_count"),
+                                    "minimum_page_edge_clearance_pt": pdf_visual_report.get("minimum_page_edge_clearance_pt"),
                                 })
                                 pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
                                 pdf_visual_json.write_text(
@@ -1530,10 +1554,14 @@ elif run and uploaded:
                                     release_blockers.append("PDF có trang sai khổ 16:9 (406,4 × 228,6 mm).")
                                 if pdf_visual_report.get("underfilled_pages"):
                                     release_blockers.append("Có trang quá rỗng: các khuông đang tập trung vào một vùng nhỏ của trang.")
+                                if pdf_visual_report.get("page_edge_clearance_issue_count", 0):
+                                    release_blockers.append("Lời ca/hợp âm nằm sát mép trang, không đạt lề an toàn 6,35 mm.")
+                                if pdf_visual_report.get("fused_lyric_word_count", 0):
+                                    release_blockers.append("Có từ lời ca bị dính liền trong PDF; cần khôi phục khoảng cách giữa các từ.")
                                 if theory_report is None or theory_report.get("status") != "PASS":
                                     release_blockers.append("Music Theory Preflight chưa xác nhận được clef/key/meter cho các khuông.")
                                 if pdf_visual_report.get("lyric_chord_clearance_issue_count", 0):
-                                    release_blockers.append("Lời ca và hợp âm giữa hai hệ nhạc chưa đạt khoảng cách an toàn.")
+                                    release_blockers.append("Lời ca và hợp âm trên cùng trang chưa đạt khoảng cách an toàn, trong cùng hệ hoặc giữa các hệ.")
                                 if pdf_visual_report.get("staff_lyric_clearance_issue_count", 0):
                                     release_blockers.append("Lời ca còn quá gần hoặc chạm khuông nhạc/nốt nhạc.")
                                 if pdf_visual_report.get("tight_word_gap_count", 0):
@@ -1590,6 +1618,13 @@ elif run and uploaded:
                                     release_blockers.append("PDF Visual QA chưa PASS; không chấp nhận bỏ qua kiểm tra trang.")
                                 elif pdf_visual_report.get("text_geometry_status") not in {"PASS", None}:
                                     release_blockers.append("PDF text geometry còn va chạm/khoảng cách chữ cần review.")
+                                if not is_musicxml and (
+                                    source_metadata_apply_report is None
+                                    or not source_metadata_apply_report.get("title")
+                                ):
+                                    release_blockers.append(
+                                        "Tên bài chưa được xác minh từ metadata nguồn/header; placeholder đã được loại khỏi MusicXML."
+                                    )
                                 if release_blockers:
                                     st.warning(
                                         "Đã tạo PDF preview, nhưng CHƯA ĐỦ ĐIỀU KIỆN phát hành chính thức:\n- "
