@@ -375,6 +375,9 @@ def _text_geometry(
                 if (match := _fused_lyric_segments(word["token"], sequence))
             ), None)
             if segments:
+                # Reclassify a proven concatenation as lyric geometry too, so
+                # staff/chord/page-edge checks do not silently skip fused words.
+                word["is_lyric"] = True
                 fused_lyric_words.append({
                     "text": word["text"],
                     "segments": segments,
