@@ -337,6 +337,17 @@ def _text_geometry(
         ]
         for sequence in (lyric_word_sequences or [])
     ]
+    # Add complete words reconstructed from MusicXML syllabic boundaries to
+    # the geometry classifier only. Keep caller-supplied lyric token counts
+    # unchanged for report comparability.
+    if lyric_inventory is not None:
+        complete_word_tokens = {
+            token
+            for sequence in lyric_sequences
+            for word in sequence
+            if (token := _normalize_token(word))
+        }
+        lyric_inventory.update(complete_word_tokens)
     words = _extract_visual_word_boxes(page)
     page_rect = page.rect
     scale = float(dpi) / 72.0
