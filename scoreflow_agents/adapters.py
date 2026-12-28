@@ -13,6 +13,20 @@ from typing import Any, Callable, Mapping
 
 from .contracts import AgentContext
 
+
+def _xml_local_name(node: Any) -> str:
+    """Return a local XML name without failing on comments or processing instructions."""
+    tag = getattr(node, "tag", None)
+    if isinstance(tag, str):
+        return tag.rsplit("}", 1)[-1]
+    node_type = type(node).__name__
+    if node_type == "_Comment":
+        return "#comment"
+    if node_type == "_ProcessingInstruction":
+        return "#processing-instruction"
+    return "#non-element"
+
+
 _REPORT_NAME = {
     "source_metadata": "source_metadata.json",
     "source_preprocess": "source_preprocess.json",
@@ -194,14 +208,14 @@ def _musicxml_integrity_report(source_path: str | Path, candidate_path: str | Pa
 
     def snapshot(path: Path) -> tuple[Any, dict[tuple[str, str], dict[str, str]]]:
         root = etree.parse(str(path), parser).getroot()
-        if etree.QName(root).localname != "score-partwise":
+        if _xml_local_name(root) != "score-partwise":
             raise ValueError("MusicXML integrity QA supports score-partwise documents only.")
-        header = [canonical(n) for n in root if etree.QName(n).localname != "part"]
+        header = [canonical(n) for n in root if _xml_local_name(n) != "part"]
         parts, flags = [], {}
-        for pi, part in enumerate(n for n in root if etree.QName(n).localname == "part"):
+        for pi, part in enumerate(n for n in root if _xml_local_name(n) == "part"):
             pid = part.get("id", str(pi + 1))
             measures = []
-            for mi, measure in enumerate(n for n in part if etree.QName(n).localname == "measure"):
+            for mi, measure in enumerate(n for n in part if _xml_local_name(n) == "measure"):
                 number = measure.get("number", str(mi + 1))
                 key = (pid, number)
                 flags[key] = {f: measure.get(f) for f in flag_names if measure.get(f) is not None}
@@ -211,18 +225,18 @@ def _musicxml_integrity_report(source_path: str | Path, candidate_path: str | Pa
                         attrs.pop(flag, None)
                 children = []
                 for child in measure:
-                    local = etree.QName(child).localname
+                    local = _xml_local_name(child)
                     if local == "note":
                         clone = copy.deepcopy(child)
                         for item in list(clone):
-                            if etree.QName(item).localname in {"type", "dot"}:
+                            if _xml_local_name(item) in {"type", "dot"}:
                                 clone.remove(item)
                         children.append((local, canonical(clone)))
                     else:
                         children.append((local, canonical(child)))
                 measures.append((number, tuple(sorted(attrs.items())), tuple(children)))
             parts.append((pid, tuple(measures)))
-        return (etree.QName(root).localname, tuple(sorted(root.attrib.items())),
+        return (_xml_local_name(root), tuple(sorted(root.attrib.items())),
                 tuple(header), tuple(parts)), flags
 
     before, before_flags = snapshot(Path(source_path))
@@ -275,7 +289,7 @@ def _protected_music_event_signature(path: str | Path) -> tuple[Any, ...]:
     root = etree.parse(str(path), parser).getroot()
 
     def local(node: Any) -> str:
-        return etree.QName(node).localname
+        return _xml_local_name(node)
 
     def canonical(node: Any) -> str:
         clone = copy.deepcopy(node)
@@ -344,7 +358,7 @@ def _engraving_annotation_signature(path: str | Path) -> tuple[Any, ...]:
     root = etree.parse(str(path), parser).getroot()
 
     def local(node: Any) -> str:
-        return etree.QName(node).localname
+        return _xml_local_name(node)
 
     def canonical(node: Any) -> str:
         return etree.tostring(
@@ -418,7 +432,7 @@ def _lyric_assignment_signature(path: str | Path) -> tuple[Any, ...]:
     root = etree.parse(str(path), parser).getroot()
 
     def local(node: Any) -> str:
-        return etree.QName(node).localname
+        return _xml_local_name(node)
 
     def canonical(node: Any) -> str:
         return etree.tostring(
@@ -571,7 +585,7 @@ def _raw_musicxml_pitched_signature(path: str | Path) -> list[tuple[str, str, st
     root = etree.parse(str(path), parser).getroot()
 
     def local(node: Any) -> str:
-        return etree.QName(node).localname
+        return _xml_local_name(node)
 
     def child(node: Any, name: str) -> Any:
         return next((x for x in node if local(x) == name), None)
