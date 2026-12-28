@@ -645,5 +645,21 @@ class MusicXmlQaTests(unittest.TestCase):
             )
 
 
+
+    def test_event_signature_accepts_xml_comments_and_processing_instructions(self):
+        from musicxml_qa import _event_signature, _parse_xml
+        xml = b"""<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <!-- source comment -->
+          <?score-editor source="test"?>
+          <part-list/><part id="P1"><measure number="1">
+            <!-- comment inside measure -->
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+          </measure></part>
+        </score-partwise>"""
+        signature = _event_signature(_parse_xml(xml).getroot())
+        self.assertIsInstance(signature, str)
+        self.assertTrue(signature)
+
 if __name__ == "__main__":
     unittest.main()
