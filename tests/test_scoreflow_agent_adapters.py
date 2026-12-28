@@ -11,6 +11,8 @@ from scoreflow_agents.adapters import (
     _protected_music_event_signature, _engraving_annotation_signature,
     _lyric_assignment_signature, _qa_gate_states,
     _music_model_note_anchor_guard, _music_model_note_anchor_signature,
+    _music_model_lyric_mapping_index, _music_model_chord_mapping_index,
+    _music_model_harmony_identity_signature,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -705,6 +707,58 @@ class RuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(result["first_difference"]["part"], "P1")
         self.assertEqual(result["first_difference"]["measure"], "1")
         self.assertEqual(result["first_difference"]["note_index"], 0)
+
+
+    def test_music_model_lyric_mapping_index_binds_syllables_to_note_position(self):
+        xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="5">
+            <attributes><divisions>4</divisions></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+              <voice>2</voice><staff>1</staff>
+              <lyric number="1"><syllabic>begin</syllabic><text>Ánh</text><extend type="start"/></lyric>
+              <lyric number="2"><syllabic>single</syllabic><text>Hồng</text></lyric>
+            </note>
+          </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "lyric_index.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            index = _music_model_lyric_mapping_index(path)
+        self.assertEqual(index["lyric_block_count"], 2)
+        self.assertEqual(index["notes_with_multiple_lyric_blocks"], 1)
+        mapping = index["mappings"][0]
+        self.assertEqual((mapping["part"], mapping["measure"], mapping["note_index"]), ("P1", "5", 1))
+        self.assertEqual((mapping["voice"], mapping["staff"]), ("2", "1"))
+        self.assertEqual(mapping["pitch"], {"step": "C", "alter": "0", "octave": 4})
+        self.assertEqual(mapping["lyrics"][0]["syllabics"], ["begin"])
+        self.assertEqual(mapping["lyrics"][0]["extend_type"], "start")
+        self.assertEqual(mapping["lyrics"][1]["text"], "Hồng")
+
+    def test_music_model_chord_index_separates_quality_display_and_protects_identity(self):
+        base_xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <harmony placement="above"><root><root-step>C</root-step></root>
+              <kind text="C">major</kind><inversion>0</inversion>
+              <degree><degree-value>7</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>
+              <offset>2</offset><staff>1</staff>
+            </harmony>
+          </measure></part></score-partwise>"""
+        display_xml = base_xml.replace('text="C"', 'text="Cmaj7"')
+        changed_identity_xml = display_xml.replace("<degree-value>7</degree-value>", "<degree-value>9</degree-value>")
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / f"chord_{n}.musicxml" for n in range(3)]
+            for path, xml in zip(paths, (base_xml, display_xml, changed_identity_xml)):
+                path.write_text(xml, encoding="utf-8")
+            base_index = _music_model_chord_mapping_index(paths[0])
+            display_index = _music_model_chord_mapping_index(paths[1])
+            base_identity = _music_model_harmony_identity_signature(paths[0])
+            display_identity = _music_model_harmony_identity_signature(paths[1])
+            changed_identity = _music_model_harmony_identity_signature(paths[2])
+        self.assertEqual(base_index["harmony_count"], 1)
+        self.assertEqual(base_index["mappings"][0]["quality"], "major")
+        self.assertEqual(base_index["mappings"][0]["display_text"], "C")
+        self.assertEqual(display_index["mappings"][0]["display_text"], "Cmaj7")
+        self.assertEqual(base_identity, display_identity)
+        self.assertNotEqual(display_identity, changed_identity)
 
 
 if __name__ == "__main__":
