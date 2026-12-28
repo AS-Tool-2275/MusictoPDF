@@ -821,7 +821,7 @@ def _resolve_lyric_track_for_system(
         for anchor in anchors:
             anchor["part"] = best["part"]
             anchor["part_id"] = best["part"].get("id")
-            anchor["part_index"] = best["part_index"]
+            anchor["eligible_part_index"] = best["part_index"]
             anchor["measure_index"] = global_index
             anchor["measure_number"] = str(
                 best["measures"][global_index].get("number", global_index + 1)
@@ -1548,7 +1548,7 @@ def recover_lyrics_from_source(
                         insertions.append({
                             "word": word["text"], "verse": verse,
                             "part_id": anchor.get("part_id"),
-                            "part_index": anchor.get("part_index"),
+                            "eligible_part_index": anchor.get("eligible_part_index"),
                             "measure": anchor["measure"],
                             "measure_index": anchor.get("measure_index"),
                             "note_index": anchor.get("note_index"),
@@ -1562,7 +1562,7 @@ def recover_lyrics_from_source(
                     matches.append(word["text"])
                     mapping_records.append({
                         "part_id": anchor.get("part_id"),
-                        "part_index": anchor.get("part_index"),
+                        "eligible_part_index": anchor.get("eligible_part_index"),
                         "measure": anchor["measure"],
                         "measure_index": anchor.get("measure_index"),
                         "note_index": anchor.get("note_index"),
