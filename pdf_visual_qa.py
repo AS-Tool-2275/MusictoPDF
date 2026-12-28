@@ -183,6 +183,20 @@ def _lyric_token_inventory(values: list[str] | None) -> set[str] | None:
     return tokens
 
 
+def _fused_lyric_segments(token: str, lyric_sequence: list[str]) -> list[str] | None:
+    """Find an exact contiguous lyric-token sequence fused into one PDF text box."""
+    target = str(token or "")
+    if not target or len(lyric_sequence) < 2:
+        return None
+    maximum = min(5, len(lyric_sequence))
+    for size in range(2, maximum + 1):
+        for start in range(0, len(lyric_sequence) - size + 1):
+            candidate = lyric_sequence[start:start + size]
+            if "".join(candidate) == target:
+                return candidate
+    return None
+
+
 def _extract_visual_word_boxes(page: fitz.Page) -> list[tuple[float, float, float, float, str]]:
     """Extract words from character boxes without merging tight neighbours."""
     result: list[tuple[float, float, float, float, str]] = []
@@ -251,6 +265,12 @@ def _text_geometry(
 ) -> dict[str, Any]:
     lyric_inventory = _lyric_token_inventory(lyric_tokens)
     chord_inventory = _lyric_token_inventory(chord_tokens)
+    lyric_sequence = [
+        _normalize_token(raw_token)
+        for value in (lyric_tokens or [])
+        for raw_token in str(value or "").split()
+        if _normalize_token(raw_token)
+    ]
     words = _extract_visual_word_boxes(page)
     page_rect = page.rect
     scale = float(dpi) / 72.0
@@ -274,6 +294,22 @@ def _text_geometry(
         normalized.append(record)
         if x0 < 1.0 or y0 < 1.0 or x1 > page_rect.width - 1.0 or y1 > page_rect.height - 1.0:
             out_of_page.append({"text": text, "bbox": record["bbox"]})
+
+    # A missing inter-word gap may cause adjacent lyric tokens to be extracted
+    # as one PDF word box. Detect only exact concatenations of consecutive
+    # source lyric tokens; do not rewrite the PDF text or MusicXML.
+    fused_lyric_words = []
+    if lyric_inventory is not None and lyric_sequence:
+        for word in normalized:
+            if word["is_lyric"] or word["is_chord"] or not word["token"]:
+                continue
+            segments = _fused_lyric_segments(word["token"], lyric_sequence)
+            if segments:
+                fused_lyric_words.append({
+                    "text": word["text"],
+                    "segments": segments,
+                    "bbox": word["bbox"],
+                })
 
     lyric_inventory_match_mode = "exact" if lyric_inventory is not None else "not_supplied"
     if lyric_inventory is not None and not any(word["is_lyric"] for word in normalized):
@@ -458,6 +494,8 @@ def _text_geometry(
         "text_word_count": len(normalized),
         "text_collision_count": len(collisions),
         "text_collisions": collisions[:40],
+        "fused_lyric_word_count": len(fused_lyric_words),
+        "fused_lyric_words": fused_lyric_words[:40],
         "lyric_chord_clearance_issue_count": len(lyric_chord_clearance_issues),
         "lyric_chord_clearance_issues": lyric_chord_clearance_issues[:40],
         "tight_word_gap_count": len(tight_gaps),
@@ -628,6 +666,15 @@ def inspect_pdf_layout(
             "count": collision_total,
             "message": "Có các hộp chữ giao nhau trong PDF; cần kiểm tra lyric/chord labels.",
         })
+    fused_lyric_total = sum(
+        page["text_geometry"]["fused_lyric_word_count"] for page in pages
+    )
+    if fused_lyric_total:
+        warnings.append({
+            "code": "pdf_fused_lyric_words",
+            "count": fused_lyric_total,
+            "message": "Một hộp chữ PDF chứa nhiều từ lời ca liền nhau mà không có khoảng cách đọc được.",
+        })
     if out_of_page_total:
         warnings.append({
             "code": "pdf_text_out_of_page",
@@ -662,11 +709,11 @@ def inspect_pdf_layout(
 
     geometry_status = "PASS" if not (
         collision_total or out_of_page_total or tight_gap_total or staff_clearance_total
-        or lyric_chord_clearance_total or page_edge_clearance_total
+        or lyric_chord_clearance_total or page_edge_clearance_total or fused_lyric_total
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "pdf_file": path.name,
         "pages": len(pages),
         "actual_systems_per_page": actual_counts,
@@ -680,6 +727,7 @@ def inspect_pdf_layout(
         "text_geometry_status": geometry_status,
         "text_word_count": total_text_words,
         "text_collision_count": collision_total,
+        "fused_lyric_word_count": fused_lyric_total,
         "tight_word_gap_count": tight_gap_total,
         "out_of_page_text_count": out_of_page_total,
         "page_edge_clearance_issue_count": page_edge_clearance_total,
