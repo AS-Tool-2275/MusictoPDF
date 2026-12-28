@@ -750,25 +750,32 @@ if run and uploaded and processing_engine == "Multi-Agent DAG (Preview)":
                     report_file,
                     "application/json",
                 )
-            validator_stage_pass = bool(
-                validator_result is not None
-                and getattr(validator_result.status, "value", validator_result.status) == "PASS"
-            )
-            package_blockers = []
-            if result.status.value != "PASS":
-                package_blockers.append(f"Multi-Agent pipeline status is {result.status.value}.")
-            if not validator_stage_pass:
-                package_blockers.append("Independent Validator did not report PASS.")
-            if validator_report.get("source_content_confirmed") is not True:
-                package_blockers.append("Source MusicXML/content has not been confirmed.")
+            def _stage_pass(stage_name: str) -> bool:
+                stage = result.results.get(stage_name)
+                return bool(
+                    stage is not None
+                    and getattr(stage.status, "value", stage.status) == "PASS"
+                )
+
+            validator_stage_pass = _stage_pass("independent_validator")
+            package_gates = {
+                "pipeline_status_pass": result.status.value == "PASS",
+                "layout_pass": _stage_pass("layout"),
+                "musicxml_qa_pass": _stage_pass("musicxml_qa"),
+                "render_pdf_pass": _stage_pass("render_pdf"),
+                "pdf_visual_qa_pass": _stage_pass("pdf_visual_qa"),
+                "independent_validator_pass": validator_stage_pass,
+                "source_content_confirmed": validator_report.get("source_content_confirmed") is True,
+            }
+            package_blockers = [
+                f"{name} is not PASS."
+                for name, passed in package_gates.items()
+                if not passed
+            ]
             package_manifest = _store_output_package(
                 download_files,
                 output_stem,
-                quality_gates={
-                    "pipeline_status_pass": result.status.value == "PASS",
-                    "independent_validator_pass": validator_stage_pass,
-                    "source_content_confirmed": validator_report.get("source_content_confirmed") is True,
-                },
+                quality_gates=package_gates,
                 blockers=package_blockers,
             )
             process_log.append(
