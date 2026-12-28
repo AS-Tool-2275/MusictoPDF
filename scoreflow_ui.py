@@ -833,6 +833,8 @@ elif run and uploaded:
                                 st.write("**Source Metadata / Credits OCR**")
                                 st.json({
                                     "status": source_metadata_report.get("status"),
+                                    "metadata_fields_status": source_metadata_report.get("metadata_fields_status"),
+                                    "header_ocr_evidence_available": source_metadata_report.get("header_ocr_evidence_available"),
                                     "title": source_metadata_report.get("title"),
                                     "composer": source_metadata_report.get("composer"),
                                     "source_url": source_metadata_report.get("source_url"),
