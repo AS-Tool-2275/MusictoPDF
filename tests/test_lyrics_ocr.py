@@ -789,6 +789,34 @@ class LyricsOcrTests(unittest.TestCase):
 
             self.assertEqual(report["status"], "PASS")
             self.assertEqual(report["lyric_words_inserted"], 8)
+            mapping_index = report["mapping_index"]
+            self.assertEqual(mapping_index["kind"], "note_to_lyric")
+            self.assertEqual(mapping_index["address"], "part_id/measure_index/note_index")
+            self.assertEqual(mapping_index["mapping_count"], 8)
+            self.assertEqual(
+                [item["note_index"] for item in mapping_index["mappings"]],
+                [1, 2, 3, 4, 1, 2, 3, 4],
+            )
+            self.assertEqual(
+                [item["measure_index"] for item in mapping_index["mappings"]],
+                [0] * 8,
+            )
+            self.assertEqual(
+                [item["part_id"] for item in mapping_index["mappings"]],
+                ["P1"] * 8,
+            )
+            self.assertEqual(
+                [item["text"] for item in mapping_index["mappings"]],
+                ["Ngài", "đến", "bên", "tôi", "Chúa", "ơi", "Chúa", "đưa"],
+            )
+            self.assertEqual(
+                [item["lyric_number"] for item in mapping_index["mappings"]],
+                [1, 1, 1, 1, 4, 4, 4, 4],
+            )
+            self.assertTrue(all(item["voice"] == "1" and item["staff"] == "1"
+                                for item in mapping_index["mappings"]))
+            self.assertTrue(all(item["note_index"] is not None
+                                for item in mapping_index["mappings"]))
             output_root = etree.parse(str(output_path)).getroot()
             lyrics = output_root.xpath("//*[local-name()='lyric']")
             by_verse = {}
