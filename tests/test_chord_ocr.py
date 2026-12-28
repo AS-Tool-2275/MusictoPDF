@@ -2,7 +2,11 @@ import unittest
 
 from lxml import etree
 
-from chord_ocr import add_harmony_to_measure, parse_chord_symbol, _measure_for_x, normalize_harmony_for_unicode_display, normalize_musicxml_chord_display
+from chord_ocr import (
+    add_harmony_to_measure, parse_chord_symbol, _measure_for_x,
+    normalize_harmony_for_unicode_display, normalize_musicxml_chord_display,
+    _chord_mapping_address,
+)
 
 
 class ChordOcrTests(unittest.TestCase):
@@ -129,6 +133,30 @@ class ChordOcrTests(unittest.TestCase):
         index, distance = _measure_for_x(0.99, [0, 1, 2], regions)
         self.assertIsNone(index)
         self.assertGreater(distance, 0.025)
+
+
+    def test_chord_mapping_address_uses_musicxml_measure_event_order(self):
+        part = etree.fromstring(
+            b"""<part id="P2"><measure number="12">
+              <!-- comment is a retained non-musical node -->
+              <attributes><divisions>4</divisions></attributes>
+              <direction><direction-type><words>Am</words></direction-type></direction>
+              <harmony><root><root-step>A</root-step></root><kind text="Am">minor</kind></harmony>
+              <note><pitch><step>A</step><octave>3</octave></pitch><duration>4</duration></note>
+            </measure></part>"""
+        )
+        measure = part.xpath("./measure")[0]
+        harmony = measure.xpath("./harmony")[0]
+        address = _chord_mapping_address(part, measure, harmony, 11, staff=1)
+        self.assertEqual(address, {
+            "part_id": "P2",
+            "measure": "12",
+            "measure_index": 11,
+            "event_index": 3,
+            "staff": 1,
+            "address": "P2:11:3",
+            "mapping_level": "measure",
+        })
 
 
 if __name__ == "__main__":
