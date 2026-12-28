@@ -538,6 +538,168 @@ def _raw_musicxml_tree_signature(path: str | Path) -> tuple[Any, ...]:
     return visit(root)
 
 
+
+def _music_model_note_anchor_signature(path: str | Path) -> tuple[Any, ...]:
+    """Index every note/rest by stable score position and typed musical semantics.
+
+    Lyrics and harmony/direction annotations are deliberately excluded because
+    dedicated OCR/mapping stages are allowed to add or normalize them. Note,
+    rest, pitch, duration, voice/staff and notation semantics remain protected.
+    """
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+
+    def notation_item(item: Any) -> tuple[Any, ...]:
+        return (
+            item.kind,
+            item.attributes,
+            item.text,
+            tuple(notation_item(child) for child in item.children),
+        )
+
+    def note_signature(note: Any) -> tuple[Any, ...]:
+        pitch = None if note.pitch is None else (
+            note.pitch.step,
+            note.pitch.alter if note.pitch.alter is not None else "0",
+            note.pitch.octave,
+        )
+        unpitched = None if note.unpitched is None else (
+            note.unpitched.display_step, note.unpitched.display_octave,
+        )
+        rest = None if note.rest_data is None else (
+            note.rest_data.measure, note.rest_data.display_step,
+            note.rest_data.display_octave, note.rest_data.attributes,
+        )
+        accidental = None if note.accidental is None else (
+            note.accidental.value, note.accidental.attributes,
+        )
+        modification = None if note.time_modification is None else (
+            note.time_modification.actual_notes,
+            note.time_modification.normal_notes,
+            note.time_modification.normal_type,
+            note.time_modification.normal_dots,
+        )
+        notehead = None if note.notehead is None else (
+            note.notehead.value, note.notehead.attributes,
+        )
+        grace = None if note.grace_data is None else (
+            note.grace_data.slash, note.grace_data.make_time,
+            note.grace_data.steal_time_previous,
+            note.grace_data.steal_time_following,
+            note.grace_data.attributes,
+        )
+        ties = tuple((tie.tie_type, tie.time_only) for tie in note.tie_details)
+        notation_groups = tuple(
+            (group.attributes, tuple(notation_item(item) for item in group.elements))
+            for group in note.notation_groups
+        )
+        return (
+            pitch, unpitched, note.is_rest, rest, note.duration,
+            note.voice or "1", note.staff or "1", note.note_type, note.dots,
+            note.chord_member, note.grace, note.cue, note.stem, note.beams,
+            note.ties, ties, accidental, modification, notation_groups,
+            notehead, note.instrument_ids, note.attack, note.release,
+            note.time_only, grace, note.dynamics, note.end_dynamics,
+            note.pizzicato,
+        )
+
+    result = []
+    for part in score.parts:
+        measures = []
+        for measure in part.measures:
+            notes = []
+            note_index = 0
+            for event in measure.events:
+                if event.kind != "note" or event.note is None:
+                    continue
+                notes.append((note_index, note_signature(event.note)))
+                note_index += 1
+            measures.append((measure.number, measure.implicit, tuple(notes)))
+        result.append((part.part_id, tuple(measures)))
+    return tuple(result)
+
+
+def _music_model_note_anchor_guard(
+    stage: str, source_path: str | Path, candidate_path: str | Path,
+) -> dict[str, Any]:
+    """Fail closed when a mapping/layout stage changes protected note semantics."""
+    try:
+        before = _music_model_note_anchor_signature(source_path)
+        after = _music_model_note_anchor_signature(candidate_path)
+    except Exception as exc:
+        return {
+            "engine": "ScoreFlow Typed Music Model Note Anchor Guard",
+            "status": "FAIL",
+            "stage": stage,
+            "code": "SEMANTIC_NOTE_ANCHOR_PARSE_ERROR",
+            "error": f"{type(exc).__name__}: {exc}",
+            "music_content_modified": None,
+        }
+
+    before_map = {
+        (part_id, measure_number, note_index): signature
+        for part_id, measures in before
+        for measure_number, _, notes in measures
+        for note_index, signature in notes
+    }
+    after_map = {
+        (part_id, measure_number, note_index): signature
+        for part_id, measures in after
+        for measure_number, _, notes in measures
+        for note_index, signature in notes
+    }
+    all_keys = sorted(set(before_map) | set(after_map))
+    first_difference = next(
+        (key for key in all_keys if before_map.get(key) != after_map.get(key)),
+        None,
+    )
+    changed = before != after
+    return {
+        "engine": "ScoreFlow Typed Music Model Note Anchor Guard",
+        "status": "FAIL" if changed else "PASS",
+        "stage": stage,
+        "source_note_count": len(before_map),
+        "candidate_note_count": len(after_map),
+        "measure_structure_preserved": tuple(
+            (pid, tuple((mno, implicit) for mno, implicit, _ in measures))
+            for pid, measures in before
+        ) == tuple(
+            (pid, tuple((mno, implicit) for mno, implicit, _ in measures))
+            for pid, measures in after
+        ),
+        "note_order_and_semantics_preserved": not changed,
+        "first_difference": (
+            {"part": first_difference[0], "measure": first_difference[1],
+             "note_index": first_difference[2]}
+            if first_difference is not None else None
+        ),
+        "protected_fields": [
+            "pitch and pitch alteration", "unpitched/rest identity and measure-rest",
+            "duration/type/dots", "voice/staff and note/chord order",
+            "accidental glyph/attributes", "tie/tied/slur/tuplet notation",
+            "beams, grace-note timing and notehead style",
+            "instrument and playback attributes",
+        ],
+        "allowed_stage_changes": [
+            "lyric OCR and normalization", "harmony/chord insertion and typography",
+            "direction words/tempo/dynamics annotations",
+            "layout coordinates outside protected note semantics",
+        ],
+        "music_content_modified": changed,
+    }
+
+
+def _attach_note_anchor_guard(
+    report: Any, stage: str, source_path: str | Path, candidate_path: str | Path,
+) -> tuple[dict[str, Any], str]:
+    payload = dict(report) if isinstance(report, Mapping) else {"stage_result": report}
+    guard = _music_model_note_anchor_guard(stage, source_path, candidate_path)
+    payload["music_model_note_anchor_guard"] = guard
+    status = "FAIL" if guard["status"] != "PASS" else _status(report)
+    return payload, status
+
+
 def _music_model_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
     """Read pitched events through the typed model in the same stable order as XML."""
     from scoreflow_music_model import parse_musicxml
