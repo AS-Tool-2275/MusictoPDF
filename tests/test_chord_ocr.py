@@ -5,7 +5,7 @@ from lxml import etree
 from chord_ocr import (
     add_harmony_to_measure, parse_chord_symbol, _measure_for_x,
     normalize_harmony_for_unicode_display, normalize_musicxml_chord_display,
-    _chord_mapping_address,
+    _chord_mapping_address, _typed_harmony_index, _validate_chord_mapping_index,
 )
 
 
@@ -157,6 +157,56 @@ class ChordOcrTests(unittest.TestCase):
             "address": "P2:11:3",
             "mapping_level": "measure",
         })
+
+
+    def test_typed_music_model_validates_chord_mapping_semantics_and_address(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="7">
+              <!-- retained comment -->
+              <attributes><divisions>4</divisions></attributes>
+              <direction><direction-type><words>Bb/F</words></direction-type></direction>
+              <harmony placement="above" print-object="no">
+                <root><root-step>B</root-step><root-alter>-1</root-alter></root>
+                <kind text="Bb/F">major</kind>
+                <bass><bass-step>F</bass-step></bass>
+              </harmony>
+              <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch>
+                <duration>4</duration></note>
+            </measure></part></score-partwise>"""
+        )
+        typed = _typed_harmony_index(root)
+        self.assertEqual(len(typed), 1)
+        self.assertEqual(typed[("P1", 0, 3)].root_step, "B")
+        mapping = {
+            "part_id": "P1", "measure_index": 0, "event_index": 3,
+            "root_step": "B", "root_alter": -1, "quality": "major",
+            "bass_step": "F", "bass_alter": 0, "symbol": "Bb/F",
+        }
+        self.assertEqual(_validate_chord_mapping_index(root, [mapping]), [])
+        mapping["root_step"] = "C"
+        issues = _validate_chord_mapping_index(root, [mapping])
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(
+            issues[0]["code"], "CHORD_MAPPING_TYPED_HARMONY_MISMATCH"
+        )
+        self.assertEqual(issues[0]["event_index"], 3)
+
+    def test_typed_harmony_index_keeps_measure_order_and_event_order(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P2">
+              <measure number="4"><note><rest/><duration>4</duration></note></measure>
+              <measure number="9">
+                <!-- comment counts as ordered XML event -->
+                <attributes><divisions>4</divisions></attributes>
+                <harmony><root><root-step>A</root-step></root>
+                  <kind text="Am">minor</kind></harmony>
+                <note><pitch><step>A</step><octave>3</octave></pitch><duration>4</duration></note>
+              </measure>
+            </part></score-partwise>"""
+        )
+        typed = _typed_harmony_index(root)
+        self.assertIn(("P2", 1, 2), typed)
+        self.assertNotIn(("P2", 1, 1), typed)
 
 
 if __name__ == "__main__":
