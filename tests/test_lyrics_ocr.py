@@ -870,5 +870,32 @@ class LyricsOcrTests(unittest.TestCase):
         })
 
 
+    def test_typed_music_model_note_mismatch_fails_closed_before_lyric_alignment(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+                <voice>1</voice><staff>1</staff></note>
+            </measure></part></score-partwise>"""
+        )
+        part = root.xpath("./part")[0]
+        typed_index = _build_typed_note_index(root)
+        raw_note = part.xpath("./measure/note")[0]
+        raw_note.xpath("./pitch/step")[0].text = "D"
+        with self.assertRaisesRegex(ValueError, "Typed Music Model/XML note mismatch"):
+            _resolve_lyric_track_for_system(
+                [part],
+                {
+                    "measures": [{"left": 0.1, "right": 0.9}],
+                    "notes": [{
+                        "measureIndex": 0, "staffIndex": 0,
+                        "positionInMeasure": 0.2,
+                        "clefBottomDiatonic": 28, "staffStep": 0,
+                    }],
+                },
+                0, 1, {"measure_indices": [0]},
+                typed_note_index=typed_index,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
