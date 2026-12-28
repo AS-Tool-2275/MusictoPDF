@@ -698,5 +698,5 @@ def inspect_pdf_layout(
         "staffless_pages": staffless_pages,
         "page_details": pages,
         "lyric_inventory_supplied": lyric_tokens is not None,
-        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; page size checked against expected physical dimensions; multi-system vertical occupancy measured; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, and page overflow at {dpi} DPI.",
+        "method": f"Actual PDF rasterized at {dpi} DPI for staff-system detection; page size checked against expected physical dimensions; multi-system vertical occupancy measured; PyMuPDF text boxes checked for lyric-only staff clearance and lyric word gaps, all-text overlap, page overflow, and lyric/chord safe-edge margins at {dpi} DPI.",
     }
