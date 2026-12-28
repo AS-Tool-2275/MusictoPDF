@@ -417,49 +417,42 @@ def _text_geometry(
                 })
 
     lyric_chord_clearance_issues = []
-    if chord_inventory and staff_systems and len(staff_systems) > 1:
-        ordered_staff = sorted(staff_systems, key=lambda item: float(item.get("top_px", 0)))
-        for previous_staff, next_staff in zip(ordered_staff, ordered_staff[1:]):
-            previous_bottom = float(previous_staff.get("bottom_px", 0)) / scale
-            next_top = float(next_staff.get("top_px", 0)) / scale
-            previous_right = float(previous_staff.get("right_ratio", 1.0)) * page_rect.width
-            previous_left = float(previous_staff.get("left_ratio", 0.0)) * page_rect.width
-            next_right = float(next_staff.get("right_ratio", 1.0)) * page_rect.width
-            next_left = float(next_staff.get("left_ratio", 0.0)) * page_rect.width
-            lyrics_between = [
-                word for word in normalized
-                if word["is_lyric"]
-                and word["bbox"][1] >= previous_bottom
-                and word["bbox"][1] < next_top
-                and word["bbox"][2] > previous_left
-                and word["bbox"][0] < previous_right
-            ]
-            chords_above_next = [
-                word for word in normalized
-                if word["is_chord"]
-                and word["bbox"][3] <= next_top + 8.0
-                and word["bbox"][3] >= next_top - 48.0
-                and word["bbox"][2] > next_left
-                and word["bbox"][0] < next_right
-            ]
-            for lyric in lyrics_between:
-                for chord in chords_above_next:
-                    overlap_x = min(lyric["bbox"][2], chord["bbox"][2]) - max(lyric["bbox"][0], chord["bbox"][0])
-                    if overlap_x <= 0.8:
-                        continue
-                    vertical_gap = chord["bbox"][1] - lyric["bbox"][3]
-                    if vertical_gap < MIN_LYRIC_CHORD_GAP_PT:
-                        lyric_chord_clearance_issues.append({
-                            "previous_staff_bottom_pt": round(previous_bottom, 2),
-                            "next_staff_top_pt": round(next_top, 2),
-                            "lyric": lyric["text"],
-                            "chord": chord["text"],
-                            "vertical_gap_pt": round(vertical_gap, 2),
-                            "required_gap_pt": MIN_LYRIC_CHORD_GAP_PT,
-                            "overlap_x_pt": round(overlap_x, 2),
-                            "lyric_bbox": lyric["bbox"],
-                            "chord_bbox": chord["bbox"],
-                        })
+    if chord_inventory:
+        # Compare every lyric/chord pair on the page, not only text between
+        # adjacent systems. Chord labels can collide with lyrics in the same
+        # system when note spacing is insufficient, as well as across a
+        # system boundary. Bounding-box overlap is represented as a negative
+        # vertical gap; separate boxes must retain the physical 14 pt gap.
+        lyric_words = [word for word in normalized if word["is_lyric"]]
+        chord_words = [word for word in normalized if word["is_chord"]]
+        for lyric in lyric_words:
+            for chord in chord_words:
+                if lyric is chord or lyric["bbox"] == chord["bbox"]:
+                    continue
+                overlap_x = min(lyric["bbox"][2], chord["bbox"][2]) - max(lyric["bbox"][0], chord["bbox"][0])
+                if overlap_x <= 0.8:
+                    continue
+                lyric_top, lyric_bottom = lyric["bbox"][1], lyric["bbox"][3]
+                chord_top, chord_bottom = chord["bbox"][1], chord["bbox"][3]
+                overlap_y = min(lyric_bottom, chord_bottom) - max(lyric_top, chord_top)
+                if overlap_y > 0.0:
+                    vertical_gap = -overlap_y
+                elif lyric_bottom <= chord_top:
+                    vertical_gap = chord_top - lyric_bottom
+                else:
+                    vertical_gap = lyric_top - chord_bottom
+                if vertical_gap < MIN_LYRIC_CHORD_GAP_PT:
+                    lyric_chord_clearance_issues.append({
+                        "scope": "same_page",
+                        "lyric": lyric["text"],
+                        "chord": chord["text"],
+                        "vertical_gap_pt": round(vertical_gap, 2),
+                        "required_gap_pt": MIN_LYRIC_CHORD_GAP_PT,
+                        "overlap_x_pt": round(overlap_x, 2),
+                        "overlap_y_pt": round(max(0.0, overlap_y), 2),
+                        "lyric_bbox": lyric["bbox"],
+                        "chord_bbox": chord["bbox"],
+                    })
 
     return {
         "text_word_count": len(normalized),
