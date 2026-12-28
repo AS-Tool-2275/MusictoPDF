@@ -33,7 +33,12 @@ from musicxml_qa import validate_and_repair_musicxml  # noqa: E402
 from source_preprocessor import preprocess_inputs_for_omr  # noqa: E402
 from lyrics_ocr import recover_lyrics_from_source  # noqa: E402
 from chord_ocr import recover_chords_from_source, normalize_musicxml_chord_display  # noqa: E402
-from pdf_visual_qa import TARGET_PAGE_SIZE_MM, inspect_pdf_layout, musicxml_chord_tokens  # noqa: E402
+from pdf_visual_qa import (  # noqa: E402
+    TARGET_PAGE_SIZE_MM,
+    inspect_pdf_layout,
+    musicxml_chord_tokens,
+    musicxml_lyric_word_sequences,
+)
 from source_metadata import extract_source_metadata, apply_source_metadata_to_musicxml  # noqa: E402
 from omr_rest_reconcile import reconcile_unbacked_omr_rests  # noqa: E402
 from scoreflow_layout_controller import apply_unified_score_layout  # noqa: E402
@@ -1501,11 +1506,13 @@ elif run and uploaded:
                                 # inputs. Missing source-system inventory suppresses only
                                 # the comparison, never text/page geometry QA.
                                 lyric_inventory = _musicxml_lyric_texts(source_for_render)
+                                lyric_word_sequences = musicxml_lyric_word_sequences(source_for_render)
                                 pdf_visual_report = inspect_pdf_layout(
                                     out_pdf,
                                     expected_system_count=expected_system_count,
                                     expected_systems_per_page=expected_distribution,
                                     lyric_tokens=lyric_inventory,
+                                    lyric_word_sequences=lyric_word_sequences,
                                     chord_tokens=musicxml_chord_tokens(source_for_render),
                                     expected_page_size_mm=TARGET_PAGE_SIZE_MM,
                                 )
