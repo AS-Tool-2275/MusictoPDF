@@ -1177,11 +1177,13 @@ class DirectVerovioTests(unittest.TestCase):
                 page_height_mm=228.6,
                 margin_mm=6.35,
                 systems_per_page=4,
+                fixed_system_starts_1based=[1, 3],
                 target_system_count=2,
                 lyric_font_size_pt=16.0,
             )
             self.assertEqual(layout["status"], "PASS", layout)
             self.assertEqual(layout["system_count"], 2, layout)
+            self.assertEqual(layout["system_starts_1based"], [1, 3], layout)
             self.assertEqual(
                 [item["lyric_verse_rows"] for item in layout["system_distance_mm_by_system"]],
                 [3, 1],
