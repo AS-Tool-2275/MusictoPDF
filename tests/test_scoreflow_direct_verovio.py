@@ -1215,6 +1215,8 @@ class DirectVerovioTests(unittest.TestCase):
             self.assertEqual(layout["status"], "PASS", layout)
             self.assertEqual(layout["system_count"], 2, layout)
             self.assertEqual(layout["system_starts_1based"], [1, 7], layout)
+            self.assertEqual(layout["systems_per_page_actual"], [2], layout)
+            self.assertEqual(layout["page_break_before_systems_1based"], [], layout)
             self.assertEqual(
                 [item["lyric_verse_rows"] for item in layout["system_distance_mm_by_system"]],
                 [3, 1],
