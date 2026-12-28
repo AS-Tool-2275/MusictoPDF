@@ -57,6 +57,15 @@ class NotationElement:
 
 
 @dataclass(frozen=True)
+class TieData:
+    """Playback tie, distinct from the notated <tied> element."""
+
+    tie_type: str
+    time_only: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
 class LyricSyllable:
     text: str
     syllabic: str | None = None
@@ -65,6 +74,7 @@ class LyricSyllable:
     source_xml: str = ""
     extend_type: str | None = None
     extend_attributes: tuple[tuple[str, str], ...] = ()
+    time_only: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +102,7 @@ class NoteData:
     attack: str | None = None
     release: str | None = None
     time_only: str | None = None
+    tie_details: tuple[TieData, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -241,15 +252,22 @@ def _note_data(element: etree._Element) -> NoteData:
             source_xml=_xml(lyric),
             extend_type=extender.get("type") if extender is not None else None,
             extend_attributes=_attribute_items(extender) if extender is not None else (),
+            time_only=lyric.get("time-only"),
         ))
 
     beams = tuple(
         (child.get("number", "1"), _value(child) or "")
         for child in element if _tag(child) == "beam"
     )
-    ties = tuple(
-        child.get("type", "")
-        for child in element if _tag(child) == "tie"
+    tie_nodes = [child for child in element if _tag(child) == "tie"]
+    ties = tuple(child.get("type", "") for child in tie_nodes)
+    tie_details = tuple(
+        TieData(
+            tie_type=child.get("type", ""),
+            time_only=child.get("time-only"),
+            source_xml=_xml(child),
+        )
+        for child in tie_nodes
     )
     unpitched_node = _first(element, "unpitched")
     unpitched = None
@@ -315,6 +333,7 @@ def _note_data(element: etree._Element) -> NoteData:
         attack=element.get("attack"),
         release=element.get("release"),
         time_only=element.get("time-only"),
+        tie_details=tie_details,
     )
 
 
