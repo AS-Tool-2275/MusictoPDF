@@ -137,6 +137,9 @@ class UnifiedLayoutControllerTests(unittest.TestCase):
                 [20],
             )
             self.assertEqual(report["system_starts_1based"], source_starts)
+            self.assertEqual(report["page_break_before_systems_1based"], [20])
+            self.assertEqual(report["systems_per_page_actual"][0], 2)
+            self.assertGreaterEqual(len(report["systems_per_page_actual"]), 2)
             self.assertEqual(
                 [item["lyric_verse_rows"] for item in report["system_distance_mm_by_system"]],
                 [3, 3, 3, 3, 1, 1, 1, 1],
