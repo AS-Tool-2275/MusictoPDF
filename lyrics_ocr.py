@@ -43,17 +43,28 @@ def _text(node: etree._Element | None) -> str:
     return (node.text or "").strip() if node is not None else ""
 
 
-def _pitch_index(note: etree._Element) -> int | None:
-    pitch = _child(note, "pitch")
-    if pitch is None:
-        return None
-    step = _text(_child(pitch, "step")).upper()
-    octave = _text(_child(pitch, "octave"))
+def _pitch_index(
+    note: etree._Element,
+    typed_note: Any | None = None,
+) -> int | None:
+    """Return the diatonic pitch index, preferring the typed Music Model value."""
+    if typed_note is not None:
+        pitch_data = getattr(typed_note, "pitch", None)
+        if pitch_data is None:
+            return None
+        step = str(pitch_data.step).upper()
+        octave = pitch_data.octave
+    else:
+        pitch = _child(note, "pitch")
+        if pitch is None:
+            return None
+        step = _text(_child(pitch, "step")).upper()
+        octave = _text(_child(pitch, "octave"))
     if step not in _STEP:
         return None
     try:
         return int(octave) * 7 + _STEP[step]
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 
@@ -512,11 +523,147 @@ def _lyric_lanes_for_systems(
     return lanes
 
 
-def _note_track_key(note: etree._Element) -> tuple[str, str]:
-    """Return the MusicXML staff/voice lane for a note (implicit values are 1)."""
+
+
+def _validate_typed_note_matches_xml(
+    note: etree._Element,
+    typed_note: Any,
+    *,
+    part_id: str,
+    measure_index: int,
+    note_index: int,
+) -> None:
+    """Fail closed if typed note fields are stale or differ from the XML node."""
+    pitch_node = _child(note, "pitch")
+    typed_pitch = getattr(typed_note, "pitch", None)
+    raw_pitch = None if pitch_node is None else (
+        _text(_child(pitch_node, "step")).upper(),
+        _text(_child(pitch_node, "alter")) or "0",
+        _text(_child(pitch_node, "octave")),
+    )
+    model_pitch = None if typed_pitch is None else (
+        str(typed_pitch.step).upper(),
+        str(typed_pitch.alter) if typed_pitch.alter is not None else "0",
+        str(typed_pitch.octave),
+    )
+    raw_duration = _text(_child(note, "duration"))
+    model_duration = str(getattr(typed_note, "duration", None) or "")
+    raw_track = _note_track_key(note)
+    model_track = _note_track_key(note, typed_note)
+    raw_is_rest = _child(note, "rest") is not None
+    model_is_rest = bool(getattr(typed_note, "is_rest", False))
+    if (
+        raw_pitch != model_pitch
+        or raw_duration != model_duration
+        or raw_track != model_track
+        or raw_is_rest != model_is_rest
+    ):
+        raise ValueError(
+            "Typed Music Model/XML note mismatch at "
+            f"{part_id}/{measure_index}/{note_index}: "
+            f"pitch={raw_pitch!r}/{model_pitch!r}, "
+            f"duration={raw_duration!r}/{model_duration!r}, "
+            f"track={raw_track!r}/{model_track!r}, "
+            f"rest={raw_is_rest!r}/{model_is_rest!r}."
+        )
+
+def _note_track_key(
+    note: etree._Element,
+    typed_note: Any | None = None,
+) -> tuple[str, str]:
+    """Return the staff/voice lane, preferring typed Music Model note fields."""
+    if typed_note is not None:
+        return (
+            str(getattr(typed_note, "staff", None) or "1"),
+            str(getattr(typed_note, "voice", None) or "1"),
+        )
     staff = _text(_child(note, "staff")) or "1"
     voice = _text(_child(note, "voice")) or "1"
     return staff, voice
+
+
+
+
+def _build_typed_note_index(root: etree._Element) -> dict[tuple[str, int, int], Any]:
+    """Index typed Music Model notes by part/measure/note order for OCR matching."""
+    from scoreflow_music_model import parse_musicxml
+
+    source = etree.tostring(root, encoding="UTF-8", xml_declaration=True)
+    score = parse_musicxml(source)
+    index: dict[tuple[str, int, int], Any] = {}
+    for part in score.parts:
+        for measure_index, measure in enumerate(part.measures):
+            note_index = 0
+            for event in measure.events:
+                if event.kind != "note":
+                    continue
+                note_index += 1
+                if event.note is None:
+                    raise ValueError(
+                        f"Typed Music Model note missing at {part.part_id}/"
+                        f"{measure.number}/{note_index}."
+                    )
+                key = (part.part_id, measure_index, note_index)
+                if key in index:
+                    raise ValueError(f"Duplicate typed Music Model note address: {key}")
+                index[key] = event.note
+    return index
+
+
+def _ensure_lyric_anchor_address(
+    anchor: dict[str, Any],
+    *,
+    part: etree._Element | None,
+    eligible_part_index: int | None,
+) -> dict[str, Any]:
+    """Complete a note anchor with the stable MusicXML note address."""
+    note = anchor.get("note")
+    if note is None:
+        raise ValueError("A lyric anchor is missing its MusicXML note element.")
+    measure_node = note.getparent()
+    if measure_node is None or _local(measure_node) != "measure":
+        raise ValueError("A lyric anchor note is not a direct child of a measure.")
+
+    measure_number = str(measure_node.get("number", anchor.get("measure", "")))
+    measure_index = anchor.get("measure_index")
+    if measure_index is None and part is not None:
+        measure_index = next(
+            (
+                index for index, candidate in enumerate(
+                    node for node in part if _local(node) == "measure"
+                )
+                if candidate is measure_node
+            ),
+            None,
+        )
+    note_index = anchor.get("note_index")
+    if note_index is None:
+        note_index = next(
+            (
+                index for index, node in enumerate(
+                    (child for child in measure_node if _local(child) == "note"), 1
+                )
+                if node is note
+            ),
+            None,
+        )
+    staff, voice = _note_track_key(note)
+    pitch_node = _child(note, "pitch")
+    pitch = None if pitch_node is None else {
+        "step": _text(_child(pitch_node, "step")),
+        "alter": _text(_child(pitch_node, "alter")) or "0",
+        "octave": _text(_child(pitch_node, "octave")),
+    }
+    anchor.setdefault("part_id", part.get("id") if part is not None else None)
+    anchor.setdefault("eligible_part_index", eligible_part_index)
+    anchor.setdefault("measure_index", measure_index)
+    anchor.setdefault("measure_number", measure_number)
+    anchor.setdefault("note_index", note_index)
+    anchor.setdefault("voice", voice)
+    anchor.setdefault("staff", staff)
+    anchor.setdefault("pitch", pitch)
+    anchor.setdefault("duration", _text(_child(note, "duration")))
+    return anchor
 
 
 def _match_notes(
@@ -526,6 +673,8 @@ def _match_notes(
     *,
     track_key: tuple[str, str] | None = None,
     staff_index: int | None = None,
+    part_id: str | None = None,
+    typed_note_index: dict[tuple[str, int, int], Any] | None = None,
 ) -> tuple[dict[int, list[dict[str, Any]]], list[dict[str, Any]]]:
     """Match one MusicXML staff/voice lane to the OMR note sequence.
 
@@ -550,12 +699,29 @@ def _match_notes(
         global_index = offset + local_index
         if global_index >= len(measures):
             continue
-        xml_notes = [
-            node for node in measures[global_index]
-            if _local(node) == "note"
-            and _child(node, "pitch") is not None
-            and (track_key is None or _note_track_key(node) == track_key)
+        all_measure_notes = [
+            node for node in measures[global_index] if _local(node) == "note"
         ]
+        note_indices = {node: index for index, node in enumerate(all_measure_notes, 1)}
+        typed_by_note: dict[etree._Element, Any] = {}
+        xml_notes = []
+        for node in all_measure_notes:
+            if _child(node, "pitch") is None:
+                continue
+            typed_note = None
+            if typed_note_index is not None:
+                if not part_id:
+                    raise ValueError("A part ID is required when typed note indexing is enabled.")
+                typed_note = typed_note_index.get((part_id, global_index, note_indices[node]))
+                if typed_note is None:
+                    raise ValueError(
+                        "Typed Music Model note missing during OMR alignment: "
+                        f"{part_id}/{global_index}/{note_indices[node]}."
+                    )
+                typed_by_note[node] = typed_note
+            note_track = _note_track_key(node, typed_note)
+            if track_key is None or note_track == track_key:
+                xml_notes.append(node)
         omr_notes = sorted(
             by_measure.get(local_index, []),
             key=lambda item: float(item.get("positionInMeasure", 0)),
@@ -568,7 +734,7 @@ def _match_notes(
 
         def pitch_delta(omr_note: dict[str, Any], xml_note: etree._Element) -> int | None:
             expected = int(omr_note.get("clefBottomDiatonic", 0)) + int(omr_note.get("staffStep", 0))
-            actual = _pitch_index(xml_note)
+            actual = _pitch_index(xml_note, typed_by_note.get(xml_note))
             return abs(expected - actual) if actual is not None else None
 
         # Preserve the OMR's source order when every paired pitch agrees.
@@ -627,10 +793,21 @@ def _match_notes(
                 _local(child) == "tie" and child.get("type") == "stop"
                 for child in xml_note
             )
+            pitch_node = _child(xml_note, "pitch")
+            pitch_address = {
+                "step": _text(_child(pitch_node, "step")),
+                "alter": _text(_child(pitch_node, "alter")) or "0",
+                "octave": _text(_child(pitch_node, "octave")),
+            } if pitch_node is not None else None
             mapped.append({
                 "x": x,
                 "note": xml_note,
                 "measure": global_index + 1,
+                "note_index": note_indices.get(xml_note),
+                "voice": _text(_child(xml_note, "voice")) or "1",
+                "staff": _text(_child(xml_note, "staff")) or "1",
+                "pitch": pitch_address,
+                "duration": _text(_child(xml_note, "duration")),
                 "tie_continuation": tie,
                 "pitch_error_steps": delta,
             })
@@ -652,6 +829,8 @@ def _resolve_lyric_track_for_system(
     offset: int,
     total_measure_count: int,
     system: dict[str, Any],
+    *,
+    typed_note_index: dict[tuple[str, int, int], Any] | None = None,
 ) -> dict[str, Any]:
     """Select the source melody lane using OMR pitch sequence evidence.
 
@@ -671,11 +850,32 @@ def _resolve_lyric_track_for_system(
         ]
         if len(candidate_measures) != total_measure_count:
             continue
-        tracks = {
-            _note_track_key(note)
-            for note in candidate_part.iter()
-            if _local(note) == "note" and _child(note, "pitch") is not None
-        }
+        tracks = set()
+        for measure_index, candidate_measure in enumerate(candidate_measures):
+            note_index = 0
+            for note in candidate_measure:
+                if _local(note) != "note":
+                    continue
+                note_index += 1
+                if _child(note, "pitch") is None:
+                    continue
+                typed_note = (
+                    typed_note_index.get((candidate_part.get("id"), measure_index, note_index))
+                    if typed_note_index is not None else None
+                )
+                if typed_note_index is not None and typed_note is None:
+                    raise ValueError(
+                        "Typed Music Model note missing while selecting melody track: "
+                        f"{candidate_part.get('id')}/{measure_index}/{note_index}."
+                    )
+                if typed_note is not None:
+                    _validate_typed_note_matches_xml(
+                        note, typed_note,
+                        part_id=str(candidate_part.get("id")),
+                        measure_index=measure_index,
+                        note_index=note_index,
+                    )
+                tracks.add(_note_track_key(note, typed_note))
         for track_key in sorted(tracks):
             candidate_tracks.append((part_index, candidate_part, candidate_measures, track_key))
 
@@ -716,6 +916,8 @@ def _resolve_lyric_track_for_system(
             candidate_measures,
             track_key=track_key,
             staff_index=target_staff_index,
+            part_id=candidate_part.get("id"),
+            typed_note_index=typed_note_index,
         )
         scoped_measures = {
             offset + local_index for local_index in scope
@@ -807,6 +1009,11 @@ def _resolve_lyric_track_for_system(
         for anchor in anchors:
             anchor["part"] = best["part"]
             anchor["part_id"] = best["part"].get("id")
+            anchor["eligible_part_index"] = best["part_index"]
+            anchor["measure_index"] = global_index
+            anchor["measure_number"] = str(
+                best["measures"][global_index].get("number", global_index + 1)
+            )
             anchor["track_key"] = list(best["track_key"])
         selected_anchors[global_index] = anchors
 
@@ -1270,6 +1477,16 @@ def recover_lyrics_from_source(
         return {"engine": "ScoreFlow Lyrics OCR", "status": "REVIEW", "error": "source_omr_page_count_mismatch", "lyrics_inserted": 0}
     tree = etree.parse(str(musicxml_path), etree.XMLParser(resolve_entities=False, no_network=True))
     root = tree.getroot()
+    try:
+        typed_note_index = _build_typed_note_index(root)
+    except Exception as exc:
+        return {
+            "engine": "ScoreFlow Vietnamese Lyrics OCR",
+            "status": "REVIEW",
+            "error": "typed_music_model_index_unavailable",
+            "detail": f"{type(exc).__name__}: {exc}",
+            "lyrics_inserted": 0,
+        }
     title, composer = _source_metadata(sources)
     _add_identification(root, title, composer)
     parts = [node for node in root if _local(node) == "part"]
@@ -1295,6 +1512,7 @@ def recover_lyrics_from_source(
 
     selected_tracks: list[tuple[etree._Element, tuple[str, str], set[int]]] = []
     insertions, unresolved, page_reports = [], [], []
+    mapping_records: list[dict[str, Any]] = []
     section_measures: dict[int, set[int]] = defaultdict(set)
     extenders = 0
     offset = 0
@@ -1329,6 +1547,7 @@ def recover_lyrics_from_source(
                 offset,
                 total_regions,
                 system,
+                typed_note_index=typed_note_index,
             )
             page_alignment_issues.extend(track_resolution.get("issues", []))
             lane = lyric_lanes[system_index] if system_index < len(lyric_lanes) else {}
@@ -1433,6 +1652,12 @@ def recover_lyrics_from_source(
                     item for item in track_resolution.get("anchors_by_measure", {}).get(offset + local_index, [])
                     if not item["tie_continuation"]
                 )
+            for anchor in anchors:
+                _ensure_lyric_anchor_address(
+                    anchor,
+                    part=selected_part,
+                    eligible_part_index=selected_part_index,
+                )
             anchors.sort(key=lambda item: item["x"])
             system_result = {
                 "system": system_index + 1,
@@ -1512,6 +1737,7 @@ def recover_lyrics_from_source(
                         ),
                         None,
                     )
+                    inserted_lyric = False
                     if existing_lyric is not None:
                         existing_text = _text(_child(existing_lyric, "text"))
                         if unicodedata.normalize("NFC", existing_text) != unicodedata.normalize("NFC", word["text"]):
@@ -1523,13 +1749,41 @@ def recover_lyrics_from_source(
                             unaligned.append(word["text"])
                             continue
                         total_inserted += 1
+                        inserted_lyric = True
                         insertions.append({
                             "word": word["text"], "verse": verse,
+                            "part_id": anchor.get("part_id"),
+                            "eligible_part_index": anchor.get("eligible_part_index"),
                             "measure": anchor["measure"],
+                            "measure_index": anchor.get("measure_index"),
+                            "note_index": anchor.get("note_index"),
+                            "voice": anchor.get("voice"),
+                            "staff": anchor.get("staff"),
+                            "pitch": anchor.get("pitch"),
+                            "duration": anchor.get("duration"),
                             "distance": round(distance, 5),
                             "confidence": round(word["confidence"], 1),
                         })
                     matches.append(word["text"])
+                    mapping_records.append({
+                        "part_id": anchor.get("part_id"),
+                        "eligible_part_index": anchor.get("eligible_part_index"),
+                        "measure": anchor["measure"],
+                        "measure_index": anchor.get("measure_index"),
+                        "note_index": anchor.get("note_index"),
+                        "voice": anchor.get("voice"),
+                        "staff": anchor.get("staff"),
+                        "pitch": anchor.get("pitch"),
+                        "duration": anchor.get("duration"),
+                        "lyric_number": verse,
+                        "text": word["text"],
+                        "_note": anchor["note"],
+                        "inserted": inserted_lyric,
+                        "distance": round(distance, 5),
+                        "confidence": round(float(word.get("confidence", 0.0)), 1),
+                        "page": page_number,
+                        "system": system_index + 1,
+                    })
                     matched_anchors.append({
                         "anchor_index": anchor_index,
                         "anchor": anchor,
@@ -1597,6 +1851,39 @@ def recover_lyrics_from_source(
         selected_tracks,
         section_measures.keys(),
     )
+    mapping_validation_issues = []
+    for mapping in mapping_records:
+        note_node = mapping.pop("_note")
+        lyric_node = next(
+            (
+                child for child in note_node if _local(child) == "lyric"
+                and (child.get("number") or "1") == str(mapping["lyric_number"])
+                and unicodedata.normalize("NFC", _text(_child(child, "text")))
+                    == unicodedata.normalize("NFC", mapping["text"])
+            ),
+            None,
+        )
+        if lyric_node is None:
+            mapping_validation_issues.append({
+                "code": "LYRIC_MAPPING_TARGET_MISSING_AFTER_INSERTION",
+                "part_id": mapping["part_id"],
+                "measure_index": mapping["measure_index"],
+                "note_index": mapping["note_index"],
+                "lyric_number": mapping["lyric_number"],
+                "text": mapping["text"],
+            })
+            mapping["syllabic"] = None
+            mapping["extend_type"] = None
+            continue
+        mapping["syllabic"] = _text(_child(lyric_node, "syllabic")) or None
+        extender_node = _child(lyric_node, "extend")
+        mapping["extend_type"] = (
+            extender_node.get("type") if extender_node is not None else None
+        )
+        mapping["extend_attributes"] = (
+            {str(key): str(value) for key, value in extender_node.attrib.items()}
+            if extender_node is not None else {}
+        )
     sections = []
     allowed = set()
     for verse, numbers in sorted(section_measures.items()):
@@ -1617,7 +1904,13 @@ def recover_lyrics_from_source(
     tree.write(str(out), encoding="UTF-8", xml_declaration=True, pretty_print=True)
     lyric_text_count = sum(1 for node in root.iter() if _local(node) == "text" and _text(node) and any(_local(parent) == "lyric" for parent in node.getparent().iterancestors()))
     alignment_ratio = total_inserted / max(1, total_detected)
-    status = "PASS" if total_inserted > 0 and not unresolved and page_reports and all(item.get("status") == "PASS" for item in page_reports if item.get("status") != "SKIPPED") else "REVIEW"
+    status = "PASS" if (
+        total_inserted > 0
+        and not unresolved
+        and not mapping_validation_issues
+        and page_reports
+        and all(item.get("status") == "PASS" for item in page_reports if item.get("status") != "SKIPPED")
+    ) else "REVIEW"
     return {
         "engine": "ScoreFlow Vietnamese Lyrics OCR",
         "version": "2.4.0",
@@ -1637,6 +1930,13 @@ def recover_lyrics_from_source(
         "unresolved_words": unresolved,
         "sections": sections,
         "allowed_incomplete_measures": sorted(allowed),
+        "mapping_index": {
+            "kind": "note_to_lyric",
+            "address": "part_id/measure_index/note_index",
+            "mapping_count": len(mapping_records),
+            "mapping_validation_issues": mapping_validation_issues,
+            "mappings": mapping_records,
+        },
         "pages": page_reports,
         "review_required": status != "PASS",
         "alignment_method": "omr_pitch_validated_part_staff_voice_selection_then_monotonic_word_note_geometry",

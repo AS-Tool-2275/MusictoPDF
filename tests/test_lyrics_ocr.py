@@ -25,6 +25,8 @@ from lyrics_ocr import (
     _merge_ocr_candidate_lines,
     _has_unmatched_lyric_between,
     _resolve_lyric_track_for_system,
+    _ensure_lyric_anchor_address,
+    _build_typed_note_index,
     _resolve_lyric_verse,
     _advance_chorus_state_before_row,
     recover_lyrics_from_source,
@@ -267,6 +269,8 @@ class LyricsOcrTests(unittest.TestCase):
             {"measureIndex": 0, "positionInMeasure": x, "clefBottomDiatonic": 28, "staffStep": step, "staffIndex": 0}
             for x, step in zip((0.10, 0.32, 0.58, 0.86), (0, 1, 2, 3))
         ]
+        typed_note_index = _build_typed_note_index(root)
+        self.assertEqual(len(typed_note_index), 8)
         result = _resolve_lyric_track_for_system(
             root.xpath("//*[local-name()='part']"),
             {
@@ -276,11 +280,22 @@ class LyricsOcrTests(unittest.TestCase):
             0,
             1,
             {"measure_indices": [0]},
+            typed_note_index=typed_note_index,
         )
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(result["selected_voice"], "1")
         self.assertEqual(len(result["anchors_by_measure"][0]), 4)
         self.assertEqual(result["candidate_scores"][0]["voice"], "1")
+        anchors = result["anchors_by_measure"][0]
+        self.assertEqual([item["note_index"] for item in anchors], [1, 2, 3, 4])
+        self.assertEqual([item["part_id"] for item in anchors], ["P1"] * 4)
+        self.assertEqual([item["voice"] for item in anchors], ["1"] * 4)
+        self.assertEqual([item["staff"] for item in anchors], ["1"] * 4)
+        self.assertEqual(
+            [item["pitch"]["step"] for item in anchors],
+            ["C", "D", "E", "F"],
+        )
+        self.assertEqual([item["measure_index"] for item in anchors], [0] * 4)
 
     def test_ambiguous_polyphonic_tracks_remain_review(self):
         part = etree.fromstring(
@@ -732,7 +747,8 @@ class LyricsOcrTests(unittest.TestCase):
                 ],
             }
 
-            def resolve_track(parts, score, offset, total_regions, system):
+            def resolve_track(parts, score, offset, total_regions, system, typed_note_index=None):
+                self.assertEqual(len(typed_note_index or {}), 4)
                 part = parts[0]
                 notes = part.xpath("./*[local-name()='measure']/*[local-name()='note']")
                 return {
@@ -779,6 +795,39 @@ class LyricsOcrTests(unittest.TestCase):
 
             self.assertEqual(report["status"], "PASS")
             self.assertEqual(report["lyric_words_inserted"], 8)
+            mapping_index = report["mapping_index"]
+            self.assertEqual(mapping_index["kind"], "note_to_lyric")
+            self.assertEqual(mapping_index["address"], "part_id/measure_index/note_index")
+            self.assertEqual(mapping_index["mapping_count"], 8)
+            self.assertEqual(
+                [item["note_index"] for item in mapping_index["mappings"]],
+                [1, 2, 3, 4, 1, 2, 3, 4],
+            )
+            self.assertEqual(
+                [item["measure_index"] for item in mapping_index["mappings"]],
+                [0] * 8,
+            )
+            self.assertEqual(
+                [item["part_id"] for item in mapping_index["mappings"]],
+                ["P1"] * 8,
+            )
+            self.assertEqual(
+                [item["text"] for item in mapping_index["mappings"]],
+                ["Ngài", "đến", "bên", "tôi", "Chúa", "ơi", "Chúa", "đưa"],
+            )
+            self.assertEqual(
+                [item["lyric_number"] for item in mapping_index["mappings"]],
+                [1, 1, 1, 1, 4, 4, 4, 4],
+            )
+            self.assertTrue(all(item["voice"] == "1" and item["staff"] == "1"
+                                for item in mapping_index["mappings"]))
+            self.assertTrue(all(item["note_index"] is not None
+                                for item in mapping_index["mappings"]))
+            self.assertEqual(mapping_index["mapping_validation_issues"], [])
+            self.assertTrue(all(item["syllabic"] == "single"
+                                for item in mapping_index["mappings"]))
+            self.assertTrue(all(item["extend_type"] is None
+                                for item in mapping_index["mappings"]))
             output_root = etree.parse(str(output_path)).getroot()
             lyrics = output_root.xpath("//*[local-name()='lyric']")
             by_verse = {}
@@ -793,5 +842,60 @@ class LyricsOcrTests(unittest.TestCase):
                     "4": ["Chúa", "ơi", "Chúa", "đưa"],
                 },
             )
+    def test_lyric_anchor_uses_measure_order_not_display_measure_number(self):
+        part = etree.fromstring(
+            b"""<part id="P1">
+              <measure number="4">
+                <note><rest/><duration>4</duration><voice>1</voice><staff>1</staff></note>
+              </measure>
+              <measure number="9">
+                <note><rest/><duration>4</duration><voice>1</voice><staff>1</staff></note>
+                <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration>
+                  <voice>2</voice><staff>2</staff></note>
+              </measure>
+            </part>"""
+        )
+        note = part.xpath("./measure[2]/note[2]")[0]
+        anchor = {"note": note, "measure": 9}
+        result = _ensure_lyric_anchor_address(
+            anchor, part=part, eligible_part_index=0
+        )
+        self.assertEqual(result["measure_number"], "9")
+        self.assertEqual(result["measure_index"], 1)
+        self.assertEqual(result["note_index"], 2)
+        self.assertEqual(result["voice"], "2")
+        self.assertEqual(result["staff"], "2")
+        self.assertEqual(result["pitch"], {
+            "step": "D", "alter": "0", "octave": "4",
+        })
+
+
+    def test_typed_music_model_note_mismatch_fails_closed_before_lyric_alignment(self):
+        root = etree.fromstring(
+            b"""<score-partwise><part-list/><part id="P1"><measure number="1">
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+                <voice>1</voice><staff>1</staff></note>
+            </measure></part></score-partwise>"""
+        )
+        part = root.xpath("./part")[0]
+        typed_index = _build_typed_note_index(root)
+        raw_note = part.xpath("./measure/note")[0]
+        raw_note.xpath("./pitch/step")[0].text = "D"
+        with self.assertRaisesRegex(ValueError, "Typed Music Model/XML note mismatch"):
+            _resolve_lyric_track_for_system(
+                [part],
+                {
+                    "measures": [{"left": 0.1, "right": 0.9}],
+                    "notes": [{
+                        "measureIndex": 0, "staffIndex": 0,
+                        "positionInMeasure": 0.2,
+                        "clefBottomDiatonic": 28, "staffStep": 0,
+                    }],
+                },
+                0, 1, {"measure_indices": [0]},
+                typed_note_index=typed_index,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

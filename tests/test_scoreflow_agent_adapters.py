@@ -10,6 +10,9 @@ from scoreflow_agents.adapters import (
     _resolve_confirmed_musicxml_baseline, _apply_tv_layout_contract,
     _protected_music_event_signature, _engraving_annotation_signature,
     _lyric_assignment_signature, _qa_gate_states,
+    _music_model_note_anchor_guard, _music_model_note_anchor_signature,
+    _music_model_lyric_mapping_index, _music_model_chord_mapping_index,
+    _music_model_harmony_identity_signature,
 )
 from scoreflow_agents.pipeline import SCORE_FLOW_TASKS, build_scoreflow_orchestrator
 
@@ -524,6 +527,238 @@ class RuntimeAdapterTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "Compressed .mxl"):
                 handlers["source_metadata"](context)
+
+    def test_typed_music_model_signature_matches_raw_pitch_duration_and_voice_order(self):
+        from scoreflow_agents.adapters import (
+            _music_model_pitched_signature, _raw_musicxml_pitched_signature,
+        )
+        xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>4</divisions></attributes>
+            <note><pitch><step> C </step><alter> 0 </alter><octave> 4 </octave></pitch>
+              <duration> 4 </duration><voice> 1 </voice><staff> 1 </staff></note>
+            <backup><duration>4</duration></backup>
+            <note><pitch><step> E </step><alter> -1 </alter><octave> 3 </octave></pitch>
+              <duration> 2 </duration><voice> 2 </voice><staff> 2 </staff></note>
+            <forward><duration>2</duration><voice>2</voice><staff>2</staff></forward>
+            <note><rest/><duration>2</duration><voice>2</voice><staff>2</staff></note>
+          </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "typed_model_signature.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            signature = _music_model_pitched_signature(path)
+            raw_signature = _raw_musicxml_pitched_signature(path)
+        self.assertEqual(signature, raw_signature)
+        self.assertEqual(signature, [
+            ("C", "0", "4", "4", "1", "1"),
+            ("E", "-1", "3", "2", "2", "2"),
+        ])
+
+    def test_typed_music_model_rebuilds_raw_annotation_and_lyric_signatures(self):
+        from scoreflow_agents.adapters import (
+            _engraving_annotation_signature,
+            _lyric_assignment_signature,
+            _music_model_annotation_signature,
+            _music_model_lyric_assignment_signature,
+        )
+        xml = """<score-partwise version="4.0">
+          <work><work-title>Test</work-title></work>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>1</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration>
+              <voice>1</voice><staff>1</staff>
+              <lyric number="1" default-y="-35"><syllabic>begin</syllabic><text font-size="12">Hồng</text></lyric>
+            </note>
+            <harmony placement="above"><root><root-step>D</root-step></root><kind text="Dm">minor</kind>
+              <degree><degree-value>7</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>
+            </harmony>
+            <direction placement="above"><direction-type>
+              <words font-family="Noto Sans" font-size="18" font-weight="bold">Dm</words>
+              <dynamics><f/></dynamics>
+            </direction-type><sound tempo="96"/></direction>
+          </measure></part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "typed_annotation_signatures.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            raw_annotations = _engraving_annotation_signature(path)
+            raw_lyrics = _lyric_assignment_signature(path)
+            typed_annotations = _music_model_annotation_signature(path)
+            typed_lyrics = _music_model_lyric_assignment_signature(path)
+        self.assertEqual(typed_annotations, raw_annotations[2])
+        self.assertEqual(typed_lyrics, raw_lyrics)
+
+
+
+
+    def test_raw_and_typed_semantic_signatures_handle_xml_comments_and_processing_instructions(self):
+        from scoreflow_agents.adapters import (
+            _raw_musicxml_pitched_signature, _music_model_pitched_signature,
+            _engraving_annotation_signature, _music_model_annotation_signature,
+            _lyric_assignment_signature, _music_model_lyric_assignment_signature,
+        )
+        xml = """<?xml version="1.0"?>
+        <score-partwise version="4.0">
+          <!-- header comment -->
+          <?score-editor source="test"?>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <!-- before first note -->
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+              <voice>1</voice><staff>1</staff>
+              <lyric number="1"><syllabic>single</syllabic><text>Ánh</text></lyric>
+            </note>
+            <!-- between note and harmony -->
+            <harmony><root><root-step>C</root-step></root><kind text="C">major</kind></harmony>
+            <direction><direction-type><words>C</words></direction-type></direction>
+          </measure></part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "xml_comments.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            self.assertEqual(_music_model_pitched_signature(path), _raw_musicxml_pitched_signature(path))
+            raw_annotations = _engraving_annotation_signature(path)
+            raw_lyrics = _lyric_assignment_signature(path)
+            self.assertEqual(_music_model_annotation_signature(path), raw_annotations[2])
+            self.assertEqual(_music_model_lyric_assignment_signature(path), raw_lyrics)
+
+    def test_structured_music_model_tree_matches_raw_xml_with_namespaces_comments_pi_and_all_event_kinds(self):
+        from scoreflow_agents.adapters import (
+            _music_model_tree_signature, _raw_musicxml_tree_signature,
+        )
+        xml = """<?xml version="1.0"?>
+        <score-partwise xmlns="http://www.musicxml.org/ns/musicxml" version="4.0">
+          <!-- header comment -->
+          <?score-editor source="tree-test"?>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1" width="180">
+            <attributes><divisions>2</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <!-- note comment -->
+            <note default-x="12"><pitch><step>C</step><octave>4</octave></pitch>
+              <duration>2</duration><voice>1</voice><staff>1</staff>
+              <lyric number="1"><syllabic>single</syllabic><text>Ánh</text></lyric>
+            </note>
+            <backup><duration>2</duration></backup>
+            <harmony placement="above"><root><root-step>C</root-step></root><kind text="C">major</kind></harmony>
+            <direction placement="above"><direction-type><words font-size="12">C</words></direction-type>
+              <offset>1</offset><staff>1</staff><sound tempo="88"/></direction>
+            <figured-bass><figure><figure-number>6</figure-number></figure></figured-bass>
+            <barline location="right"><bar-style>light-heavy</bar-style></barline>
+          </measure></part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "complete_semantic_tree.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            raw = _raw_musicxml_tree_signature(path)
+            typed = _music_model_tree_signature(path)
+        self.assertEqual(typed, raw)
+        self.assertEqual(typed[0], "score-partwise")
+        self.assertEqual(typed[1], "http://www.musicxml.org/ns/musicxml")
+
+
+    def test_note_anchor_guard_allows_lyric_and_harmony_mapping_but_preserves_note_identity(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>4</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+              <tie type="start"/><voice>1</voice><type>quarter</type>
+              <accidental>natural</accidental>
+              <notations><tied type="start" number="1"/><slur type="start" number="1"/></notations>
+              <lyric number="1"><syllabic>begin</syllabic><text>Ánh</text></lyric>
+            </note>
+          </measure></part></score-partwise>"""
+        mapped_xml = source_xml.replace("<text>Ánh</text>", "<text>Hồng</text>").replace(
+            "</measure>",
+            '<harmony><root><root-step>C</root-step></root><kind text="C">major</kind></harmony>'
+            '<direction><direction-type><words>C</words></direction-type></direction></measure>',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "before_mapping.musicxml"
+            candidate = Path(directory) / "after_mapping.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(mapped_xml, encoding="utf-8")
+            result = _music_model_note_anchor_guard("lyrics_and_chord_mapping", source, candidate)
+            before = _music_model_note_anchor_signature(source)
+            after = _music_model_note_anchor_signature(candidate)
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["note_order_and_semantics_preserved"])
+        self.assertEqual(before, after)
+        self.assertEqual(result["source_note_count"], 1)
+
+    def test_note_anchor_guard_fails_when_pitch_duration_staff_or_notation_changes(self):
+        source_xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>4</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+              <tie type="start"/><voice>1</voice><type>quarter</type>
+              <notations><tied type="start" number="1"/></notations>
+            </note>
+          </measure></part></score-partwise>"""
+        changed_xml = source_xml.replace("<step>C</step>", "<step>D</step>")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "original.musicxml"
+            candidate = Path(directory) / "changed.musicxml"
+            source.write_text(source_xml, encoding="utf-8")
+            candidate.write_text(changed_xml, encoding="utf-8")
+            result = _music_model_note_anchor_guard("layout", source, candidate)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertFalse(result["note_order_and_semantics_preserved"])
+        self.assertEqual(result["first_difference"]["part"], "P1")
+        self.assertEqual(result["first_difference"]["measure"], "1")
+        self.assertEqual(result["first_difference"]["note_index"], 0)
+
+
+    def test_music_model_lyric_mapping_index_binds_syllables_to_note_position(self):
+        xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="5">
+            <attributes><divisions>4</divisions></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>
+              <voice>2</voice><staff>1</staff>
+              <lyric number="1"><syllabic>begin</syllabic><text>Ánh</text><extend type="start"/></lyric>
+              <lyric number="2"><syllabic>single</syllabic><text>Hồng</text></lyric>
+            </note>
+          </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "lyric_index.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            index = _music_model_lyric_mapping_index(path)
+        self.assertEqual(index["lyric_block_count"], 2)
+        self.assertEqual(index["notes_with_multiple_lyric_blocks"], 1)
+        mapping = index["mappings"][0]
+        self.assertEqual((mapping["part"], mapping["measure"], mapping["note_index"]), ("P1", "5", 1))
+        self.assertEqual((mapping["voice"], mapping["staff"]), ("2", "1"))
+        self.assertEqual(mapping["pitch"], {"step": "C", "alter": "0", "octave": 4})
+        self.assertEqual(mapping["lyrics"][0]["syllabics"], ["begin"])
+        self.assertEqual(mapping["lyrics"][0]["extend_type"], "start")
+        self.assertEqual(mapping["lyrics"][1]["text"], "Hồng")
+
+    def test_music_model_chord_index_separates_quality_display_and_protects_identity(self):
+        base_xml = """<score-partwise version="4.0"><part-list/>
+          <part id="P1"><measure number="1">
+            <harmony placement="above"><root><root-step>C</root-step></root>
+              <kind text="C">major</kind><inversion>0</inversion>
+              <degree><degree-value>7</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>
+              <offset>2</offset><staff>1</staff>
+            </harmony>
+          </measure></part></score-partwise>"""
+        display_xml = base_xml.replace('text="C"', 'text="Cmaj7"')
+        changed_identity_xml = display_xml.replace("<degree-value>7</degree-value>", "<degree-value>9</degree-value>")
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / f"chord_{n}.musicxml" for n in range(3)]
+            for path, xml in zip(paths, (base_xml, display_xml, changed_identity_xml)):
+                path.write_text(xml, encoding="utf-8")
+            base_index = _music_model_chord_mapping_index(paths[0])
+            display_index = _music_model_chord_mapping_index(paths[1])
+            base_identity = _music_model_harmony_identity_signature(paths[0])
+            display_identity = _music_model_harmony_identity_signature(paths[1])
+            changed_identity = _music_model_harmony_identity_signature(paths[2])
+        self.assertEqual(base_index["harmony_count"], 1)
+        self.assertEqual(base_index["mappings"][0]["quality"], "major")
+        self.assertEqual(base_index["mappings"][0]["display_text"], "C")
+        self.assertEqual(display_index["mappings"][0]["display_text"], "Cmaj7")
+        self.assertEqual(base_identity, display_identity)
+        self.assertNotEqual(display_identity, changed_identity)
 
 
 if __name__ == "__main__":

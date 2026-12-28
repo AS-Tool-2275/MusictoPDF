@@ -9,7 +9,13 @@ from lxml import etree
 
 
 def _local(node: etree._Element) -> str:
-    return etree.QName(node).localname
+    if isinstance(node.tag, str):
+        return etree.QName(node).localname
+    if isinstance(node, etree._Comment):
+        return "#comment"
+    if isinstance(node, etree._ProcessingInstruction):
+        return "#processing-instruction"
+    return "#non-element"
 
 
 def _child(node: etree._Element, name: str) -> etree._Element | None:
@@ -224,6 +230,329 @@ def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
     }
 
 
+def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
+    """Audit tie/slur/tuplet notation without rewriting musical content.
+
+    Cursor positions from note, backup and forward events establish musical
+    order. Slur number-level reuse, however, is defined in MusicXML document
+    order: a cross-staff stop may appear before its start in the XML, and the
+    same number may then be reused for other slurs that overlap in score time.
+    """
+    allowed_types = {
+        "tie": {"start", "stop"},
+        "tied": {"start", "stop", "continue", "let-ring"},
+        "slur": {"start", "stop", "continue"},
+        "tuplet": {"start", "stop"},
+    }
+    counts = {"tie": 0, "tied": 0, "slur": 0, "tuplet": 0, "time_modification": 0}
+    issues: list[dict[str, Any]] = []
+    boundary_markers: list[dict[str, Any]] = []
+    active: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    score_ordered_markers: list[tuple[tuple[int, int, int, int, int], int, str, etree._Element, tuple[Any, ...], dict[str, Any]]] = []
+    slur_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    sequence = 0
+
+    def location_for(part_id: str, measure_no: str, note_index: int,
+                     voice: str, staff: str, position: int) -> dict[str, Any]:
+        return {
+            "part": part_id,
+            "measure": measure_no,
+            "note_index": note_index,
+            "voice": voice,
+            "staff": staff,
+            "cursor_position": position,
+        }
+
+    def consume(kind: str, marker: etree._Element, key: tuple[Any, ...],
+                location: dict[str, Any]) -> None:
+        mark_type = marker.get("type", "")
+        counts[kind] += 1
+        if mark_type not in allowed_types[kind]:
+            issues.append({
+                "code": f"invalid_{kind}_type",
+                **location,
+                "value": mark_type,
+                "number": marker.get("number", "1"),
+            })
+            return
+        if mark_type == "let-ring":
+            return
+        if mark_type == "start":
+            active.setdefault(key, []).append(location)
+        elif mark_type == "stop":
+            stack = active.get(key)
+            if stack:
+                stack.pop()
+                if not stack:
+                    active.pop(key, None)
+            else:
+                boundary_markers.append({
+                    "code": f"{kind}_stop_without_visible_start",
+                    **location,
+                    "number": key[-2],
+                    "advisory": True,
+                })
+        elif mark_type == "continue" and not active.get(key):
+            boundary_markers.append({
+                "code": f"{kind}_continue_without_visible_start",
+                **location,
+                "number": key[-2],
+                "advisory": True,
+            })
+
+    for part_index, part in enumerate(
+        (node for node in root if _local(node) == "part"), 1
+    ):
+        part_id = part.get("id", str(part_index))
+        for measure_index, measure in enumerate(
+            (node for node in part if _local(node) == "measure"), 1
+        ):
+            measure_no = measure.get("number", str(measure_index))
+            cursor = 0
+            note_index = 0
+            for event_index, event in enumerate(measure, 1):
+                event_kind = _local(event)
+                if event_kind == "backup":
+                    duration_text = _text(_child(event, "duration"))
+                    if duration_text.isdigit():
+                        cursor -= int(duration_text)
+                    continue
+                if event_kind == "forward":
+                    duration_text = _text(_child(event, "duration"))
+                    if duration_text.isdigit():
+                        cursor += int(duration_text)
+                    continue
+                if event_kind != "note":
+                    continue
+
+                note_index += 1
+                voice = _text(_child(event, "voice"), "1")
+                staff = _text(_child(event, "staff"), "1")
+                duration_text = _text(_child(event, "duration"))
+                duration = int(duration_text) if duration_text.isdigit() else 0
+                is_chord_member = _child(event, "chord") is not None
+                is_grace = _child(event, "grace") is not None
+                onset = cursor - duration if is_chord_member else cursor
+                if not is_chord_member and not is_grace:
+                    cursor += duration
+
+                pitch = _child(event, "pitch")
+                pitch_key = (
+                    _text(_child(pitch, "step")),
+                    _text(_child(pitch, "alter"), "0"),
+                    _text(_child(pitch, "octave")),
+                ) if pitch is not None else None
+                location = location_for(part_id, measure_no, note_index, voice, staff, onset)
+                score_order = (part_index, measure_index, onset, event_index, sequence)
+                document_order = (part_index, measure_index, event_index, sequence)
+
+                modification = _child(event, "time-modification")
+                if modification is not None:
+                    counts["time_modification"] += 1
+                    actual_text = _text(_child(modification, "actual-notes"))
+                    normal_text = _text(_child(modification, "normal-notes"))
+                    valid = (
+                        actual_text.isdigit()
+                        and normal_text.isdigit()
+                        and int(actual_text) > 0
+                        and int(normal_text) > 0
+                    )
+                    if not valid:
+                        issues.append({
+                            "code": "invalid_time_modification_ratio",
+                            **location,
+                            "actual_notes": actual_text or None,
+                            "normal_notes": normal_text or None,
+                        })
+
+                for marker in (child for child in event if _local(child) == "tie"):
+                    key = (
+                        "tie", part_id, voice, pitch_key, "1",
+                        marker.get("time-only", ""),
+                    )
+                    score_ordered_markers.append(
+                        (score_order, sequence, "tie", marker, key, location)
+                    )
+                    sequence += 1
+
+                for notation_group in (child for child in event if _local(child) == "notations"):
+                    for marker in notation_group:
+                        kind = _local(marker)
+                        if kind not in {"tied", "slur", "tuplet"}:
+                            continue
+                        number = marker.get("number", "1")
+                        time_only = marker.get("time-only", "")
+                        if kind == "slur":
+                            slur_groups.setdefault((part_id, number), []).append({
+                                "marker": marker,
+                                "type": marker.get("type", ""),
+                                "location": location,
+                                "score_order": score_order,
+                                "document_order": document_order,
+                                "sequence": sequence,
+                            })
+                        elif kind == "tied":
+                            key = (
+                                "tied", part_id, voice, pitch_key, number, time_only
+                            )
+                            score_ordered_markers.append(
+                                (score_order, sequence, kind, marker, key, location)
+                            )
+                        else:
+                            key = ("tuplet", part_id, voice, number, time_only)
+                            score_ordered_markers.append(
+                                (score_order, sequence, kind, marker, key, location)
+                            )
+                        sequence += 1
+
+    # Playback ties, tied marks and tuplets are checked in score order.
+    for _, _, kind, marker, key, location in sorted(
+        score_ordered_markers, key=lambda item: (item[0], item[1])
+    ):
+        consume(kind, marker, key, location)
+
+    # MusicXML number-levels distinguish simultaneous objects in document order,
+    # not score order. Pair adjacent opposite endpoints in document order first,
+    # then verify that their musical start/stop positions are correctly ordered.
+    slur_pairings: list[dict[str, Any]] = []
+    for (part_id, number), records in slur_groups.items():
+        records.sort(key=lambda item: (item["document_order"], item["sequence"]))
+        endpoints = []
+        continues = []
+        for record in records:
+            mark_type = record["type"]
+            counts["slur"] += 1
+            if mark_type not in allowed_types["slur"]:
+                issues.append({
+                    "code": "invalid_slur_type",
+                    **record["location"],
+                    "value": mark_type,
+                    "number": number,
+                })
+            elif mark_type == "continue":
+                continues.append(record)
+            else:
+                endpoints.append(record)
+
+        pending = None
+        pairs_for_group: list[dict[str, Any]] = []
+        for endpoint in endpoints:
+            if pending is None:
+                pending = endpoint
+                continue
+            if endpoint["type"] == pending["type"]:
+                issues.append({
+                    "code": "overlapping_slur_number_in_document_order",
+                    "part": part_id,
+                    "number": number,
+                    "first_marker": pending["type"],
+                    "second_marker": endpoint["type"],
+                    "first": pending["location"],
+                    "second": endpoint["location"],
+                })
+                boundary_markers.append({
+                    "code": "slur_number_reused_before_endpoint_pair_completed",
+                    **pending["location"],
+                    "number": number,
+                    "advisory": True,
+                })
+                pending = endpoint
+                continue
+
+            start_record = pending if pending["type"] == "start" else endpoint
+            stop_record = pending if pending["type"] == "stop" else endpoint
+            pair = {
+                "kind": "slur",
+                "part": part_id,
+                "number": number,
+                "start": start_record["location"],
+                "stop": stop_record["location"],
+                "xml_order_reversed": (
+                    start_record["document_order"] > stop_record["document_order"]
+                ),
+                "continues": [],
+                "_start_score_order": start_record["score_order"],
+                "_stop_score_order": stop_record["score_order"],
+            }
+            if start_record["score_order"] > stop_record["score_order"]:
+                issues.append({
+                    "code": "slur_start_after_stop_in_musical_order",
+                    "part": part_id,
+                    "number": number,
+                    "start": start_record["location"],
+                    "stop": stop_record["location"],
+                })
+            pairs_for_group.append(pair)
+            slur_pairings.append(pair)
+            pending = None
+
+        if pending is not None:
+            boundary_markers.append({
+                "code": (
+                    "slur_start_without_visible_stop"
+                    if pending["type"] == "start"
+                    else "slur_stop_without_visible_start"
+                ),
+                **pending["location"],
+                "number": number,
+                "advisory": True,
+            })
+
+        for continuation in continues:
+            matching_pairs = [
+                pair for pair in pairs_for_group
+                if pair["_start_score_order"] <= continuation["score_order"]
+                <= pair["_stop_score_order"]
+            ]
+            if len(matching_pairs) == 1:
+                matching_pairs[0]["continues"].append(continuation["location"])
+            elif not matching_pairs:
+                boundary_markers.append({
+                    "code": "slur_continue_without_visible_pair",
+                    **continuation["location"],
+                    "number": number,
+                    "advisory": True,
+                })
+            else:
+                issues.append({
+                    "code": "slur_continue_ambiguous_number_reuse",
+                    **continuation["location"],
+                    "number": number,
+                    "candidate_pair_count": len(matching_pairs),
+                })
+
+    for pair in slur_pairings:
+        pair.pop("_start_score_order", None)
+        pair.pop("_stop_score_order", None)
+
+    for key, locations in active.items():
+        kind = key[0]
+        for location in locations:
+            boundary_markers.append({
+                "code": f"{kind}_start_without_visible_stop",
+                **location,
+                "number": key[-2],
+                "advisory": True,
+            })
+
+    return {
+        "counts": counts,
+        "boundary_markers": boundary_markers,
+        "issues": issues,
+        "slur_pairings": slur_pairings,
+        "principles": [
+            "Playback tie and engraved tied/slur/tuplet notation are analyzed separately.",
+            "Playback ties and tied/tuplet marks are tracked by part, voice, pitch where relevant, number, and repeat applicability; staff changes do not break a cross-staff relationship.",
+            "Slur number-level reuse is resolved in XML document order, as required by MusicXML, then start/stop correctness is checked in musical cursor order.",
+            "Slur endpoints may be serialized in reverse XML order and the same number may be reused for different slurs when they do not overlap in XML document order.",
+            "Unmatched boundary markers are advisory because source excerpts may omit surrounding measures.",
+            "Invalid marker types, overlapping reuse of a number before its endpoint pair is complete, and start-after-stop musical order are REVIEW issues.",
+            "This audit is read-only and never adds, removes, pairs, or changes musical notation.",
+        ],
+        "music_content_modified": False,
+    }
+
+
 def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
     """Summarize clef, key, meter, staff assignment and accidental theory without editing notes.
 
@@ -345,6 +674,8 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                     accidental_state[(step, int(octave_text), staff_no)] = alter
 
     beaming_report = _analyze_beaming(root)
+    notation_relationships = _analyze_notation_relationships(root)
+    issues.extend(notation_relationships["issues"])
 
     repeat_markings = []
     ending_markings = []
@@ -401,11 +732,12 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
     status = "REVIEW" if issues else "PASS"
     return {
         "engine": "ScoreFlow Music Theory Staff Preflight",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "status": status,
         "staff_count": len(reports),
         "staffs": reports,
         "beaming": beaming_report,
+        "notation_relationships": notation_relationships,
         "repeat_notation": {
             "barline_repeat_count": len(repeat_markings), "barline_repeats": repeat_markings,
             "ending_count": len(ending_markings), "endings": ending_markings,

@@ -13,6 +13,20 @@ from typing import Any, Callable, Mapping
 
 from .contracts import AgentContext
 
+
+def _xml_local_name(node: Any) -> str:
+    """Return a local XML name without failing on comments or processing instructions."""
+    tag = getattr(node, "tag", None)
+    if isinstance(tag, str):
+        return tag.rsplit("}", 1)[-1]
+    node_type = type(node).__name__
+    if node_type == "_Comment":
+        return "#comment"
+    if node_type == "_ProcessingInstruction":
+        return "#processing-instruction"
+    return "#non-element"
+
+
 _REPORT_NAME = {
     "source_metadata": "source_metadata.json",
     "source_preprocess": "source_preprocess.json",
@@ -194,14 +208,14 @@ def _musicxml_integrity_report(source_path: str | Path, candidate_path: str | Pa
 
     def snapshot(path: Path) -> tuple[Any, dict[tuple[str, str], dict[str, str]]]:
         root = etree.parse(str(path), parser).getroot()
-        if etree.QName(root).localname != "score-partwise":
+        if _xml_local_name(root) != "score-partwise":
             raise ValueError("MusicXML integrity QA supports score-partwise documents only.")
-        header = [canonical(n) for n in root if etree.QName(n).localname != "part"]
+        header = [canonical(n) for n in root if _xml_local_name(n) != "part"]
         parts, flags = [], {}
-        for pi, part in enumerate(n for n in root if etree.QName(n).localname == "part"):
+        for pi, part in enumerate(n for n in root if _xml_local_name(n) == "part"):
             pid = part.get("id", str(pi + 1))
             measures = []
-            for mi, measure in enumerate(n for n in part if etree.QName(n).localname == "measure"):
+            for mi, measure in enumerate(n for n in part if _xml_local_name(n) == "measure"):
                 number = measure.get("number", str(mi + 1))
                 key = (pid, number)
                 flags[key] = {f: measure.get(f) for f in flag_names if measure.get(f) is not None}
@@ -211,18 +225,18 @@ def _musicxml_integrity_report(source_path: str | Path, candidate_path: str | Pa
                         attrs.pop(flag, None)
                 children = []
                 for child in measure:
-                    local = etree.QName(child).localname
+                    local = _xml_local_name(child)
                     if local == "note":
                         clone = copy.deepcopy(child)
                         for item in list(clone):
-                            if etree.QName(item).localname in {"type", "dot"}:
+                            if _xml_local_name(item) in {"type", "dot"}:
                                 clone.remove(item)
                         children.append((local, canonical(clone)))
                     else:
                         children.append((local, canonical(child)))
                 measures.append((number, tuple(sorted(attrs.items())), tuple(children)))
             parts.append((pid, tuple(measures)))
-        return (etree.QName(root).localname, tuple(sorted(root.attrib.items())),
+        return (_xml_local_name(root), tuple(sorted(root.attrib.items())),
                 tuple(header), tuple(parts)), flags
 
     before, before_flags = snapshot(Path(source_path))
@@ -275,7 +289,7 @@ def _protected_music_event_signature(path: str | Path) -> tuple[Any, ...]:
     root = etree.parse(str(path), parser).getroot()
 
     def local(node: Any) -> str:
-        return etree.QName(node).localname
+        return _xml_local_name(node)
 
     def canonical(node: Any) -> str:
         clone = copy.deepcopy(node)
@@ -344,7 +358,7 @@ def _engraving_annotation_signature(path: str | Path) -> tuple[Any, ...]:
     root = etree.parse(str(path), parser).getroot()
 
     def local(node: Any) -> str:
-        return etree.QName(node).localname
+        return _xml_local_name(node)
 
     def canonical(node: Any) -> str:
         return etree.tostring(
@@ -418,7 +432,7 @@ def _lyric_assignment_signature(path: str | Path) -> tuple[Any, ...]:
     root = etree.parse(str(path), parser).getroot()
 
     def local(node: Any) -> str:
-        return etree.QName(node).localname
+        return _xml_local_name(node)
 
     def canonical(node: Any) -> str:
         return etree.tostring(
@@ -462,6 +476,504 @@ def _lyric_assignment_signature(path: str | Path) -> tuple[Any, ...]:
 def local_attribute(name: str) -> str:
     """Return an attribute local name, including namespaced attributes."""
     return name.rsplit("}", 1)[-1]
+
+
+
+
+def _music_model_tree_signature(path: str | Path) -> tuple[Any, ...]:
+    """Build a complete normalized XML-tree signature through typed model nodes."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    if score.semantic_data is None:
+        raise ValueError("Music Model did not expose a structured score semantic tree.")
+
+    def visit(node: Any) -> tuple[Any, ...]:
+        return (
+            node.kind,
+            node.namespace,
+            node.attributes,
+            node.text,
+            node.tail,
+            node.target,
+            tuple(visit(child) for child in node.children),
+        )
+
+    return visit(score.semantic_data)
+
+
+def _raw_musicxml_tree_signature(path: str | Path) -> tuple[Any, ...]:
+    """Build the equivalent signature directly from lxml, independently of Music Model."""
+    from lxml import etree
+
+    parser = etree.XMLParser(
+        resolve_entities=False, no_network=True, recover=False,
+        remove_blank_text=False, huge_tree=False,
+    )
+    root = etree.parse(str(path), parser).getroot()
+
+    def visit(node: Any) -> tuple[Any, ...]:
+        is_element = isinstance(node.tag, str)
+        namespace = etree.QName(node).namespace if is_element else None
+        if is_element:
+            kind = etree.QName(node).localname
+        elif isinstance(node, etree._Comment):
+            kind = "#comment"
+        elif isinstance(node, etree._ProcessingInstruction):
+            kind = "#processing-instruction"
+        else:
+            kind = "#non-element"
+        target = node.target if isinstance(node, etree._ProcessingInstruction) else None
+        attributes = tuple(sorted((str(key), str(value)) for key, value in node.attrib.items()))
+        return (
+            kind,
+            namespace,
+            attributes,
+            (node.text or "").strip() or None,
+            (node.tail or "").strip() or None,
+            target,
+            tuple(visit(child) for child in node),
+        )
+
+    return visit(root)
+
+
+
+def _music_model_note_anchor_signature(path: str | Path) -> tuple[Any, ...]:
+    """Index every note/rest using typed fields plus its structured note subtree.
+
+    Lyric children are intentionally excluded because OCR/normalization stages
+    may add or change them. Harmony and direction events are outside the note
+    index. All other note children and attributes, including unknown MusicXML
+    extensions, remain protected.
+    """
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    if score.semantic_data is None:
+        raise ValueError("Music Model semantic tree is required for note anchoring.")
+
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+        "placement", "justify", "print-object", "print-spacing",
+        "page", "halign", "valign", "rotation",
+    }
+
+    def tree_signature(node: Any, *, is_lyric_child: bool = False) -> tuple[Any, ...]:
+        attributes = tuple(
+            (key, value) for key, value in node.attributes
+            if local_attribute(key) not in layout_attributes
+        )
+        children = tuple(
+            tree_signature(child, is_lyric_child=(child.kind == "lyric"))
+            for child in node.children
+            if child.kind != "lyric"
+        )
+        return (
+            node.kind,
+            node.namespace,
+            attributes,
+            node.text,
+            node.tail,
+            node.target,
+            children,
+        )
+
+    root = score.semantic_data
+    part_nodes = [node for node in root.children if node.kind == "part"]
+    if len(part_nodes) != len(score.parts):
+        raise ValueError("Structured Music Model part tree does not match typed parts.")
+
+    result = []
+    for part, part_node in zip(score.parts, part_nodes):
+        measure_nodes = [node for node in part_node.children if node.kind == "measure"]
+        if len(measure_nodes) != len(part.measures):
+            raise ValueError(f"Structured Music Model measure tree mismatch in part {part.part_id}.")
+        measures = []
+        for measure, measure_node in zip(part.measures, measure_nodes):
+            note_nodes = [node for node in measure_node.children if node.kind == "note"]
+            note_events = [event.note for event in measure.events if event.kind == "note"]
+            if len(note_nodes) != len(note_events):
+                raise ValueError(
+                    f"Structured Music Model note tree mismatch in part {part.part_id}, "
+                    f"measure {measure.number}."
+                )
+            notes = []
+            for note_index, (note, note_node) in enumerate(zip(note_events, note_nodes)):
+                if note is None:
+                    raise ValueError("A note event is missing its typed NoteData.")
+                pitch = None if note.pitch is None else (
+                    note.pitch.step,
+                    note.pitch.alter if note.pitch.alter is not None else "0",
+                    note.pitch.octave,
+                )
+                notes.append((
+                    note_index,
+                    pitch,
+                    note.is_rest,
+                    note.duration,
+                    note.voice or "1",
+                    note.staff or "1",
+                    tree_signature(note_node),
+                ))
+            measures.append((measure.number, measure.implicit, tuple(notes)))
+        result.append((part.part_id, tuple(measures)))
+    return tuple(result)
+
+
+def _music_model_note_anchor_guard(
+    stage: str, source_path: str | Path, candidate_path: str | Path,
+) -> dict[str, Any]:
+    """Fail closed when a mapping/layout stage changes protected note semantics."""
+    try:
+        before = _music_model_note_anchor_signature(source_path)
+        after = _music_model_note_anchor_signature(candidate_path)
+    except Exception as exc:
+        return {
+            "engine": "ScoreFlow Typed Music Model Note Anchor Guard",
+            "status": "FAIL",
+            "stage": stage,
+            "code": "SEMANTIC_NOTE_ANCHOR_PARSE_ERROR",
+            "error": f"{type(exc).__name__}: {exc}",
+            "music_content_modified": None,
+        }
+
+    before_map = {
+        (part_id, measure_number, note_record[0]): note_record[1:]
+        for part_id, measures in before
+        for measure_number, _, notes in measures
+        for note_record in notes
+    }
+    after_map = {
+        (part_id, measure_number, note_record[0]): note_record[1:]
+        for part_id, measures in after
+        for measure_number, _, notes in measures
+        for note_record in notes
+    }
+    all_keys = sorted(set(before_map) | set(after_map))
+    first_difference = next(
+        (key for key in all_keys if before_map.get(key) != after_map.get(key)),
+        None,
+    )
+    changed = before != after
+    return {
+        "engine": "ScoreFlow Typed Music Model Note Anchor Guard",
+        "status": "FAIL" if changed else "PASS",
+        "stage": stage,
+        "source_note_count": len(before_map),
+        "candidate_note_count": len(after_map),
+        "measure_structure_preserved": tuple(
+            (pid, tuple((mno, implicit) for mno, implicit, _ in measures))
+            for pid, measures in before
+        ) == tuple(
+            (pid, tuple((mno, implicit) for mno, implicit, _ in measures))
+            for pid, measures in after
+        ),
+        "note_order_and_semantics_preserved": not changed,
+        "first_difference": (
+            {"part": first_difference[0], "measure": first_difference[1],
+             "note_index": first_difference[2]}
+            if first_difference is not None else None
+        ),
+        "protected_fields": [
+            "pitch and pitch alteration", "unpitched/rest identity and measure-rest",
+            "duration/type/dots", "voice/staff and note/chord order",
+            "accidental glyph/attributes", "tie/tied/slur/tuplet notation",
+            "beams, grace-note timing and notehead style",
+            "instrument and playback attributes",
+        ],
+        "allowed_stage_changes": [
+            "lyric OCR and normalization", "harmony/chord insertion and typography",
+            "direction words/tempo/dynamics annotations",
+            "layout coordinates outside protected note semantics",
+        ],
+        "music_content_modified": changed,
+    }
+
+
+def _attach_note_anchor_guard(
+    report: Any, stage: str, source_path: str | Path, candidate_path: str | Path,
+) -> tuple[dict[str, Any], str]:
+    payload = dict(report) if isinstance(report, Mapping) else {"stage_result": report}
+    guard = _music_model_note_anchor_guard(stage, source_path, candidate_path)
+    payload["music_model_note_anchor_guard"] = guard
+    status = "FAIL" if guard["status"] != "PASS" else _status(report)
+    return payload, status
+
+
+def _music_model_lyric_mapping_index(path: str | Path) -> dict[str, Any]:
+    """Index lyrics against stable typed note positions after lyric mapping."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    mappings = []
+    block_count = 0
+    multi_lyric_notes = 0
+    for part in score.parts:
+        for measure in part.measures:
+            for note_index, event in enumerate(
+                (item for item in measure.events if item.kind == "note"), 1
+            ):
+                note = event.note
+                if note is None or not note.lyrics:
+                    continue
+                pitch = None if note.pitch is None else {
+                    "step": note.pitch.step,
+                    "alter": note.pitch.alter if note.pitch.alter is not None else "0",
+                    "octave": note.pitch.octave,
+                }
+                lyrics = [{
+                    "number": lyric.verse_number,
+                    "name": lyric.name,
+                    "time_only": lyric.time_only,
+                    "text": lyric.text,
+                    "syllabics": list(lyric.syllabics),
+                    "extend_type": lyric.extend_type,
+                    "elision_count": sum(item.kind == "elision" for item in lyric.elements),
+                } for lyric in note.lyrics]
+                block_count += len(lyrics)
+                multi_lyric_notes += len(lyrics) > 1
+                mappings.append({
+                    "part": part.part_id,
+                    "measure": measure.number,
+                    "note_index": note_index,
+                    "voice": note.voice or "1",
+                    "staff": note.staff or "1",
+                    "pitch": pitch,
+                    "duration": note.duration,
+                    "lyrics": lyrics,
+                })
+    return {
+        "source": str(path),
+        "part_count": len(score.parts),
+        "mapped_note_count": len(mappings),
+        "lyric_block_count": block_count,
+        "notes_with_multiple_lyric_blocks": multi_lyric_notes,
+        "mappings": mappings,
+    }
+
+
+def _music_model_chord_mapping_index(path: str | Path) -> dict[str, Any]:
+    """Index typed harmony events separately from display/direction words."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    mappings = []
+    for part in score.parts:
+        for measure in part.measures:
+            for event_index, event in enumerate(measure.events):
+                harmony = event.harmony
+                if harmony is None:
+                    continue
+                mappings.append({
+                    "part": part.part_id,
+                    "measure": measure.number,
+                    "event_index": event_index,
+                    "root_step": harmony.root_step,
+                    "root_alter": harmony.root_alter,
+                    "quality": harmony.kind,
+                    "display_text": harmony.kind_text,
+                    "bass_step": harmony.bass_step,
+                    "bass_alter": harmony.bass_alter,
+                    "inversion": harmony.inversion,
+                    "offset": harmony.offset,
+                    "staff": harmony.staff,
+                    "placement": harmony.placement,
+                    "print_object": harmony.print_object,
+                    "degrees": [
+                        {
+                            "value": next((c.text for c in comp.children if c.kind == "degree-value"), None),
+                            "alter": next((c.text for c in comp.children if c.kind == "degree-alter"), None),
+                            "type": next((c.text for c in comp.children if c.kind == "degree-type"), None),
+                        }
+                        for comp in harmony.components if comp.kind == "degree"
+                    ],
+                })
+    return {
+        "source": str(path),
+        "part_count": len(score.parts),
+        "harmony_count": len(mappings),
+        "mappings": mappings,
+    }
+
+
+def _music_model_harmony_identity_signature(path: str | Path) -> tuple[Any, ...]:
+    """Return chord identities excluding the display-only kind@text label."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+
+    def component_signature(component: Any) -> tuple[Any, ...]:
+        attributes = tuple(
+            (key, value) for key, value in component.attributes
+            if not (component.kind == "kind" and key == "text")
+        )
+        return (
+            component.kind,
+            attributes,
+            component.text,
+            tuple(component_signature(child) for child in component.children),
+        )
+
+    signature = []
+    for part in score.parts:
+        for measure in part.measures:
+            for event_index, event in enumerate(measure.events):
+                harmony = event.harmony
+                if harmony is None:
+                    continue
+                signature.append((
+                    part.part_id,
+                    measure.number,
+                    event_index,
+                    harmony.root_step,
+                    harmony.root_alter,
+                    harmony.kind,
+                    harmony.bass_step,
+                    harmony.bass_alter,
+                    harmony.inversion,
+                    harmony.offset,
+                    harmony.staff,
+                    tuple(component_signature(c) for c in harmony.components),
+                ))
+    return tuple(signature)
+
+
+
+def _music_model_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
+    """Read pitched events through the typed model in the same stable order as XML."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    signature = []
+    for part in score.parts:
+        for measure in part.measures:
+            for event in measure.events:
+                note = event.note
+                if note is None or note.pitch is None:
+                    continue
+                signature.append((
+                    note.pitch.step,
+                    note.pitch.alter if note.pitch.alter is not None else "0",
+                    str(note.pitch.octave),
+                    note.duration or "",
+                    note.voice or "1",
+                    note.staff or "1",
+                ))
+    return signature
+
+
+
+def _music_model_annotation_signature(path: str | Path) -> tuple[Any, ...]:
+    """Rebuild the engraving-annotation signature from typed event snapshots."""
+    from lxml import etree
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+        "placement", "justify", "print-object", "print-spacing",
+        "page", "halign", "valign", "rotation",
+    }
+
+    def canonical_source(source_xml: str) -> str:
+        node = etree.fromstring(source_xml.encode("utf-8"))
+        for element in node.iter():
+            for attribute in list(element.attrib):
+                if local_attribute(attribute) in layout_attributes:
+                    del element.attrib[attribute]
+        return etree.tostring(
+            node, method="c14n", exclusive=True, with_comments=False
+        ).decode("utf-8")
+
+    result = []
+    for part in score.parts:
+        measures = []
+        for measure in part.measures:
+            events = []
+            for event in measure.events:
+                if event.kind in {"direction", "harmony", "figured-bass", "sound"}:
+                    events.append((event.kind, canonical_source(event.source_xml)))
+            measures.append((measure.number, tuple(events)))
+        result.append((part.part_id, tuple(measures)))
+    return tuple(result)
+
+
+def _music_model_lyric_assignment_signature(path: str | Path) -> tuple[Any, ...]:
+    """Rebuild the note-to-lyric signature from typed Music Model lyric snapshots."""
+    from lxml import etree
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    layout_attributes = {
+        "default-x", "default-y", "relative-x", "relative-y",
+        "font-family", "font-size", "font-style", "font-weight",
+        "color", "underline", "overline", "line-through", "enclosure",
+        "placement", "justify", "print-object", "print-spacing",
+    }
+    result = []
+    for part in score.parts:
+        measures = []
+        for measure in part.measures:
+            note_events = []
+            note_index = 0
+            for event in measure.events:
+                if event.kind != "note" or event.note is None:
+                    continue
+                lyric_signatures = []
+                for lyric in event.note.lyrics:
+                    node = etree.fromstring(lyric.source_xml.encode("utf-8"))
+                    for element in node.iter():
+                        for attribute in list(element.attrib):
+                            if local_attribute(attribute) in layout_attributes:
+                                del element.attrib[attribute]
+                    lyric_signatures.append(etree.tostring(
+                        node, method="c14n", exclusive=True, with_comments=False
+                    ).decode("utf-8"))
+                note_events.append((note_index, tuple(lyric_signatures)))
+                note_index += 1
+            measures.append((measure.number, tuple(note_events)))
+        result.append((part.part_id, tuple(measures)))
+    return tuple(result)
+
+
+def _raw_musicxml_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
+    """Build a normalized semantic signature directly from XML for cross-checking."""
+    from lxml import etree
+
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(path), parser).getroot()
+
+    def local(node: Any) -> str:
+        return _xml_local_name(node)
+
+    def child(node: Any, name: str) -> Any:
+        return next((x for x in node if local(x) == name), None)
+
+    def value(node: Any, name: str, default: str = "") -> str:
+        found = child(node, name)
+        return (found.text or "").strip() if found is not None else default
+
+    signature = []
+    for part in (x for x in root if local(x) == "part"):
+        for measure in (x for x in part if local(x) == "measure"):
+            for note in (x for x in measure if local(x) == "note"):
+                pitch = child(note, "pitch")
+                if pitch is None:
+                    continue
+                signature.append((
+                    value(pitch, "step"),
+                    value(pitch, "alter", "0"),
+                    value(pitch, "octave"),
+                    value(note, "duration"),
+                    value(note, "voice", "1"),
+                    value(note, "staff", "1"),
+                ))
+    return signature
 
 
 def _resolve_confirmed_musicxml_baseline(
@@ -640,9 +1152,15 @@ def build_runtime_handlers(
             dpi=int(cfg.get("dpi", 300)),
         )
         report_path = work / _REPORT_NAME["lyrics_ocr"]
+        source_xml = _artifact(omr_result, "musicxml")
+        candidate_xml = output if output.is_file() else source_xml
+        report, stage_status = _attach_note_anchor_guard(
+            report, "lyrics_ocr", source_xml, candidate_xml
+        )
+        report["music_model_lyric_mapping_index"] = _music_model_lyric_mapping_index(candidate_xml)
         _write_json(report_path, report)
-        return _manifest("lyrics_ocr", status=_status(report), report=report,
-                         artifacts={"musicxml": str(output if output.is_file() else _artifact(omr_result, "musicxml")),
+        return _manifest("lyrics_ocr", status=stage_status, report=report,
+                         artifacts={"musicxml": str(candidate_xml),
                                     "report": str(report_path)})
 
     def omr_rest_reconciliation(context: AgentContext) -> dict[str, Any]:
@@ -687,12 +1205,17 @@ def build_runtime_handlers(
             display_lyric_number=str(cfg.get("display_lyric_number", "1")),
         )
         report_path = work / _REPORT_NAME["section_lyric_normalization"]
+        candidate = output if output.is_file() else source
+        report, stage_status = _attach_note_anchor_guard(
+            report, "section_lyric_normalization", source, candidate
+        )
+        report["music_model_lyric_mapping_index"] = _music_model_lyric_mapping_index(candidate)
         _write_json(report_path, report)
-        passed = _status(report) == "PASS" and output.is_file()
+        passed = stage_status == "PASS" and output.is_file()
         return _manifest("section_lyric_normalization",
-                         status="PASS" if passed else _status(report),
+                         status="PASS" if passed else stage_status,
                          report=report,
-                         artifacts={"musicxml": str(output if output.is_file() else source),
+                         artifacts={"musicxml": str(candidate),
                                     "report": str(report_path)})
 
     def source_metadata_apply(context: AgentContext) -> dict[str, Any]:
@@ -716,8 +1239,11 @@ def build_runtime_handlers(
             return _manifest("source_metadata_apply", status="FAIL", report=result,
                              artifacts={"musicxml": str(output)})
         report_path = _workdir(cfg) / _REPORT_NAME["source_metadata_apply"]
+        result, stage_status = _attach_note_anchor_guard(
+            result, "source_metadata_apply", source, output
+        )
         _write_json(report_path, result)
-        return _manifest("source_metadata_apply", status=_status(result), report=result,
+        return _manifest("source_metadata_apply", status=stage_status, report=result,
                          artifacts={"musicxml": str(output), "report": str(report_path)})
 
     def chord_ocr(context: AgentContext) -> dict[str, Any]:
@@ -739,8 +1265,14 @@ def build_runtime_handlers(
             selected_pdf_pages=prep.get("artifacts", {}).get("lyric_source_pdf_pages"),
             language=str(cfg.get("language", "vie+eng")), dpi=int(cfg.get("dpi", 300)),
         )
-        return _manifest("chord_ocr", status=_status(report), report=report,
-                         artifacts={"musicxml": str(output if output.is_file() else source),
+        candidate = output if output.is_file() else source
+        report, stage_status = _attach_note_anchor_guard(
+            report, "chord_ocr", source, candidate
+        )
+        report["music_model_chord_mapping_index"] = _music_model_chord_mapping_index(candidate)
+        _write_json(report_path, report)
+        return _manifest("chord_ocr", status=stage_status, report=report,
+                         artifacts={"musicxml": str(candidate),
                                     "report": str(report_path)})
 
     def typography_resolution(context: AgentContext) -> dict[str, Any]:
@@ -753,8 +1285,23 @@ def build_runtime_handlers(
             return _manifest("typography_resolution", status="FAIL", report=report,
                              artifacts={"musicxml": str(output)})
         report_path = _workdir(_config(context)) / _REPORT_NAME["typography_resolution"]
+        report, stage_status = _attach_note_anchor_guard(
+            report, "typography_resolution", source, output
+        )
+        harmony_identity_preserved = (
+            _music_model_harmony_identity_signature(source)
+            == _music_model_harmony_identity_signature(output)
+        )
+        report["music_model_harmony_identity_preserved"] = harmony_identity_preserved
+        report["music_model_chord_mapping_index"] = _music_model_chord_mapping_index(output)
+        if not harmony_identity_preserved:
+            stage_status = "FAIL"
+            report["music_model_harmony_identity_issue"] = {
+                "code": "HARMONY_IDENTITY_CHANGED_DURING_TYPOGRAPHY",
+                "message": "Chord root, quality, bass, inversion, offset or degree semantics changed.",
+            }
         _write_json(report_path, report)
-        return _manifest("typography_resolution", status=_status(report), report=report,
+        return _manifest("typography_resolution", status=stage_status, report=report,
                          artifacts={"musicxml": str(output), "report": str(report_path)})
 
     def layout(context: AgentContext) -> dict[str, Any]:
@@ -780,8 +1327,11 @@ def build_runtime_handlers(
             return _manifest("layout", status="FAIL", report=report,
                              artifacts={"musicxml": str(output)})
         report_path = _workdir(cfg) / _REPORT_NAME["layout"]
+        report, stage_status = _attach_note_anchor_guard(
+            report, "layout", source, output
+        )
         _write_json(report_path, report)
-        return _manifest("layout", status=_status(report), report=report,
+        return _manifest("layout", status=stage_status, report=report,
                          artifacts={"musicxml": str(output), "report": str(report_path)})
 
     def musicxml_qa(context: AgentContext) -> dict[str, Any]:
@@ -949,39 +1499,65 @@ def build_runtime_handlers(
         # durations of sounding notes.
         from lxml import etree
 
-        def pitched_signature(path: Path) -> list[tuple[str, str, str, str, str, str]]:
-            parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
-            root = etree.parse(str(path), parser).getroot()
-            def local(node: Any) -> str:
-                return etree.QName(node).localname
-            def child(node: Any, name: str) -> Any:
-                return next((x for x in node if local(x) == name), None)
-            signature = []
-            for part in (x for x in root if local(x) == "part"):
-                for measure in (x for x in part if local(x) == "measure"):
-                    for note in (x for x in measure if local(x) == "note"):
-                        pitch = child(note, "pitch")
-                        if pitch is None:
-                            continue
-                        signature.append((
-                            child(pitch, "step").text or "",
-                            child(pitch, "alter").text if child(pitch, "alter") is not None else "0",
-                            child(pitch, "octave").text or "",
-                            child(note, "duration").text if child(note, "duration") is not None else "",
-                            child(note, "voice").text if child(note, "voice") is not None else "1",
-                            child(note, "staff").text if child(note, "staff") is not None else "1",
-                        ))
-            return signature
-
-        before = pitched_signature(baseline)
-        after = pitched_signature(final_xml)
-        protected_before = _protected_music_event_signature(baseline)
-        protected_after = _protected_music_event_signature(final_xml)
+        before = _raw_musicxml_pitched_signature(baseline)
+        after = _raw_musicxml_pitched_signature(final_xml)
         annotations_baseline = _artifact(typography, "musicxml")
         annotations_before = _engraving_annotation_signature(annotations_baseline)
         annotations_after = _engraving_annotation_signature(final_xml)
         lyrics_before = _lyric_assignment_signature(annotations_baseline)
         lyrics_after = _lyric_assignment_signature(final_xml)
+        raw_tree_before = _raw_musicxml_tree_signature(baseline)
+        raw_tree_after = _raw_musicxml_tree_signature(final_xml)
+        model_tree_before: tuple[Any, ...] = ()
+        model_tree_after: tuple[Any, ...] = ()
+        model_before: list[tuple[str, str, str, str, str, str]] = []
+        model_after: list[tuple[str, str, str, str, str, str]] = []
+        model_annotations_before: tuple[Any, ...] = ()
+        model_annotations_after: tuple[Any, ...] = ()
+        model_lyrics_before: tuple[Any, ...] = ()
+        model_lyrics_after: tuple[Any, ...] = ()
+        model_parse_error = None
+        try:
+            model_tree_before = _music_model_tree_signature(baseline)
+            model_tree_after = _music_model_tree_signature(final_xml)
+            model_before = _music_model_pitched_signature(baseline)
+            model_after = _music_model_pitched_signature(final_xml)
+            model_annotations_before = _music_model_annotation_signature(annotations_baseline)
+            model_annotations_after = _music_model_annotation_signature(final_xml)
+            model_lyrics_before = _music_model_lyric_assignment_signature(annotations_baseline)
+            model_lyrics_after = _music_model_lyric_assignment_signature(final_xml)
+        except Exception as exc:
+            # A malformed/unsupported score must not silently bypass the
+            # independent typed-model comparison.
+            model_parse_error = f"{type(exc).__name__}: {exc}"
+        model_tree_matches_raw = (
+            model_parse_error is None
+            and model_tree_before == raw_tree_before
+            and model_tree_after == raw_tree_after
+        )
+        model_pitch_matches_raw = (
+            model_parse_error is None
+            and model_before == before
+            and model_after == after
+        )
+        model_annotations_match_raw = (
+            model_parse_error is None
+            and model_annotations_before == annotations_before[2]
+            and model_annotations_after == annotations_after[2]
+        )
+        model_lyrics_match_raw = (
+            model_parse_error is None
+            and model_lyrics_before == lyrics_before
+            and model_lyrics_after == lyrics_after
+        )
+        model_matches_raw = (
+            model_tree_matches_raw
+            and model_pitch_matches_raw
+            and model_annotations_match_raw
+            and model_lyrics_match_raw
+        )
+        protected_before = _protected_music_event_signature(baseline)
+        protected_after = _protected_music_event_signature(final_xml)
         issues = []
         review_items = []
         if not source_confirmed:
@@ -990,6 +1566,22 @@ def build_runtime_handlers(
                 "message": (
                     "Pitch/duration match only the provisional OMR baseline. "
                     "A human-confirmed MusicXML source or explicit attestation is required for PASS."
+                ),
+            })
+        if not model_matches_raw:
+            issues.append({
+                "code": "MUSIC_MODEL_SIGNATURE_DIVERGENCE",
+                "model_parse_error": model_parse_error,
+                "raw_baseline_count": len(before),
+                "typed_baseline_count": len(model_before),
+                "raw_final_count": len(after),
+                "typed_final_count": len(model_after),
+                "semantic_tree_signatures_match": model_tree_matches_raw,
+                "annotation_signatures_match": model_annotations_match_raw,
+                "lyric_signatures_match": model_lyrics_match_raw,
+                "message": (
+                    "The typed Music Model could not reproduce the raw XML "
+                    "pitch, annotation or lyric semantic signatures; do not promote this score."
                 ),
             })
         if before != after:
@@ -1045,6 +1637,17 @@ def build_runtime_handlers(
             "pitched_event_count_before": len(before),
             "pitched_event_count_after": len(after),
             "pitched_event_signature_preserved": before == after,
+            "music_model_signature_preserved": model_matches_raw and model_before == model_after,
+            "music_model_full_tree_signature_matches_raw_xml": model_tree_matches_raw,
+            "music_model_annotation_signature_preserved": model_annotations_match_raw and model_annotations_before == model_annotations_after,
+            "music_model_lyric_signature_preserved": model_lyrics_match_raw and model_lyrics_before == model_lyrics_after,
+            "music_model_baseline_event_count": len(model_before),
+            "music_model_final_event_count": len(model_after),
+            "music_model_baseline_annotation_count": sum(len(measure[1]) for part in model_annotations_before for measure in part[1]),
+            "music_model_final_annotation_count": sum(len(measure[1]) for part in model_annotations_after for measure in part[1]),
+            "music_model_baseline_lyric_note_count": sum(len(measure[1]) for part in model_lyrics_before for measure in part[1]),
+            "music_model_final_lyric_note_count": sum(len(measure[1]) for part in model_lyrics_after for measure in part[1]),
+            "music_model_parse_error": model_parse_error,
             "protected_music_semantics_preserved": protected_before == protected_after,
             "engraving_annotations_preserved": annotations_before == annotations_after,
             "lyric_assignment_preserved": lyrics_before == lyrics_after,
