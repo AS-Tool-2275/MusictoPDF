@@ -6,7 +6,11 @@ import pymupdf as fitz
 
 from pdf_visual_qa import MIN_LYRIC_WORD_GAP_PT, MIN_LYRIC_STAFF_CLEARANCE_PT, MIN_LYRIC_CHORD_GAP_PT
 
-from pdf_visual_qa import inspect_pdf_layout, _staff_system_count
+from pdf_visual_qa import (
+    inspect_pdf_layout,
+    _staff_system_count,
+    musicxml_lyric_word_sequences,
+)
 
 
 def _draw_system(page, top):
@@ -189,6 +193,25 @@ class PdfVisualQaTests(unittest.TestCase):
                 for warning in report["warnings"]
             ))
 
+    def test_musicxml_lyric_word_sequences_join_syllabic_fragments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "syllabic.musicxml"
+            path.write_text("""<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>begin</syllabic><text>Al</text></lyric></note>
+    <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>end</syllabic><text>pha</text></lyric></note>
+    <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
+      <lyric number="1"><syllabic>single</syllabic><text>Beta</text></lyric></note>
+  </measure></part>
+</score-partwise>""", encoding="utf-8")
+            sequences = musicxml_lyric_word_sequences(path)
+
+        self.assertEqual(sequences, [["Alpha", "Beta"]])
+
     def test_detects_adjacent_lyric_words_fused_into_one_pdf_text_box(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fused_lyrics.pdf"
@@ -202,6 +225,7 @@ class PdfVisualQaTests(unittest.TestCase):
                 path,
                 expected_system_count=1,
                 lyric_tokens=["Alpha", "Beta"],
+                lyric_word_sequences=[["Alpha", "Beta"]],
             )
 
             self.assertGreater(report["fused_lyric_word_count"], 0)
@@ -212,6 +236,24 @@ class PdfVisualQaTests(unittest.TestCase):
                 warning["code"] == "pdf_fused_lyric_words"
                 for warning in report["warnings"]
             ))
+
+    def test_does_not_flag_one_legitimate_multisyllabic_word_as_fused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "one_word.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((100, 250), "AlphaBeta", fontsize=24)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=1,
+                lyric_tokens=["AlphaBeta"],
+                lyric_word_sequences=[["AlphaBeta"]],
+            )
+
+            self.assertEqual(report["fused_lyric_word_count"], 0)
 
     def test_detects_overlapping_text_boxes(self):
         with tempfile.TemporaryDirectory() as tmp:
