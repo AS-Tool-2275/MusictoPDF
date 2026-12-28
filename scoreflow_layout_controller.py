@@ -54,6 +54,7 @@ def _musicxml_encoded_system_starts(path: str | Path) -> list[int]:
         raise ValueError("MusicXML has no parts from which to read encoded system breaks.")
 
     starts_by_part: list[list[int]] = []
+    page_starts_by_part: list[list[int]] = []
     measure_counts: set[int] = set()
     for part in parts:
         measures = [
@@ -65,6 +66,7 @@ def _musicxml_encoded_system_starts(path: str | Path) -> list[int]:
             raise ValueError("MusicXML part has no measures.")
 
         starts = [1]
+        page_starts: list[int] = []
         for index, measure in enumerate(measures, 1):
             print_node = next((
                 node for node in measure
@@ -77,15 +79,22 @@ def _musicxml_encoded_system_starts(path: str | Path) -> list[int]:
                 or print_node.get("new-page") == "yes"
             ):
                 starts.append(index)
+            if print_node.get("new-page") == "yes":
+                page_starts.append(index)
         starts_by_part.append(sorted(set(starts)))
+        page_starts_by_part.append(page_starts)
 
     if len(measure_counts) != 1:
         raise ValueError("MusicXML parts have different measure counts.")
     if any(starts != starts_by_part[0] for starts in starts_by_part[1:]):
         raise ValueError("MusicXML parts contain inconsistent encoded system breaks.")
+    if any(pages != page_starts_by_part[0] for pages in page_starts_by_part[1:]):
+        raise ValueError("MusicXML parts contain inconsistent encoded page breaks.")
 
     starts = starts_by_part[0]
-    return starts if len(starts) > 1 else []
+    if len(starts) <= 1:
+        return [], []
+    return starts, page_starts_by_part[0]
 
 
 def apply_unified_score_layout(
@@ -135,6 +144,7 @@ def apply_unified_score_layout(
 
     source_report: dict[str, Any] | None = None
     source_starts: list[int] | None = None
+    source_page_starts: list[int] = []
     source_fallback_reason: str | None = None
 
     if preserve_source_breaks and omr_json_path and Path(omr_json_path).is_file():
@@ -207,7 +217,7 @@ def apply_unified_score_layout(
     else:
         if preserve_source_breaks:
             try:
-                source_starts = _musicxml_encoded_system_starts(source)
+                source_starts, source_page_starts = _musicxml_encoded_system_starts(source)
                 if source_starts:
                     source_report = {
                         "engine": "ScoreFlow MusicXML Encoded Layout Preservation",
@@ -215,13 +225,14 @@ def apply_unified_score_layout(
                         "status": "PASS",
                         "source_system_count": len(source_starts),
                         "source_system_starts_1based": source_starts,
+                        "source_page_break_before_measure_1based": source_page_starts,
                         "break_plan": [
                             {
                                 "measure_index": measure_number - 1,
                                 "source_page": None,
                                 "source_system": system_number,
                                 "new_system": system_number > 1,
-                                "new_page": False,
+                                "new_page": measure_number in source_page_starts,
                             }
                             for system_number, measure_number in enumerate(source_starts, 1)
                         ],
@@ -310,6 +321,7 @@ def apply_unified_score_layout(
         "layout_authority": authority,
         "source_layout_status": (source_report or {}).get("status", "NOT_APPLICABLE"),
         "source_system_starts_1based": source_starts,
+        "source_page_break_before_measure_1based": source_page_starts,
         "source_layout_fallback_reason": source_fallback_reason,
         "source_layout_report": source_report,
         "layout_contract": {
