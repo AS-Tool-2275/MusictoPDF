@@ -330,7 +330,10 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                         })
 
                 for marker in (child for child in note if _local(child) == "tie"):
-                    key = ("tie", part_id, voice, staff, pitch_key, "1")
+                    key = (
+                        "tie", part_id, voice, staff, pitch_key, "1",
+                        marker.get("time-only", ""),
+                    )
                     consume("tie", marker, key, location)
 
                 for notation_group in (child for child in note if _local(child) == "notations"):
@@ -343,6 +346,7 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                             kind, part_id, voice, staff,
                             pitch_key if kind == "tied" else None,
                             number,
+                            marker.get("time-only", ""),
                         )
                         consume(kind, marker, key, location)
 
@@ -352,7 +356,7 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
             boundary_markers.append({
                 "code": f"{kind}_start_without_visible_stop",
                 **location,
-                "number": key[-1],
+                "number": key[-2],
                 "advisory": True,
             })
 
