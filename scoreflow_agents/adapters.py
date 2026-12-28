@@ -127,6 +127,46 @@ def _dep(context: AgentContext, task: str) -> dict[str, Any]:
     return dict(value)
 
 
+def _qa_gate_states(
+    dependencies: Mapping[str, Any],
+    stage_names: tuple[str, ...] = (
+        "omr_rest_reconciliation",
+        "lyrics_ocr",
+        "section_lyric_normalization",
+        "source_metadata_apply",
+        "chord_ocr",
+        "typography_resolution",
+        "layout",
+        "musicxml_qa",
+        "musicxml_theory_qa",
+        "musicxml_integrity_qa",
+        "render_pdf",
+        "pdf_visual_qa",
+    ),
+) -> tuple[list[str], list[str]]:
+    """Return failed and review QA stages, ignoring explicitly skipped stages."""
+    failed: list[str] = []
+    review: list[str] = []
+    for name in stage_names:
+        manifest = dependencies.get(name)
+        if not isinstance(manifest, Mapping):
+            continue
+        stage_status = str(manifest.get("status", "")).upper()
+        report = manifest.get("report")
+        report_status = (
+            str(report.get("status", "")).upper()
+            if isinstance(report, Mapping) else ""
+        )
+        statuses = {value for value in (stage_status, report_status) if value}
+        if "FAIL" in statuses or "BLOCKED" in statuses:
+            failed.append(name)
+        elif "REVIEW" in statuses:
+            review.append(name)
+        # PASS and SKIPPED are not blockers. Optional stages are allowed to skip.
+
+    return failed, review
+
+
 def _artifact(manifest: Mapping[str, Any], key: str) -> Path:
     value = manifest.get("artifacts", {}).get(key)
     if not value:
@@ -989,17 +1029,12 @@ def build_runtime_handlers(
             })
         if not final_pdf.is_file() or final_pdf.stat().st_size <= 0:
             issues.append({"code": "PDF_MISSING_OR_EMPTY"})
-        for name, result in (
-            ("musicxml_qa", qa), ("musicxml_theory_qa", theory),
-            ("musicxml_integrity_qa", integrity), ("render_pdf", render),
-            ("pdf_visual_qa", pdfqa),
-        ):
-            if _status(result.get("report")) == "FAIL":
-                issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
-        upstream_review = any(
-            _status(x.get("report")) == "REVIEW"
-            for x in (qa, theory, integrity, render, pdfqa)
-        )
+        failed_gate_stages, review_gate_stages = _qa_gate_states(context.dependencies)
+        for name in failed_gate_stages:
+            issues.append({"code": "UPSTREAM_QA_FAILED", "stage": name})
+        for name in review_gate_stages:
+            review_items.append({"code": "UPSTREAM_QA_REVIEW", "stage": name})
+        upstream_review = bool(review_gate_stages)
         report = {
             "status": "FAIL" if issues else (
                 "REVIEW" if review_items or upstream_review else "PASS"
