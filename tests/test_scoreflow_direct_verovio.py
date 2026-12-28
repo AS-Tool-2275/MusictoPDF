@@ -1159,7 +1159,7 @@ class DirectVerovioTests(unittest.TestCase):
             output = Path(td) / "three_verses_then_single_verse.pdf"
             score = XML.replace(
                 '<print new-page="yes"/>',
-                '<print new-system="yes"/>',
+                "",
                 1,
             ).replace(
                 '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>',
@@ -1168,22 +1168,53 @@ class DirectVerovioTests(unittest.TestCase):
                 '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
                 1,
             )
-            source.write_text(score, encoding="utf-8")
+            fixture_root = etree.fromstring(score.encode("utf-8"))
+            fixture_part = next(
+                node for node in fixture_root
+                if etree.QName(node).localname == "part"
+            )
+            fixture_measures = [
+                node for node in fixture_part
+                if etree.QName(node).localname == "measure"
+            ]
+            # Expand to two six-measure systems so staff geometry is realistic
+            # at projection scale. Keep the three-row block in system 1 and
+            # exactly one lyric row at the start of system 2.
+            for cycle in range(2):
+                for original_index, original in enumerate(fixture_measures):
+                    clone = deepcopy(original)
+                    clone.set("number", str(len([
+                        node for node in fixture_part
+                        if etree.QName(node).localname == "measure"
+                    ]) + 1))
+                    for child in list(clone):
+                        if etree.QName(child).localname == "print":
+                            clone.remove(child)
+                    if not (cycle == 0 and original_index == 2):
+                        for lyric in list(clone.iter()):
+                            if etree.QName(lyric).localname == "lyric":
+                                parent = lyric.getparent()
+                                if parent is not None:
+                                    parent.remove(lyric)
+                    fixture_part.append(clone)
+            source.write_bytes(etree.tostring(
+                fixture_root, encoding="UTF-8", xml_declaration=True, pretty_print=True
+            ))
 
             layout = optimize_musicxml_layout(
                 source,
                 optimized,
-                page_width_mm=160.0,
+                page_width_mm=406.4,
                 page_height_mm=228.6,
                 margin_mm=6.35,
                 systems_per_page=4,
-                fixed_system_starts_1based=[1, 3],
+                fixed_system_starts_1based=[1, 7],
                 target_system_count=2,
                 lyric_font_size_pt=16.0,
             )
             self.assertEqual(layout["status"], "PASS", layout)
             self.assertEqual(layout["system_count"], 2, layout)
-            self.assertEqual(layout["system_starts_1based"], [1, 3], layout)
+            self.assertEqual(layout["system_starts_1based"], [1, 7], layout)
             self.assertEqual(
                 [item["lyric_verse_rows"] for item in layout["system_distance_mm_by_system"]],
                 [3, 1],
@@ -1210,7 +1241,7 @@ class DirectVerovioTests(unittest.TestCase):
             report = render_musicxml_to_pdf(
                 optimized,
                 output,
-                page_width_mm=160.0,
+                page_width_mm=406.4,
                 page_height_mm=228.6,
                 margin_mm=6.35,
                 systems_per_page=4,
@@ -1245,11 +1276,10 @@ class DirectVerovioTests(unittest.TestCase):
                     "mei_layout_marker_report": report.get("mei_layout_marker_report"),
                     "musicxml_system_starts": layout.get("system_starts_1based"),
                     "spacing_report": spacing,
-                    "toolkit_log": report.get("toolkit_log"),
                 })
                 final_verse = [
                     word for word in page.get_text("words")
-                    if unicodedata.normalize("NFC", str(word[4])).strip() == "Đường"
+                    if unicodedata.normalize("NFC", str(word[4])).strip() == "về"
                 ]
                 self.assertEqual(len(final_verse), 1, page.get_text("words"))
                 next_staff_top_pt = systems[1]["top_px"] / 2.0
