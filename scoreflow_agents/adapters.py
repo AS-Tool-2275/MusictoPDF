@@ -662,7 +662,20 @@ def build_runtime_handlers(
         metadata = _dep(context, "source_metadata")
         source = _artifact(sections, "musicxml")
         report = metadata.get("report")
-        if _is_musicxml(cfg, sources) or not isinstance(report, Mapping) or _status(report) != "PASS":
+        has_header_ocr_evidence = bool(
+            isinstance(report, Mapping)
+            and any(
+                isinstance(item, Mapping)
+                and str(item.get("zone", "")).casefold() == "header"
+                and str(item.get("text", "")).strip()
+                for item in report.get("raw_lines", [])
+            )
+        )
+        if (
+            _is_musicxml(cfg, sources)
+            or not isinstance(report, Mapping)
+            or (_status(report) != "PASS" and not has_header_ocr_evidence)
+        ):
             return _manifest("source_metadata_apply", status="SKIPPED",
                              artifacts={"musicxml": str(source)})
         modules = _load_modules()
