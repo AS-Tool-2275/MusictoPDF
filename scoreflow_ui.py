@@ -1053,7 +1053,19 @@ elif run and uploaded:
 
                             # Keep non-lyric metadata in MusicXML identification/miscellaneous
                             # fields. Do not place titles, links or credits on lyric syllables.
-                            if source_metadata_report and source_metadata_report.get("status") == "PASS":
+                            metadata_header_evidence_available = bool(
+                                source_metadata_report
+                                and any(
+                                    isinstance(item, dict)
+                                    and str(item.get("zone", "")).casefold() == "header"
+                                    and str(item.get("text", "")).strip()
+                                    for item in source_metadata_report.get("raw_lines", [])
+                                )
+                            )
+                            if source_metadata_report and (
+                                source_metadata_report.get("status") == "PASS"
+                                or metadata_header_evidence_available
+                            ):
                                 try:
                                     metadata_musicxml = work / f"{output_stem}.metadata.musicxml"
                                     source_metadata_apply_report = apply_source_metadata_to_musicxml(
@@ -1062,6 +1074,16 @@ elif run and uploaded:
                                         source_metadata_report,
                                     )
                                     source_for_render = metadata_musicxml
+                                    source_metadata_json.write_text(
+                                        json.dumps(source_metadata_report, ensure_ascii=False, indent=2),
+                                        encoding="utf-8",
+                                    )
+                                    process_log.append(
+                                        "[METADATA] "
+                                        f"title={source_metadata_report.get('title') or 'NOT_PROVIDED'} · "
+                                        f"composer={source_metadata_report.get('composer') or 'NOT_PROVIDED'} · "
+                                        f"resolution={(source_metadata_apply_report or {}).get('title_resolution', {}).get('status', 'UNKNOWN')}"
+                                    )
                                 except Exception as metadata_apply_exc:
                                     st.warning(
                                         "Không gắn được metadata vào MusicXML: "
