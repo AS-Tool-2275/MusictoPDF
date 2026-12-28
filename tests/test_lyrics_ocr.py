@@ -26,6 +26,7 @@ from lyrics_ocr import (
     _has_unmatched_lyric_between,
     _resolve_lyric_track_for_system,
     _ensure_lyric_anchor_address,
+    _build_typed_note_index,
     _resolve_lyric_verse,
     _advance_chorus_state_before_row,
     recover_lyrics_from_source,
@@ -268,6 +269,8 @@ class LyricsOcrTests(unittest.TestCase):
             {"measureIndex": 0, "positionInMeasure": x, "clefBottomDiatonic": 28, "staffStep": step, "staffIndex": 0}
             for x, step in zip((0.10, 0.32, 0.58, 0.86), (0, 1, 2, 3))
         ]
+        typed_note_index = _build_typed_note_index(root)
+        self.assertEqual(len(typed_note_index), 8)
         result = _resolve_lyric_track_for_system(
             root.xpath("//*[local-name()='part']"),
             {
@@ -277,6 +280,7 @@ class LyricsOcrTests(unittest.TestCase):
             0,
             1,
             {"measure_indices": [0]},
+            typed_note_index=typed_note_index,
         )
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(result["selected_voice"], "1")
@@ -743,7 +747,8 @@ class LyricsOcrTests(unittest.TestCase):
                 ],
             }
 
-            def resolve_track(parts, score, offset, total_regions, system):
+            def resolve_track(parts, score, offset, total_regions, system, typed_note_index=None):
+                self.assertEqual(len(typed_note_index or {}), 4)
                 part = parts[0]
                 notes = part.xpath("./*[local-name()='measure']/*[local-name()='note']")
                 return {
