@@ -36,7 +36,20 @@ def _source_system_starts(report: dict[str, Any]) -> list[int]:
     return starts
 
 
-def _musicxml_encoded_system_starts(path: str | Path) -> list[int]:
+def _source_page_starts(report: dict[str, Any]) -> list[int]:
+    """Return validated 1-based measure starts that begin a source page."""
+    plan = report.get("break_plan") or []
+    starts = sorted({
+        int(item["measure_index"]) + 1
+        for item in plan
+        if item.get("measure_index") is not None and item.get("new_page")
+    })
+    if any(value <= 1 for value in starts):
+        raise ValueError("Source OMR page breaks must begin after measure 1.")
+    return starts
+
+
+def _musicxml_encoded_system_starts(path: str | Path) -> tuple[list[int], list[int]]:
     """Read validated system starts already encoded in an uploaded MusicXML.
 
     MusicXML-only runs do not have an OMR JSON source map. In that route, the
@@ -159,6 +172,7 @@ def apply_unified_score_layout(
                 )
                 if source_report.get("status") == "PASS":
                     source_starts = _source_system_starts(source_report)
+                    source_page_starts = _source_page_starts(source_report)
                 else:
                     source_fallback_reason = "; ".join(
                         str(item) for item in source_report.get("warnings", [])
@@ -176,6 +190,7 @@ def apply_unified_score_layout(
                 target,
                 omr_json_path=omr_json_path,
                 fixed_system_starts_1based=source_starts,
+                fixed_page_start_measures_1based=source_page_starts,
                 page_width_mm=page_width_mm,
                 page_height_mm=page_height_mm,
                 margin_mm=margin_mm,
@@ -258,6 +273,7 @@ def apply_unified_score_layout(
             target,
             omr_json_path=omr_json_path,
             fixed_system_starts_1based=source_starts,
+            fixed_page_start_measures_1based=source_page_starts,
             page_width_mm=page_width_mm,
             page_height_mm=page_height_mm,
             margin_mm=margin_mm,
