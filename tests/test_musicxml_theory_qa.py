@@ -205,5 +205,22 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertIn("invalid_slur_type", codes)
         self.assertFalse(report["notation_relationships"]["music_content_modified"])
 
+    def test_tie_pairing_keeps_repeat_applicability_separate(self):
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+            <tie type="start" time-only="1"/></note>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+            <tie type="stop" time-only="2"/></note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "time_only_ties.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        self.assertEqual(report["status"], "PASS")
+        codes = [item["code"] for item in report["notation_relationships"]["boundary_markers"]]
+        self.assertIn("tie_stop_without_visible_start", codes)
+        self.assertIn("tie_start_without_visible_stop", codes)
+
 if __name__ == "__main__":
     unittest.main()
