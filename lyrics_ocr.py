@@ -519,6 +519,61 @@ def _note_track_key(note: etree._Element) -> tuple[str, str]:
     return staff, voice
 
 
+
+
+def _ensure_lyric_anchor_address(
+    anchor: dict[str, Any],
+    *,
+    part: etree._Element | None,
+    eligible_part_index: int | None,
+) -> dict[str, Any]:
+    """Complete a note anchor with the stable MusicXML note address."""
+    note = anchor.get("note")
+    if note is None:
+        raise ValueError("A lyric anchor is missing its MusicXML note element.")
+    measure_node = note.getparent()
+    if measure_node is None or _local(measure_node) != "measure":
+        raise ValueError("A lyric anchor note is not a direct child of a measure.")
+
+    measure_number = str(measure_node.get("number", anchor.get("measure", "")))
+    measure_index = anchor.get("measure_index")
+    if measure_index is None:
+        measure_number_value = anchor.get("measure")
+        measure_index = (
+            int(measure_number_value) - 1
+            if str(measure_number_value).isdigit() and int(measure_number_value) > 0
+            else None
+        )
+    note_index = anchor.get("note_index")
+    if note_index is None:
+        note_index = next(
+            (
+                index for index, node in enumerate(
+                    (child for child in measure_node if _local(child) == "note"), 1
+                )
+                if node is note
+            ),
+            None,
+        )
+    staff, voice = _note_track_key(note)
+    pitch_node = _child(note, "pitch")
+    pitch = None if pitch_node is None else {
+        "step": _text(_child(pitch_node, "step")),
+        "alter": _text(_child(pitch_node, "alter")) or "0",
+        "octave": _text(_child(pitch_node, "octave")),
+    }
+    anchor.setdefault("part_id", part.get("id") if part is not None else None)
+    anchor.setdefault("eligible_part_index", eligible_part_index)
+    anchor.setdefault("measure_index", measure_index)
+    anchor.setdefault("measure_number", measure_number)
+    anchor.setdefault("note_index", note_index)
+    anchor.setdefault("voice", voice)
+    anchor.setdefault("staff", staff)
+    anchor.setdefault("pitch", pitch)
+    anchor.setdefault("duration", _text(_child(note, "duration")))
+    return anchor
+
+
 def _match_notes(
     score: dict[str, Any],
     offset: int,
@@ -1452,6 +1507,12 @@ def recover_lyrics_from_source(
                 anchors.extend(
                     item for item in track_resolution.get("anchors_by_measure", {}).get(offset + local_index, [])
                     if not item["tie_continuation"]
+                )
+            for anchor in anchors:
+                _ensure_lyric_anchor_address(
+                    anchor,
+                    part=selected_part,
+                    eligible_part_index=selected_part_index,
                 )
             anchors.sort(key=lambda item: item["x"])
             system_result = {
