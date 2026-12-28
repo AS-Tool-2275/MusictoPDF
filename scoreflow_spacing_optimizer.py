@@ -1302,6 +1302,7 @@ def _optimize_musicxml_layout_once(
     *,
     omr_json_path: str | None = None,
     fixed_system_starts_1based: list[int] | None = None,
+    fixed_page_start_measures_1based: list[int] | None = None,
     page_width_mm: float = 406.4,
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
@@ -1472,14 +1473,58 @@ def _optimize_musicxml_layout_once(
                 2,
             )
 
-    page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
-        [float(item["system_pitch_mm"]) for item in system_plans],
-        page_height_mm=page_height_mm,
-        margin_mm=margin_mm,
-        max_systems_per_page=systems_per_page,
-        reserved_vertical_mm=14.5,
-        terminal_heights_mm=[float(item["terminal_height_mm"]) for item in system_plans],
+    system_starts_1based = [int(item["first_measure"]) for item in system_plans]
+    fixed_page_starts = (
+        [int(value) for value in fixed_page_start_measures_1based]
+        if fixed_page_start_measures_1based is not None else None
     )
+    if fixed_page_starts is None:
+        page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
+            [float(item["system_pitch_mm"]) for item in system_plans],
+            page_height_mm=page_height_mm,
+            margin_mm=margin_mm,
+            max_systems_per_page=systems_per_page,
+            reserved_vertical_mm=14.5,
+            terminal_heights_mm=[float(item["terminal_height_mm"]) for item in system_plans],
+        )
+    else:
+        if (
+            fixed_page_starts != sorted(set(fixed_page_starts))
+            or any(value not in system_starts_1based for value in fixed_page_starts)
+            or any(value <= 1 for value in fixed_page_starts)
+        ):
+            raise ValueError(
+                "fixed_page_start_measures_1based must be sorted unique system starts after measure 1."
+            )
+        forced_indices = [
+            system_starts_1based.index(value)
+            for value in fixed_page_starts
+        ]
+        segment_starts = [0, *forced_indices]
+        segment_ends = [*forced_indices, len(system_plans)]
+        page_break_indices = []
+        page_distribution = []
+        vertical_page_budget_mm = None
+        pitches = [float(item["system_pitch_mm"]) for item in system_plans]
+        terminals = [float(item["terminal_height_mm"]) for item in system_plans]
+        for segment_index, (segment_start, segment_end) in enumerate(
+            zip(segment_starts, segment_ends)
+        ):
+            local_breaks, local_distribution, local_budget = _pack_systems_by_vertical_budget(
+                pitches[segment_start:segment_end],
+                page_height_mm=page_height_mm,
+                margin_mm=margin_mm,
+                max_systems_per_page=systems_per_page,
+                reserved_vertical_mm=14.5,
+                terminal_heights_mm=terminals[segment_start:segment_end],
+            )
+            if segment_index > 0:
+                page_break_indices.append(segment_start)
+            page_break_indices.extend(segment_start + value for value in local_breaks)
+            page_distribution.extend(local_distribution)
+            vertical_page_budget_mm = local_budget
+        if vertical_page_budget_mm is None:
+            raise RuntimeError("No page segments were produced by fixed source page packing.")
     page_start_systems = set(page_break_indices)
     page_number_by_system: list[int] = []
     for page_number, count in enumerate(page_distribution, 1):
@@ -1650,6 +1695,7 @@ def optimize_musicxml_layout(
     *,
     omr_json_path: str | None = None,
     fixed_system_starts_1based: list[int] | None = None,
+    fixed_page_start_measures_1based: list[int] | None = None,
     page_width_mm: float = 406.4,
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
@@ -1697,6 +1743,7 @@ def optimize_musicxml_layout(
                 input_musicxml, candidate_path,
                 omr_json_path=omr_json_path,
                 fixed_system_starts_1based=fixed_system_starts_1based,
+                fixed_page_start_measures_1based=fixed_page_start_measures_1based,
                 page_width_mm=page_width_mm,
                 page_height_mm=page_height_mm,
                 margin_mm=margin_mm,
