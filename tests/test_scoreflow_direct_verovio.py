@@ -1238,7 +1238,15 @@ class DirectVerovioTests(unittest.TestCase):
             with fitz.open(output) as document:
                 page = document[0]
                 count, systems = _staff_system_count(page, dpi=144)
-                self.assertEqual(count, 2, systems)
+                self.assertEqual(count, 2, {
+                    "detected_systems": systems,
+                    "page_count": report.get("page_count"),
+                    "page_reports": report.get("pages"),
+                    "mei_layout_marker_report": report.get("mei_layout_marker_report"),
+                    "musicxml_system_starts": layout.get("system_starts_1based"),
+                    "spacing_report": spacing,
+                    "toolkit_log": report.get("toolkit_log"),
+                })
                 final_verse = [
                     word for word in page.get_text("words")
                     if unicodedata.normalize("NFC", str(word[4])).strip() == "Đường"
