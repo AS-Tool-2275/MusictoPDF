@@ -1157,6 +1157,7 @@ def build_runtime_handlers(
         report, stage_status = _attach_note_anchor_guard(
             report, "lyrics_ocr", source_xml, candidate_xml
         )
+        report["music_model_lyric_mapping_index"] = _music_model_lyric_mapping_index(candidate_xml)
         _write_json(report_path, report)
         return _manifest("lyrics_ocr", status=stage_status, report=report,
                          artifacts={"musicxml": str(candidate_xml),
@@ -1208,6 +1209,7 @@ def build_runtime_handlers(
         report, stage_status = _attach_note_anchor_guard(
             report, "section_lyric_normalization", source, candidate
         )
+        report["music_model_lyric_mapping_index"] = _music_model_lyric_mapping_index(candidate)
         _write_json(report_path, report)
         passed = stage_status == "PASS" and output.is_file()
         return _manifest("section_lyric_normalization",
@@ -1267,6 +1269,7 @@ def build_runtime_handlers(
         report, stage_status = _attach_note_anchor_guard(
             report, "chord_ocr", source, candidate
         )
+        report["music_model_chord_mapping_index"] = _music_model_chord_mapping_index(candidate)
         _write_json(report_path, report)
         return _manifest("chord_ocr", status=stage_status, report=report,
                          artifacts={"musicxml": str(candidate),
@@ -1285,6 +1288,18 @@ def build_runtime_handlers(
         report, stage_status = _attach_note_anchor_guard(
             report, "typography_resolution", source, output
         )
+        harmony_identity_preserved = (
+            _music_model_harmony_identity_signature(source)
+            == _music_model_harmony_identity_signature(output)
+        )
+        report["music_model_harmony_identity_preserved"] = harmony_identity_preserved
+        report["music_model_chord_mapping_index"] = _music_model_chord_mapping_index(output)
+        if not harmony_identity_preserved:
+            stage_status = "FAIL"
+            report["music_model_harmony_identity_issue"] = {
+                "code": "HARMONY_IDENTITY_CHANGED_DURING_TYPOGRAPHY",
+                "message": "Chord root, quality, bass, inversion, offset or degree semantics changed.",
+            }
         _write_json(report_path, report)
         return _manifest("typography_resolution", status=stage_status, report=report,
                          artifacts={"musicxml": str(output), "report": str(report_path)})
