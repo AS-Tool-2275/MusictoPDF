@@ -386,5 +386,32 @@ class TestScoreFlowMusicModel(unittest.TestCase):
         self.assertEqual(attrs.components[3].children[0].text, "4")
 
 
+
+    def test_preserves_comments_and_processing_instructions_without_misreading_them(self):
+        score = parse_musicxml("""<?xml version="1.0"?>
+          <score-partwise version="4.0">
+            <work><work-title>Comment-safe score</work-title></work>
+            <!-- Editorial header comment -->
+            <?score-editor source="test"?>
+            <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+            <part id="P1"><measure number="1">
+              <!-- Measure annotation, not a musical event -->
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+              <!-- Preserve the comment in measure order -->
+              <?score-editor note="next"?>
+              <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration></note>
+            </measure></part>
+          </score-partwise>""")
+        measure = score.parts[0].measures[0]
+        self.assertEqual(
+            [event.kind for event in measure.events],
+            ["#comment", "note", "#comment", "#processing-instruction", "note"],
+        )
+        self.assertIn("Measure annotation", measure.events[0].source_xml)
+        self.assertIn("Preserve the comment", measure.events[2].source_xml)
+        self.assertIn("score-editor", measure.events[3].source_xml)
+        self.assertEqual(sum(event.note is not None for event in measure.events), 2)
+        self.assertIn("Editorial header comment", score.source_xml)
+
 if __name__ == "__main__":
     unittest.main()
