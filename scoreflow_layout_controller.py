@@ -16,6 +16,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from lxml import etree
+
 from omr_layout_preserve import preserve_source_system_layout
 from scoreflow_spacing_optimizer import optimize_musicxml_layout
 
@@ -32,6 +34,80 @@ def _source_system_starts(report: dict[str, Any]) -> list[int]:
     if len(starts) != int(report.get("source_system_count", len(starts))):
         raise ValueError("Source OMR system map contains duplicate or missing measure starts.")
     return starts
+
+
+def _source_page_starts(report: dict[str, Any]) -> list[int]:
+    """Return validated 1-based measure starts that begin a source page."""
+    plan = report.get("break_plan") or []
+    starts = sorted({
+        int(item["measure_index"]) + 1
+        for item in plan
+        if item.get("measure_index") is not None and item.get("new_page")
+    })
+    if any(value <= 1 for value in starts):
+        raise ValueError("Source OMR page breaks must begin after measure 1.")
+    return starts
+
+
+def _musicxml_encoded_system_starts(path: str | Path) -> tuple[list[int], list[int]]:
+    """Read validated system starts already encoded in an uploaded MusicXML.
+
+    MusicXML-only runs do not have an OMR JSON source map. In that route, the
+    explicit <print new-system="yes"> / <print new-page="yes"> directives are
+    the only available source-layout evidence. Preserve them rather than
+    silently replacing the score's authored system boundaries with DP breaks.
+    """
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=False)
+    root = etree.parse(str(path), parser).getroot()
+    if etree.QName(root).localname != "score-partwise":
+        raise ValueError("MusicXML encoded layout requires a score-partwise document.")
+
+    parts = [node for node in root if etree.QName(node).localname == "part"]
+    if not parts:
+        raise ValueError("MusicXML has no parts from which to read encoded system breaks.")
+
+    starts_by_part: list[list[int]] = []
+    page_starts_by_part: list[list[int]] = []
+    measure_counts: set[int] = set()
+    for part in parts:
+        measures = [
+            node for node in part
+            if etree.QName(node).localname == "measure"
+        ]
+        measure_counts.add(len(measures))
+        if not measures:
+            raise ValueError("MusicXML part has no measures.")
+
+        starts = [1]
+        page_starts: list[int] = []
+        for index, measure in enumerate(measures, 1):
+            print_node = next((
+                node for node in measure
+                if etree.QName(node).localname == "print"
+            ), None)
+            if print_node is None:
+                continue
+            if (
+                print_node.get("new-system") == "yes"
+                or print_node.get("new-page") == "yes"
+            ):
+                starts.append(index)
+            if print_node.get("new-page") == "yes":
+                page_starts.append(index)
+        starts_by_part.append(sorted(set(starts)))
+        page_starts_by_part.append(page_starts)
+
+    if len(measure_counts) != 1:
+        raise ValueError("MusicXML parts have different measure counts.")
+    if any(starts != starts_by_part[0] for starts in starts_by_part[1:]):
+        raise ValueError("MusicXML parts contain inconsistent encoded system breaks.")
+    if any(pages != page_starts_by_part[0] for pages in page_starts_by_part[1:]):
+        raise ValueError("MusicXML parts contain inconsistent encoded page breaks.")
+
+    starts = starts_by_part[0]
+    if len(starts) <= 1:
+        return [], []
+    return starts, page_starts_by_part[0]
 
 
 def apply_unified_score_layout(
@@ -81,6 +157,7 @@ def apply_unified_score_layout(
 
     source_report: dict[str, Any] | None = None
     source_starts: list[int] | None = None
+    source_page_starts: list[int] = []
     source_fallback_reason: str | None = None
 
     if preserve_source_breaks and omr_json_path and Path(omr_json_path).is_file():
@@ -95,6 +172,7 @@ def apply_unified_score_layout(
                 )
                 if source_report.get("status") == "PASS":
                     source_starts = _source_system_starts(source_report)
+                    source_page_starts = _source_page_starts(source_report)
                 else:
                     source_fallback_reason = "; ".join(
                         str(item) for item in source_report.get("warnings", [])
@@ -112,6 +190,7 @@ def apply_unified_score_layout(
                 target,
                 omr_json_path=omr_json_path,
                 fixed_system_starts_1based=source_starts,
+                fixed_page_start_measures_1based=source_page_starts,
                 page_width_mm=page_width_mm,
                 page_height_mm=page_height_mm,
                 margin_mm=margin_mm,
@@ -152,12 +231,49 @@ def apply_unified_score_layout(
                 )
     else:
         if preserve_source_breaks:
-            source_fallback_reason = "source_omr_system_map_unavailable"
+            try:
+                source_starts, source_page_starts = _musicxml_encoded_system_starts(source)
+                if source_starts:
+                    source_report = {
+                        "engine": "ScoreFlow MusicXML Encoded Layout Preservation",
+                        "version": "1.0.0",
+                        "status": "PASS",
+                        "source_system_count": len(source_starts),
+                        "source_system_starts_1based": source_starts,
+                        "source_page_break_before_measure_1based": source_page_starts,
+                        "break_plan": [
+                            {
+                                "measure_index": measure_number - 1,
+                                "source_page": None,
+                                "source_system": system_number,
+                                "new_system": system_number > 1,
+                                "new_page": measure_number in source_page_starts,
+                            }
+                            for system_number, measure_number in enumerate(source_starts, 1)
+                        ],
+                        "principle": (
+                            "Uploaded MusicXML system starts are locked; vertical page packing "
+                            "may repaginate them for the selected presentation profile."
+                        ),
+                    }
+                else:
+                    source_starts = None
+                    source_fallback_reason = "musicxml_encoded_system_breaks_unavailable"
+            except Exception as exc:
+                source_fallback_reason = f"{type(exc).__name__}: {exc}"
+                source_report = {
+                    "engine": "ScoreFlow MusicXML Encoded Layout Preservation",
+                    "version": "1.0.0",
+                    "status": "REVIEW",
+                    "warnings": [source_fallback_reason],
+                }
+
         layout_report = optimize_musicxml_layout(
             source,
             target,
             omr_json_path=omr_json_path,
-            fixed_system_starts_1based=None,
+            fixed_system_starts_1based=source_starts,
+            fixed_page_start_measures_1based=source_page_starts,
             page_width_mm=page_width_mm,
             page_height_mm=page_height_mm,
             margin_mm=margin_mm,
@@ -171,8 +287,35 @@ def apply_unified_score_layout(
             minimum_lyric_font_size_pt=effective_minimum_font_size,
         )
 
+        if source_starts is not None and layout_report.get("status") != "PASS":
+            source_fallback_reason = (
+                "encoded_musicxml_breaks_do_not_fit_v2_measured_width_or_vertical_constraints"
+            )
+            source_starts = None
+            layout_report = optimize_musicxml_layout(
+                source,
+                target,
+                omr_json_path=omr_json_path,
+                fixed_system_starts_1based=None,
+                page_width_mm=page_width_mm,
+                page_height_mm=page_height_mm,
+                margin_mm=margin_mm,
+                systems_per_page=systems_per_page,
+                target_system_count=target_system_count,
+                lyric_font_size_pt=lyric_font_size_pt,
+                lyric_font_family=lyric_font_family,
+                lyric_font_path=lyric_font_path,
+                chord_font_size_pt=chord_font_size_pt,
+                auto_fit_lyric_size=effective_auto_fit,
+                minimum_lyric_font_size_pt=effective_minimum_font_size,
+            )
+
     authority = (
-        "source_breaks_locked_with_v2_content_geometry"
+        (
+            "source_breaks_locked_with_v2_content_geometry"
+            if omr_json_path and Path(omr_json_path).is_file()
+            else "musicxml_encoded_breaks_locked_with_v2_content_geometry"
+        )
         if source_starts is not None and layout_report.get("status") == "PASS"
         else "v1_phrase_aware_dp_with_v2_content_geometry"
     )
@@ -194,6 +337,7 @@ def apply_unified_score_layout(
         "layout_authority": authority,
         "source_layout_status": (source_report or {}).get("status", "NOT_APPLICABLE"),
         "source_system_starts_1based": source_starts,
+        "source_page_break_before_measure_1based": source_page_starts,
         "source_layout_fallback_reason": source_fallback_reason,
         "source_layout_report": source_report,
         "layout_contract": {

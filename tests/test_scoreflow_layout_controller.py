@@ -68,6 +68,97 @@ class UnifiedLayoutControllerTests(unittest.TestCase):
             )
             self.assertEqual(len(tree.xpath("//*[local-name()='lyric']")), 4)
 
+    def test_musicxml_only_layout_preserves_encoded_system_starts(self):
+        tree = etree.fromstring(_xml(37).encode("utf-8"))
+        part = next(node for node in tree if etree.QName(node).localname == "part")
+        measures = [
+            node for node in part
+            if etree.QName(node).localname == "measure"
+        ]
+        source_starts = [1, 6, 11, 16, 20, 24, 29, 33]
+
+        for measure_number in source_starts[1:]:
+            marker = etree.Element("print")
+            marker.set("new-system", "yes")
+            if measure_number == 20:
+                marker.set("new-page", "yes")
+            measures[measure_number - 1].insert(0, marker)
+
+        # Three verse rows end at measure 19. The chorus (lyric number 4)
+        # begins at measure 20, so it must start its own system instead of
+        # being folded into the tail of the third-verse system.
+        for index, measure in enumerate(measures):
+            note = next(
+                node for node in measure
+                if etree.QName(node).localname == "note"
+            )
+            lyrics = [
+                node for node in note
+                if etree.QName(node).localname == "lyric"
+            ]
+            for lyric in lyrics:
+                note.remove(lyric)
+            verse_numbers = ("1", "2", "3") if index < 19 else ("4",)
+            for verse in verse_numbers:
+                lyric = etree.SubElement(note, "lyric", number=verse)
+                etree.SubElement(lyric, "syllabic").text = "single"
+                etree.SubElement(lyric, "text").text = f"word{verse}_{index + 1}"
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            source = folder / "source_with_encoded_breaks.musicxml"
+            target = folder / "unified.musicxml"
+            source.write_bytes(etree.tostring(
+                tree, encoding="UTF-8", xml_declaration=True, pretty_print=True
+            ))
+            report = apply_unified_score_layout(
+                source,
+                target,
+                omr_json_path=None,
+                page_width_mm=406.4,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                lyric_font_size_pt=32.95,
+                automation_mode="assisted",
+                auto_fit_lyric_size=False,
+            )
+
+            self.assertEqual(report["status"], "PASS", report)
+            self.assertEqual(
+                report["layout_authority"],
+                "musicxml_encoded_breaks_locked_with_v2_content_geometry",
+            )
+            self.assertEqual(report["source_layout_status"], "PASS")
+            self.assertEqual(report["source_system_starts_1based"], source_starts)
+            self.assertEqual(report["source_page_break_before_measure_1based"], [20])
+            self.assertEqual(
+                report["source_layout_report"]["source_page_break_before_measure_1based"],
+                [20],
+            )
+            self.assertEqual(report["system_starts_1based"], source_starts)
+            self.assertIn(20, report["page_break_before_systems_1based"])
+            self.assertEqual(report["systems_per_page_actual"][0], 2)
+            self.assertGreaterEqual(len(report["systems_per_page_actual"]), 2)
+            self.assertEqual(
+                [item["lyric_verse_rows"] for item in report["system_distance_mm_by_system"]],
+                [3, 3, 3, 3, 1, 1, 1, 1],
+            )
+            self.assertEqual(report["music_content_changed"], False)
+
+            output_tree = etree.parse(str(target))
+            output_measures = output_tree.xpath(
+                "//*[local-name()='part'][1]/*[local-name()='measure']"
+            )
+            actual_starts = [1] + [
+                index + 1 for index, measure in enumerate(output_measures[1:], 1)
+                if measure.xpath(
+                    "boolean(./*[local-name()='print'][@new-system='yes' or @new-page='yes'])"
+                )
+            ]
+            self.assertEqual(actual_starts, source_starts)
+            self.assertTrue(target.is_file())
+
     def test_untrusted_source_map_falls_back_to_one_phrase_aware_dp_authority(self):
         omr = {
             "pages": [{

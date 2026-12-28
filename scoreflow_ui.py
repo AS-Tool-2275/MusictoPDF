@@ -341,15 +341,17 @@ with st.sidebar:
     systems = st.slider("Systems per page (chỉ Standard)", 2, 10, 4, disabled=profile != "standard")
     renderer = st.selectbox(
         "PDF renderer",
-        ["auto", "verovio", "python"],
+        ["verovio", "auto", "python"],
         index=0,
         format_func=lambda v: {
             "auto": "Auto – Verovio ưu tiên",
             "verovio": "Verovio – engraving chính",
             "python": "Python Vector – fallback Format 2027",
         }[v],
-        help="Bản Cloud không yêu cầu cài MuseScore hoặc LilyPond. Format 2026 cần Verovio; Python fallback hiện dành cho Format 2027/Standard.",
+        help="Nghiệm thu/production: chọn Verovio. Auto ưu tiên Verovio. Python Vector là fallback thử nghiệm cho Format 2027/Standard, chỉ dùng Preview; không dùng để nghiệm thu phát hành.",
     )
+    if renderer == "python":
+        st.warning("Python Vector đang ở chế độ fallback thử nghiệm. Dùng Verovio để nghiệm thu PDF; không phát hành kết quả chỉ dựa trên renderer fallback.")
 
     st.header("2. OMR – PDF / ảnh")
     meter_labels = [

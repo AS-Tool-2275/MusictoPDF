@@ -43,7 +43,7 @@ DEFAULT_FONT_LINE_HEIGHT_EM = 1.36
 # explicit room after the previous lyric block so chord labels cannot collide
 # with the last verse row when the renderer places them above that staff.
 CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM = 30.0
-MIN_LYRIC_WORD_GAP_MM = 3.0
+MIN_LYRIC_WORD_GAP_MM = 3.5
 MIN_LYRIC_STAFF_CLEARANCE_PT = 10.0
 
 
@@ -1194,7 +1194,7 @@ def apply_lyric_typography(
     system_starts = [0] if first_part_measures else []
     for index, measure in enumerate(first_part_measures[1:], 1):
         print_node = _measure_start_print(measure)
-        if print_node is not None and print_node.get("new-system") == "yes":
+        if print_node is not None and (print_node.get("new-system") == "yes" or print_node.get("new-page") == "yes"):
             system_starts.append(index)
 
     scaling = _child(_child(root, "defaults"), "scaling")
@@ -1226,6 +1226,17 @@ def apply_lyric_typography(
             "lyric_verse_rows": len(verse_numbers),
             "system_distance_mm": distance_mm,
         })
+        distance_for_current_start_mm = (
+            float(system_distance_report[system_no - 1]["system_distance_mm"])
+            if system_no > 0
+            else distance_mm
+        )
+        system_distance_report[-1]["distance_from_previous_system_mm"] = round(
+            distance_for_current_start_mm, 2
+        )
+        system_distance_report[-1]["system_distance_semantics"] = (
+            "distance_from_previous_system_bottom_to_this_system_top"
+        )
         for part_measures in measures_by_part:
             start_measure = part_measures[start]
             print_node = _measure_start_print(start_measure)
@@ -1235,7 +1246,9 @@ def apply_lyric_typography(
                     f"{{{namespace}}}print" if namespace else "print"
                 )
                 start_measure.insert(0, print_node)
-            _set_print_system_distance(print_node, distance_mm, scaling_ratio)
+            _set_print_system_distance(
+                print_node, distance_for_current_start_mm, scaling_ratio
+            )
 
     # The global layout is only a fallback; retain the smallest local system
     # pitch so sparse sections do not inherit the verse's largest distance.
@@ -1289,6 +1302,7 @@ def _optimize_musicxml_layout_once(
     *,
     omr_json_path: str | None = None,
     fixed_system_starts_1based: list[int] | None = None,
+    fixed_page_start_measures_1based: list[int] | None = None,
     page_width_mm: float = 406.4,
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
@@ -1459,14 +1473,58 @@ def _optimize_musicxml_layout_once(
                 2,
             )
 
-    page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
-        [float(item["system_pitch_mm"]) for item in system_plans],
-        page_height_mm=page_height_mm,
-        margin_mm=margin_mm,
-        max_systems_per_page=systems_per_page,
-        reserved_vertical_mm=14.5,
-        terminal_heights_mm=[float(item["terminal_height_mm"]) for item in system_plans],
+    system_starts_1based = [int(item["first_measure"]) for item in system_plans]
+    fixed_page_starts = (
+        [int(value) for value in fixed_page_start_measures_1based]
+        if fixed_page_start_measures_1based is not None else None
     )
+    if fixed_page_starts is None:
+        page_break_indices, page_distribution, vertical_page_budget_mm = _pack_systems_by_vertical_budget(
+            [float(item["system_pitch_mm"]) for item in system_plans],
+            page_height_mm=page_height_mm,
+            margin_mm=margin_mm,
+            max_systems_per_page=systems_per_page,
+            reserved_vertical_mm=14.5,
+            terminal_heights_mm=[float(item["terminal_height_mm"]) for item in system_plans],
+        )
+    else:
+        if (
+            fixed_page_starts != sorted(set(fixed_page_starts))
+            or any(value not in system_starts_1based for value in fixed_page_starts)
+            or any(value <= 1 for value in fixed_page_starts)
+        ):
+            raise ValueError(
+                "fixed_page_start_measures_1based must be sorted unique system starts after measure 1."
+            )
+        forced_indices = [
+            system_starts_1based.index(value)
+            for value in fixed_page_starts
+        ]
+        segment_starts = [0, *forced_indices]
+        segment_ends = [*forced_indices, len(system_plans)]
+        page_break_indices = []
+        page_distribution = []
+        vertical_page_budget_mm = None
+        pitches = [float(item["system_pitch_mm"]) for item in system_plans]
+        terminals = [float(item["terminal_height_mm"]) for item in system_plans]
+        for segment_index, (segment_start, segment_end) in enumerate(
+            zip(segment_starts, segment_ends)
+        ):
+            local_breaks, local_distribution, local_budget = _pack_systems_by_vertical_budget(
+                pitches[segment_start:segment_end],
+                page_height_mm=page_height_mm,
+                margin_mm=margin_mm,
+                max_systems_per_page=systems_per_page,
+                reserved_vertical_mm=14.5,
+                terminal_heights_mm=terminals[segment_start:segment_end],
+            )
+            if segment_index > 0:
+                page_break_indices.append(segment_start)
+            page_break_indices.extend(segment_start + value for value in local_breaks)
+            page_distribution.extend(local_distribution)
+            vertical_page_budget_mm = local_budget
+        if vertical_page_budget_mm is None:
+            raise RuntimeError("No page segments were produced by fixed source page packing.")
     page_start_systems = set(page_break_indices)
     page_number_by_system: list[int] = []
     for page_number, count in enumerate(page_distribution, 1):
@@ -1515,7 +1573,26 @@ def _optimize_musicxml_layout_once(
                 print_node.set("new-system", "yes")
             if system_no in page_start_systems:
                 print_node.set("new-page", "yes")
-            _set_print_system_distance(print_node, system_distance_mm, scaling_ratio)
+            # MusicXML system-distance belongs to the *current* system's
+            # print directive but measures from the bottom of the PREVIOUS
+            # system to the top of this one. Each plan stores the distance
+            # after its own system, so encode the preceding plan at this start.
+            # The first system's value is only a harmless defaults-compatible
+            # placeholder because MusicXML ignores it on the first page system.
+            distance_for_current_start_mm = (
+                float(system_plans[system_no - 1]["system_distance_mm"])
+                if system_no > 0
+                else system_distance_mm
+            )
+            _set_print_system_distance(
+                print_node, distance_for_current_start_mm, scaling_ratio
+            )
+            system_distance_report[-1]["distance_from_previous_system_mm"] = round(
+                distance_for_current_start_mm, 2
+            )
+            system_distance_report[-1]["system_distance_semantics"] = (
+                "distance_from_previous_system_bottom_to_this_system_top"
+            )
             for lyric_position in _assign_lyric_positions_for_system(
                 part_measures, start, end,
                 lyric_font_size_pt=lyric_font_size_pt,
@@ -1618,6 +1695,7 @@ def optimize_musicxml_layout(
     *,
     omr_json_path: str | None = None,
     fixed_system_starts_1based: list[int] | None = None,
+    fixed_page_start_measures_1based: list[int] | None = None,
     page_width_mm: float = 406.4,
     page_height_mm: float = 228.6,
     margin_mm: float = 6.35,
@@ -1665,6 +1743,7 @@ def optimize_musicxml_layout(
                 input_musicxml, candidate_path,
                 omr_json_path=omr_json_path,
                 fixed_system_starts_1based=fixed_system_starts_1based,
+                fixed_page_start_measures_1based=fixed_page_start_measures_1based,
                 page_width_mm=page_width_mm,
                 page_height_mm=page_height_mm,
                 margin_mm=margin_mm,
