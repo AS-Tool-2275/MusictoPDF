@@ -225,11 +225,13 @@ def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
 
 
 def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
-    """Audit tie/slur/tuplet marks without completing or rewriting relationships.
+    """Audit tie/slur/tuplet markers in musical-time order without editing XML.
 
-    Unmatched markers are advisory because a score may be an intentional excerpt
-    whose tie/slur/tuplet begins before or ends after the supplied source.
-    Structurally invalid values and unusable tuplet ratios are reported as issues.
+    MusicXML document order may differ from musical score order in multi-staff
+    and polyphonic parts. Slur endpoints can therefore appear in reverse XML
+    order. Cursor positions derived from note, backup, and forward events are
+    used when checking marker balance. Unmatched excerpt boundaries remain
+    advisory because a supplied file may begin/end inside a relationship.
     """
     allowed_types = {
         "tie": {"start", "stop"},
@@ -241,15 +243,18 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
     issues: list[dict[str, Any]] = []
     boundary_markers: list[dict[str, Any]] = []
     active: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+    markers: list[tuple[tuple[int, int, int, int], int, str, etree._Element, tuple[Any, ...], dict[str, Any]]] = []
+    sequence = 0
 
     def location_for(part_id: str, measure_no: str, note_index: int,
-                     voice: str, staff: str) -> dict[str, Any]:
+                     voice: str, staff: str, position: int) -> dict[str, Any]:
         return {
             "part": part_id,
             "measure": measure_no,
             "note_index": note_index,
             "voice": voice,
             "staff": staff,
+            "cursor_position": position,
         }
 
     def consume(kind: str, marker: etree._Element, key: tuple[Any, ...],
@@ -278,14 +283,14 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                 boundary_markers.append({
                     "code": f"{kind}_stop_without_visible_start",
                     **location,
-                    "number": marker.get("number", "1"),
+                    "number": key[-2],
                     "advisory": True,
                 })
         elif mark_type == "continue" and not active.get(key):
             boundary_markers.append({
                 "code": f"{kind}_continue_without_visible_start",
                 **location,
-                "number": marker.get("number", "1"),
+                "number": key[-2],
                 "advisory": True,
             })
 
@@ -297,20 +302,43 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
             (node for node in part if _local(node) == "measure"), 1
         ):
             measure_no = measure.get("number", str(measure_index))
-            for note_index, note in enumerate(
-                (node for node in measure if _local(node) == "note"), 1
-            ):
-                voice = _text(_child(note, "voice"), "1")
-                staff = _text(_child(note, "staff"), "1")
-                pitch = _child(note, "pitch")
+            cursor = 0
+            note_index = 0
+            for event_index, event in enumerate(measure, 1):
+                event_kind = _local(event)
+                if event_kind == "backup":
+                    duration_text = _text(_child(event, "duration"))
+                    if duration_text.isdigit():
+                        cursor -= int(duration_text)
+                    continue
+                if event_kind == "forward":
+                    duration_text = _text(_child(event, "duration"))
+                    if duration_text.isdigit():
+                        cursor += int(duration_text)
+                    continue
+                if event_kind != "note":
+                    continue
+
+                note_index += 1
+                voice = _text(_child(event, "voice"), "1")
+                staff = _text(_child(event, "staff"), "1")
+                duration_text = _text(_child(event, "duration"))
+                duration = int(duration_text) if duration_text.isdigit() else 0
+                is_chord_member = _child(event, "chord") is not None
+                is_grace = _child(event, "grace") is not None
+                onset = cursor - duration if is_chord_member else cursor
+                if not is_chord_member and not is_grace:
+                    cursor += duration
+
+                pitch = _child(event, "pitch")
                 pitch_key = (
                     _text(_child(pitch, "step")),
                     _text(_child(pitch, "alter"), "0"),
                     _text(_child(pitch, "octave")),
                 ) if pitch is not None else None
-                location = location_for(part_id, measure_no, note_index, voice, staff)
+                location = location_for(part_id, measure_no, note_index, voice, staff, onset)
 
-                modification = _child(note, "time-modification")
+                modification = _child(event, "time-modification")
                 if modification is not None:
                     counts["time_modification"] += 1
                     actual_text = _text(_child(modification, "actual-notes"))
@@ -329,26 +357,40 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
                             "normal_notes": normal_text or None,
                         })
 
-                for marker in (child for child in note if _local(child) == "tie"):
+                for marker in (child for child in event if _local(child) == "tie"):
                     key = (
                         "tie", part_id, voice, staff, pitch_key, "1",
                         marker.get("time-only", ""),
                     )
-                    consume("tie", marker, key, location)
+                    markers.append(((part_index, measure_index, onset, event_index),
+                                    sequence, "tie", marker, key, location))
+                    sequence += 1
 
-                for notation_group in (child for child in note if _local(child) == "notations"):
+                for notation_group in (child for child in event if _local(child) == "notations"):
                     for marker in notation_group:
                         kind = _local(marker)
                         if kind not in {"tied", "slur", "tuplet"}:
                             continue
                         number = marker.get("number", "1")
-                        key = (
-                            kind, part_id, voice, staff,
-                            pitch_key if kind == "tied" else None,
-                            number,
-                            marker.get("time-only", ""),
-                        )
-                        consume(kind, marker, key, location)
+                        time_only = marker.get("time-only", "")
+                        if kind == "slur":
+                            # Slurs may connect notes on different staves and
+                            # appear in reverse XML order; pair by part/number
+                            # after sorting endpoints by musical cursor position.
+                            key = ("slur", part_id, number, time_only)
+                        elif kind == "tied":
+                            key = (
+                                "tied", part_id, voice, staff, pitch_key, number, time_only
+                            )
+                        else:
+                            key = ("tuplet", part_id, voice, staff, number, time_only)
+                        markers.append(((part_index, measure_index, onset, event_index),
+                                        sequence, kind, marker, key, location))
+                        sequence += 1
+
+    # XML order alone is insufficient for cross-staff slurs in polyphonic parts.
+    for _, _, kind, marker, key, location in sorted(markers, key=lambda item: (item[0], item[1])):
+        consume(kind, marker, key, location)
 
     for key, locations in active.items():
         kind = key[0]
@@ -366,7 +408,8 @@ def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
         "issues": issues,
         "principles": [
             "Playback tie and engraved tied/slur/tuplet notation are analyzed separately.",
-            "Markers are paired only within their part, voice, staff and notation number; tied marks also retain pitch identity.",
+            "Slur endpoints are paired in musical cursor order, not raw XML order, and may span staves.",
+            "Playback ties and engraved tied/tuplet marks retain part, voice, staff and pitch identity.",
             "Unmatched boundary markers are advisory because source excerpts may omit surrounding measures.",
             "Invalid marker types and non-positive or incomplete tuplet ratios are REVIEW issues.",
             "This audit is read-only and never adds, removes, pairs, or changes musical notation.",
