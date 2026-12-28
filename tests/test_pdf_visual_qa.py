@@ -387,7 +387,9 @@ class PdfVisualQaTests(unittest.TestCase):
             page = document.new_page(width=600, height=800)
             _draw_system(page, 100)
             page.insert_text((100, 250), "Hồng ân Chúa", fontsize=28)
-            page.insert_text((100, 250), "Bb", fontsize=18)
+            # Separate text baselines but overlapping glyph boxes, as a
+            # rendered chord positioned too close above a lyric row.
+            page.insert_text((100, 220), "Bb", fontsize=18)
             document.save(path)
             document.close()
 
