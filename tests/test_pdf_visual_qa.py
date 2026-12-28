@@ -246,17 +246,21 @@ class PdfVisualQaTests(unittest.TestCase):
             document = self._make_pdf([1])
             page = document[0]
             page.insert_text((100, 250), "AlphaBeta", fontsize=24)
+            page.insert_text((100, 220), "C", fontsize=18)
             document.save(path)
             document.close()
 
             report = inspect_pdf_layout(
                 path,
                 expected_system_count=1,
-                lyric_tokens=["AlphaBeta"],
+                lyric_tokens=["Al", "pha"],
                 lyric_word_sequences=[["AlphaBeta"]],
+                chord_tokens=["C"],
             )
 
             self.assertEqual(report["fused_lyric_word_count"], 0)
+            self.assertEqual(report["page_details"][0]["text_geometry"]["lyric_tokens_checked"], 1)
+            self.assertGreater(report["lyric_chord_clearance_issue_count"], 0)
 
     def test_detects_overlapping_text_boxes(self):
         with tempfile.TemporaryDirectory() as tmp:
