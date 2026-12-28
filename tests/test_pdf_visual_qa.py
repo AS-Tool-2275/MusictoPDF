@@ -189,6 +189,30 @@ class PdfVisualQaTests(unittest.TestCase):
                 for warning in report["warnings"]
             ))
 
+    def test_detects_adjacent_lyric_words_fused_into_one_pdf_text_box(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fused_lyrics.pdf"
+            document = self._make_pdf([1])
+            page = document[0]
+            page.insert_text((100, 250), "AlphaBeta", fontsize=24)
+            document.save(path)
+            document.close()
+
+            report = inspect_pdf_layout(
+                path,
+                expected_system_count=1,
+                lyric_tokens=["Alpha", "Beta"],
+            )
+
+            self.assertGreater(report["fused_lyric_word_count"], 0)
+            self.assertEqual(report["text_geometry_status"], "REVIEW")
+            issue = report["page_details"][0]["text_geometry"]["fused_lyric_words"][0]
+            self.assertEqual(issue["segments"], ["alpha", "beta"])
+            self.assertTrue(any(
+                warning["code"] == "pdf_fused_lyric_words"
+                for warning in report["warnings"]
+            ))
+
     def test_detects_overlapping_text_boxes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "score.pdf"
