@@ -246,6 +246,34 @@ def add_harmony_to_measure(
     return True
 
 
+def _chord_mapping_address(
+    part: etree._Element,
+    measure: etree._Element,
+    harmony: etree._Element,
+    measure_index: int,
+    *,
+    staff: int = 1,
+) -> dict[str, Any]:
+    """Return the stable Music Model address of an inserted measure-level harmony."""
+    event_index = next(
+        (index for index, event in enumerate(measure) if event is harmony),
+        None,
+    )
+    if event_index is None:
+        raise ValueError("Inserted harmony is not a direct child of the target measure.")
+    return {
+        "part_id": part.get("id"),
+        "measure": str(measure.get("number", measure_index + 1)),
+        "measure_index": measure_index,
+        "event_index": event_index,
+        "staff": staff,
+        "address": f"{part.get('id')}:{measure_index}:{event_index}",
+        "mapping_level": "measure",
+    }
+
+
+
+
 def normalize_musicxml_chord_display(
     input_musicxml: str | Path,
     output_musicxml: str | Path,
@@ -530,6 +558,7 @@ def recover_chords_from_source(
         base_report["musicxml_measures"] = len(measures)
         return base_report
     offset = 0
+    mapping_records: list[dict[str, Any]] = []
 
     for page_number, (image, page) in enumerate(zip(images, pages), 1):
         width = int(page.get("width", 0))
@@ -665,17 +694,30 @@ def recover_chords_from_source(
                         }
                     )
                     continue
-                if add_harmony_to_measure(measure, chord):
+                if add_harmony_to_measure(measure, chord, staff=1):
                     page_inserted += 1
-                    system_result["chords"].append(
-                        {
-                            "symbol": symbol,
-                            "measure": str(measure.get("number", global_measure + 1)),
-                            "distance": round(float(best["measure_distance"]), 5),
-                            "confidence": round(float(best["confidence"]), 1),
-                            "ocr_psm": best["psm"],
-                        }
+                    harmony_node = next(
+                        node for node in measure if _local(node) == "harmony"
                     )
+                    address = _chord_mapping_address(
+                        part, measure, harmony_node, global_measure, staff=1
+                    )
+                    mapping_record = {
+                        **address,
+                        "symbol": symbol,
+                        "root_step": chord["root_step"],
+                        "root_alter": chord.get("root_alter", 0),
+                        "quality": chord["kind"],
+                        "bass_step": chord.get("bass_step"),
+                        "bass_alter": chord.get("bass_alter", 0),
+                        "distance": round(float(best["measure_distance"]), 5),
+                        "confidence": round(float(best["confidence"]), 1),
+                        "ocr_psm": best["psm"],
+                        "page": page_number,
+                        "system": system_index,
+                    }
+                    mapping_records.append(mapping_record)
+                    system_result["chords"].append(mapping_record)
 
             page_report["systems"].append(system_result)
             page_report["unresolved"].extend(system_result["unresolved"])
@@ -718,6 +760,12 @@ def recover_chords_from_source(
     else:
         base_report["status"] = "REVIEW"
     base_report["output_file"] = output.name
+    base_report["mapping_index"] = {
+        "kind": "measure_to_harmony",
+        "address": "part_id/measure_index/event_index",
+        "count": len(mapping_records),
+        "mappings": mapping_records,
+    }
     base_report["unicode_chord_labels_added"] = unicode_labels_added
     base_report["chord_display"] = "ASCII-safe chord text in Noto Sans; structured harmony retained but hidden in print"
     if report_path:
