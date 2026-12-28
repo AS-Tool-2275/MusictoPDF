@@ -1147,6 +1147,120 @@ class DirectVerovioTests(unittest.TestCase):
         and importlib.util.find_spec("pypdf"),
         "Verovio/CairoSVG/pypdf not installed in this environment",
     )
+    def test_top_down_spacing_reserves_the_complete_three_verse_block_before_next_staff(self):
+        import pymupdf as fitz
+        from lxml import etree
+        from pdf_visual_qa import _staff_system_count
+        from scoreflow_spacing_optimizer import optimize_musicxml_layout
+
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "three_verses_then_single_verse.musicxml"
+            optimized = Path(td) / "three_verses_then_single_verse.optimized.musicxml"
+            output = Path(td) / "three_verses_then_single_verse.pdf"
+            score = XML.replace(
+                '<print new-page="yes"/>',
+                '<print new-system="yes"/>',
+                1,
+            ).replace(
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>',
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text><extend type="start"/></lyric>'
+                '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
+                '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
+                1,
+            )
+            source.write_text(score, encoding="utf-8")
+
+            layout = optimize_musicxml_layout(
+                source,
+                optimized,
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                target_system_count=2,
+                lyric_font_size_pt=16.0,
+            )
+            self.assertEqual(layout["status"], "PASS", layout)
+            self.assertEqual(layout["system_count"], 2, layout)
+            self.assertEqual(
+                [item["lyric_verse_rows"] for item in layout["system_distance_mm_by_system"]],
+                [3, 1],
+                layout["system_distance_mm_by_system"],
+            )
+
+            optimized_tree = etree.parse(str(optimized))
+            measures = optimized_tree.xpath("//*[local-name()='part'][1]/*[local-name()='measure']")
+            receiving_start = int(layout["system_starts_1based"][1])
+            receiving_print = measures[receiving_start - 1].xpath("./*[local-name()='print']")[0]
+            encoded_distance = float(receiving_print.xpath(
+                "string(./*[local-name()='system-layout']/*[local-name()='system-distance'])"
+            ))
+            expected_previous_distance = (
+                layout["system_distance_mm_by_system"][0]["system_distance_mm"] * 40.0 / 7.0
+            )
+            self.assertAlmostEqual(
+                encoded_distance,
+                expected_previous_distance,
+                delta=1.0,
+                msg="The receiving system must carry the previous system's complete lyric-block distance.",
+            )
+
+            report = render_musicxml_to_pdf(
+                optimized,
+                output,
+                page_width_mm=160.0,
+                page_height_mm=228.6,
+                margin_mm=6.35,
+                systems_per_page=4,
+                text_font_family="Noto Sans Condensed",
+                lyric_font_size_pt=16.0,
+            )
+            self.assertEqual(report["page_count"], 1)
+            spacing = report["mei_system_spacing_report"]
+            self.assertEqual(spacing["status"], "PASS", spacing)
+            receiving_spacing = next(
+                item for item in spacing["per_system_spacing"]
+                if item["receiving_system_start_measure_1based"] == receiving_start
+            )
+            self.assertAlmostEqual(
+                receiving_spacing["encoded_system_distance_mm"],
+                layout["system_distance_mm_by_system"][0]["system_distance_mm"],
+                delta=0.2,
+            )
+            self.assertGreater(
+                receiving_spacing["previous_lyric_terminal_below_staff_mm"],
+                20.0,
+                receiving_spacing,
+            )
+
+            with fitz.open(output) as document:
+                page = document[0]
+                count, systems = _staff_system_count(page, dpi=144)
+                self.assertEqual(count, 2, systems)
+                final_verse = [
+                    word for word in page.get_text("words")
+                    if unicodedata.normalize("NFC", str(word[4])).strip() == "Đường"
+                ]
+                self.assertEqual(len(final_verse), 1, page.get_text("words"))
+                next_staff_top_pt = systems[1]["top_px"] / 2.0
+                final_verse_bottom_pt = float(final_verse[0][3])
+                self.assertGreaterEqual(
+                    next_staff_top_pt - final_verse_bottom_pt,
+                    10.0,
+                    {
+                        "next_staff_top_pt": next_staff_top_pt,
+                        "final_verse_bottom_pt": final_verse_bottom_pt,
+                        "systems": systems,
+                        "spacing_report": spacing,
+                    },
+                )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("verovio")
+        and importlib.util.find_spec("cairosvg")
+        and importlib.util.find_spec("pypdf"),
+        "Verovio/CairoSVG/pypdf not installed in this environment",
+    )
     def test_renderer_applies_conservative_system_gap_from_lyric_geometry(self):
         import pymupdf as fitz
         from lxml import etree
