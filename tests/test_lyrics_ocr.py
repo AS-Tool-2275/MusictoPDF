@@ -817,6 +817,11 @@ class LyricsOcrTests(unittest.TestCase):
                                 for item in mapping_index["mappings"]))
             self.assertTrue(all(item["note_index"] is not None
                                 for item in mapping_index["mappings"]))
+            self.assertEqual(mapping_index["mapping_validation_issues"], [])
+            self.assertTrue(all(item["syllabic"] == "single"
+                                for item in mapping_index["mappings"]))
+            self.assertTrue(all(item["extend_type"] is None
+                                for item in mapping_index["mappings"]))
             output_root = etree.parse(str(output_path)).getroot()
             lyrics = output_root.xpath("//*[local-name()='lyric']")
             by_verse = {}
