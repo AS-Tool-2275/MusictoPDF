@@ -21,8 +21,8 @@ _CORE_ROLES = ("musicxml", "pdf", "spacing_optimizer", "render_report")
 _CORE_SUFFIXES = {
     "musicxml": (".musicxml", ".xml", ".mxl"),
     "pdf": (".pdf",),
-    "spacing_optimizer": (".spacing_optimizer.json", ".layout.json"),
-    "render_report": (".render_report.json", ".render_pdf.json"),
+    "spacing_optimizer": (".spacing_optimizer.json", "layout.json"),
+    "render_report": (".render_report.json", "render_pdf.json"),
 }
 
 
