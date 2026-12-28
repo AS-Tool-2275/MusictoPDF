@@ -366,15 +366,16 @@ class TestScoreFlowMusicModel(unittest.TestCase):
     def test_preserves_unknown_attributes_and_time_children_as_structured_xml(self):
         score = parse_musicxml(_score("""
           <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
-            <attributes>
-              <divisions>2</divisions>
-              <time number="2" symbol="cut">
-                <beats>2</beats><beat-type>2</beat-type>
-              </time>
-              <staff-details number="2"><staff-lines>1</staff-lines></staff-details>
-              <measure-style><multiple-rest>4</multiple-rest></measure-style>
-            </attributes>
           </note>
+        """, extra="""
+          <attributes>
+            <divisions>2</divisions>
+            <time number="2" symbol="cut">
+              <beats>2</beats><beat-type>2</beat-type>
+            </time>
+            <staff-details number="2"><staff-lines>1</staff-lines></staff-details>
+            <measure-style><multiple-rest>4</multiple-rest></measure-style>
+          </attributes>
         """))
         attrs = score.parts[0].measures[0].events[0].attributes
         self.assertEqual(attrs.times[0].number, "2")
