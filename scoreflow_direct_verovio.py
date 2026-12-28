@@ -130,7 +130,10 @@ def build_verovio_options(
         "svgFormatRaw": True,
         "svgTextEmbedFont": True,
         "scale": 100,
-        "lyricWordSpace": 3.2,
+        # Keep a slightly wider physical gap between consecutive words.
+        # PDF Visual QA requires at least 3 mm; the larger renderer-side
+        # value absorbs font side-bearing and SVG-to-PDF calibration variance.
+        "lyricWordSpace": 4.0,
         # Scale Verovio's internal lyric extents with the selected font size
         # and measured font line box. The 2027 default is a style reference,
         # not a score-specific calibration.
