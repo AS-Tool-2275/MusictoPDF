@@ -16,6 +16,8 @@ MIN_LYRIC_WORD_GAP_MM = 3.0
 MIN_LYRIC_WORD_GAP_PT = MIN_LYRIC_WORD_GAP_MM * 72.0 / 25.4
 MIN_LYRIC_STAFF_CLEARANCE_PT = 10.0
 MIN_LYRIC_CHORD_GAP_PT = 14.0
+MIN_PAGE_EDGE_CLEARANCE_MM = 6.35
+MIN_PAGE_EDGE_CLEARANCE_PT = MIN_PAGE_EDGE_CLEARANCE_MM * 72.0 / 25.4
 TARGET_PAGE_SIZE_MM = (406.4, 228.6)
 PAGE_SIZE_TOLERANCE_MM = 0.5
 MIN_MULTI_SYSTEM_VERTICAL_OCCUPANCY = 0.28
@@ -245,6 +247,7 @@ def _text_geometry(
     dpi: int = 144, minimum_staff_clearance_pt: float = MIN_LYRIC_STAFF_CLEARANCE_PT,
     lyric_tokens: list[str] | None = None,
     chord_tokens: list[str] | None = None,
+    minimum_page_edge_clearance_pt: float = MIN_PAGE_EDGE_CLEARANCE_PT,
 ) -> dict[str, Any]:
     lyric_inventory = _lyric_token_inventory(lyric_tokens)
     chord_inventory = _lyric_token_inventory(chord_tokens)
@@ -297,6 +300,34 @@ def _text_geometry(
                 ):
                     word["is_lyric"] = True
         lyric_inventory_match_mode = "spatial_fallback_no_text_layer_matches"
+
+    # Keep lyric and chord glyphs inside the same physical safe margin
+    # used by the 16:9 page contract. Being technically inside the PDF page is
+    # not enough: text within this keep-out band can be clipped by TV overscan,
+    # print trimming, or a viewer's fit-to-screen crop.
+    page_edge_clearance_issues = []
+    for word in normalized:
+        if not (word["is_lyric"] or word["is_chord"]):
+            continue
+        x0, y0, x1, y1 = word["bbox"]
+        clearances = {
+            "left": x0,
+            "right": page_rect.width - x1,
+            "top": y0,
+            "bottom": page_rect.height - y1,
+        }
+        unsafe_edges = {
+            edge: round(float(clearance), 2)
+            for edge, clearance in clearances.items()
+            if clearance < minimum_page_edge_clearance_pt
+        }
+        if unsafe_edges:
+            page_edge_clearance_issues.append({
+                "text": word["text"],
+                "unsafe_edges_pt": unsafe_edges,
+                "minimum_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
+                "bbox": word["bbox"],
+            })
 
     # Measure true 2D overlap. Stacked verses are allowed to be close, but
     # they must not occupy the same vertical glyph area. The previous
@@ -440,6 +471,9 @@ def _text_geometry(
         "tight_word_gaps": tight_gaps[:40],
         "out_of_page_text_count": len(out_of_page),
         "out_of_page_text": out_of_page[:20],
+        "page_edge_clearance_issue_count": len(page_edge_clearance_issues),
+        "page_edge_clearance_issues": page_edge_clearance_issues[:40],
+        "minimum_page_edge_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
         "staff_lyric_clearance_issue_count": len(staff_clearance_issues),
         "staff_lyric_clearance_issues": staff_clearance_issues[:40],
         "minimum_staff_clearance_pt": minimum_staff_clearance_pt,
@@ -486,6 +520,7 @@ def inspect_pdf_layout(
     expected_page_size_mm: tuple[float, float] | None = None,
     page_size_tolerance_mm: float = PAGE_SIZE_TOLERANCE_MM,
     min_multi_system_vertical_occupancy: float = MIN_MULTI_SYSTEM_VERTICAL_OCCUPANCY,
+    minimum_page_edge_clearance_pt: float = MIN_PAGE_EDGE_CLEARANCE_PT,
     dpi: int = 144,
 ) -> dict[str, Any]:
     path = Path(pdf_path)
@@ -496,12 +531,14 @@ def inspect_pdf_layout(
     out_of_page_total = 0
     staff_clearance_total = 0
     lyric_chord_clearance_total = 0
+    page_edge_clearance_total = 0
     with fitz.open(path) as document:
         for page_index, page in enumerate(document, 1):
             count, systems = _staff_system_count(page, dpi=dpi)
             geometry = _text_geometry(
                 page, staff_systems=systems, dpi=dpi, lyric_tokens=lyric_tokens,
                 chord_tokens=chord_tokens,
+                minimum_page_edge_clearance_pt=minimum_page_edge_clearance_pt,
             )
             total_text_words += geometry["text_word_count"]
             collision_total += geometry["text_collision_count"]
@@ -509,6 +546,7 @@ def inspect_pdf_layout(
             out_of_page_total += geometry["out_of_page_text_count"]
             staff_clearance_total += geometry["staff_lyric_clearance_issue_count"]
             lyric_chord_clearance_total += geometry["lyric_chord_clearance_issue_count"]
+            page_edge_clearance_total += geometry["page_edge_clearance_issue_count"]
             pages.append({
                 "page": page_index,
                 "systems_detected": count,
@@ -603,6 +641,13 @@ def inspect_pdf_layout(
             "count": out_of_page_total,
             "message": "Có text vượt ra ngoài vùng trang PDF.",
         })
+    if page_edge_clearance_total:
+        warnings.append({
+            "code": "pdf_text_inside_unsafe_page_edge_margin",
+            "count": page_edge_clearance_total,
+            "minimum_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
+            "message": "Lời ca/hợp âm nằm trong vùng lề an toàn; có nguy cơ bị cắt khi trình chiếu hoặc in.",
+        })
     if lyric_chord_clearance_total:
         warnings.append({
             "code": "pdf_lyric_chord_cross_system_collision",
@@ -624,7 +669,7 @@ def inspect_pdf_layout(
 
     geometry_status = "PASS" if not (
         collision_total or out_of_page_total or tight_gap_total or staff_clearance_total
-        or lyric_chord_clearance_total
+        or lyric_chord_clearance_total or page_edge_clearance_total
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
@@ -644,6 +689,8 @@ def inspect_pdf_layout(
         "text_collision_count": collision_total,
         "tight_word_gap_count": tight_gap_total,
         "out_of_page_text_count": out_of_page_total,
+        "page_edge_clearance_issue_count": page_edge_clearance_total,
+        "minimum_page_edge_clearance_pt": round(minimum_page_edge_clearance_pt, 2),
         "staff_lyric_clearance_issue_count": staff_clearance_total,
         "lyric_chord_clearance_issue_count": lyric_chord_clearance_total,
         "status": "PASS" if not warnings else "REVIEW",
