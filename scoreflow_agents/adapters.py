@@ -834,11 +834,6 @@ def build_runtime_handlers(
         modules = _load_modules()
         lyric_tokens = modules["scoreflow_direct_verovio"]._musicxml_lyric_texts(musicxml)
         lyric_word_sequences = modules["pdf_visual_qa"].musicxml_lyric_word_sequences(musicxml)
-        lyric_tokens.extend(
-            word
-            for sequence in lyric_word_sequences
-            for word in sequence
-        )
         chord_tokens = modules["pdf_visual_qa"].musicxml_chord_tokens(musicxml)
         options = dict(cfg.get("pdf_qa_options") or {})
         options.pop("lyric_tokens", None)
