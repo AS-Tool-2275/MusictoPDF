@@ -1505,8 +1505,16 @@ elif run and uploaded:
                                 # Always inspect the actual PDF, even for MusicXML-only
                                 # inputs. Missing source-system inventory suppresses only
                                 # the comparison, never text/page geometry QA.
-                                lyric_inventory = _musicxml_lyric_texts(source_for_render)
                                 lyric_word_sequences = musicxml_lyric_word_sequences(source_for_render)
+                                # Include both note-level syllables and completed
+                                # multi-syllabic words so PDF boxes containing a
+                                # legitimate whole word still enter lyric geometry QA.
+                                lyric_inventory = _musicxml_lyric_texts(source_for_render)
+                                lyric_inventory.extend(
+                                    word
+                                    for sequence in lyric_word_sequences
+                                    for word in sequence
+                                )
                                 pdf_visual_report = inspect_pdf_layout(
                                     out_pdf,
                                     expected_system_count=expected_system_count,
