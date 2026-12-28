@@ -147,23 +147,24 @@ class TestScoreFlowMusicModel(unittest.TestCase):
 
     def test_parses_sound_and_printed_accidentals_separately_with_tuplet_and_notations(self):
         score = parse_musicxml(_score("""
-          <note attack="-1" release="2" time-only="1,3">
+          <note attack="-1" time-only="1,3">
             <pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
-            <duration>1</duration><voice>1</voice>
+            <duration>1</duration>
+            <tie type="start" time-only="2"/>
+            <instrument id="P1-I1"/>
+            <voice>1</voice>
             <accidental cautionary="yes" parentheses="yes" bracket="yes">sharp</accidental>
             <time-modification>
               <actual-notes>3</actual-notes><normal-notes>2</normal-notes>
               <normal-type>eighth</normal-type><normal-dot/>
             </time-modification>
-            <tie type="start"/>
             <notations>
               <tied type="start" number="1"/>
               <slur type="start" number="2" placement="below"/>
               <tuplet type="start" number="1" bracket="yes"/>
               <articulations><staccato/></articulations>
             </notations>
-            <instrument id="P1-I1"/>
-            <lyric number="1"><syllabic>single</syllabic><text>la</text><extend type="start"/></lyric>
+            <lyric number="1" time-only="1,3"><syllabic>single</syllabic><text>la</text><extend type="start"/></lyric>
           </note>
         """))
         note = score.parts[0].measures[0].events[0].note
@@ -181,14 +182,17 @@ class TestScoreFlowMusicModel(unittest.TestCase):
 
         # Playback tie and engraved tied/slur/tuplet markings remain distinct.
         self.assertEqual(note.ties, ("start",))
+        self.assertEqual(note.tie_details[0].tie_type, "start")
+        self.assertEqual(note.tie_details[0].time_only, "2")
         kinds = [item.kind for item in note.notations]
         self.assertEqual(kinds, ["tied", "slur", "tuplet", "articulations"])
         self.assertEqual(note.notations[1].attributes, (("number", "2"), ("placement", "below"), ("type", "start")))
         self.assertEqual(note.notations[3].children[0].kind, "staccato")
 
         self.assertEqual(note.instrument_ids, ("P1-I1",))
-        self.assertEqual((note.attack, note.release, note.time_only), ("-1", "2", "1,3"))
+        self.assertEqual((note.attack, note.release, note.time_only), ("-1", None, "1,3"))
         self.assertEqual(note.lyrics[0].extend_type, "start")
+        self.assertEqual(note.lyrics[0].time_only, "1,3")
         self.assertIn(("type", "start"), note.lyrics[0].extend_attributes)
 
     def test_parses_unpitched_notes_without_inventing_pitch(self):
