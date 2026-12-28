@@ -1010,9 +1010,14 @@ def build_runtime_handlers(
             dpi=int(cfg.get("dpi", 300)),
         )
         report_path = work / _REPORT_NAME["lyrics_ocr"]
+        source_xml = _artifact(omr_result, "musicxml")
+        candidate_xml = output if output.is_file() else source_xml
+        report, stage_status = _attach_note_anchor_guard(
+            report, "lyrics_ocr", source_xml, candidate_xml
+        )
         _write_json(report_path, report)
-        return _manifest("lyrics_ocr", status=_status(report), report=report,
-                         artifacts={"musicxml": str(output if output.is_file() else _artifact(omr_result, "musicxml")),
+        return _manifest("lyrics_ocr", status=stage_status, report=report,
+                         artifacts={"musicxml": str(candidate_xml),
                                     "report": str(report_path)})
 
     def omr_rest_reconciliation(context: AgentContext) -> dict[str, Any]:
@@ -1057,12 +1062,16 @@ def build_runtime_handlers(
             display_lyric_number=str(cfg.get("display_lyric_number", "1")),
         )
         report_path = work / _REPORT_NAME["section_lyric_normalization"]
+        candidate = output if output.is_file() else source
+        report, stage_status = _attach_note_anchor_guard(
+            report, "section_lyric_normalization", source, candidate
+        )
         _write_json(report_path, report)
-        passed = _status(report) == "PASS" and output.is_file()
+        passed = stage_status == "PASS" and output.is_file()
         return _manifest("section_lyric_normalization",
-                         status="PASS" if passed else _status(report),
+                         status="PASS" if passed else stage_status,
                          report=report,
-                         artifacts={"musicxml": str(output if output.is_file() else source),
+                         artifacts={"musicxml": str(candidate),
                                     "report": str(report_path)})
 
     def source_metadata_apply(context: AgentContext) -> dict[str, Any]:
@@ -1086,8 +1095,11 @@ def build_runtime_handlers(
             return _manifest("source_metadata_apply", status="FAIL", report=result,
                              artifacts={"musicxml": str(output)})
         report_path = _workdir(cfg) / _REPORT_NAME["source_metadata_apply"]
+        result, stage_status = _attach_note_anchor_guard(
+            result, "source_metadata_apply", source, output
+        )
         _write_json(report_path, result)
-        return _manifest("source_metadata_apply", status=_status(result), report=result,
+        return _manifest("source_metadata_apply", status=stage_status, report=result,
                          artifacts={"musicxml": str(output), "report": str(report_path)})
 
     def chord_ocr(context: AgentContext) -> dict[str, Any]:
@@ -1109,8 +1121,13 @@ def build_runtime_handlers(
             selected_pdf_pages=prep.get("artifacts", {}).get("lyric_source_pdf_pages"),
             language=str(cfg.get("language", "vie+eng")), dpi=int(cfg.get("dpi", 300)),
         )
-        return _manifest("chord_ocr", status=_status(report), report=report,
-                         artifacts={"musicxml": str(output if output.is_file() else source),
+        candidate = output if output.is_file() else source
+        report, stage_status = _attach_note_anchor_guard(
+            report, "chord_ocr", source, candidate
+        )
+        _write_json(report_path, report)
+        return _manifest("chord_ocr", status=stage_status, report=report,
+                         artifacts={"musicxml": str(candidate),
                                     "report": str(report_path)})
 
     def typography_resolution(context: AgentContext) -> dict[str, Any]:
@@ -1123,8 +1140,11 @@ def build_runtime_handlers(
             return _manifest("typography_resolution", status="FAIL", report=report,
                              artifacts={"musicxml": str(output)})
         report_path = _workdir(_config(context)) / _REPORT_NAME["typography_resolution"]
+        report, stage_status = _attach_note_anchor_guard(
+            report, "typography_resolution", source, output
+        )
         _write_json(report_path, report)
-        return _manifest("typography_resolution", status=_status(report), report=report,
+        return _manifest("typography_resolution", status=stage_status, report=report,
                          artifacts={"musicxml": str(output), "report": str(report_path)})
 
     def layout(context: AgentContext) -> dict[str, Any]:
@@ -1150,8 +1170,11 @@ def build_runtime_handlers(
             return _manifest("layout", status="FAIL", report=report,
                              artifacts={"musicxml": str(output)})
         report_path = _workdir(cfg) / _REPORT_NAME["layout"]
+        report, stage_status = _attach_note_anchor_guard(
+            report, "layout", source, output
+        )
         _write_json(report_path, report)
-        return _manifest("layout", status=_status(report), report=report,
+        return _manifest("layout", status=stage_status, report=report,
                          artifacts={"musicxml": str(output), "report": str(report_path)})
 
     def musicxml_qa(context: AgentContext) -> dict[str, Any]:
