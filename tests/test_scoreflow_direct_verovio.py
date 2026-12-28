@@ -1150,7 +1150,7 @@ class DirectVerovioTests(unittest.TestCase):
     def test_top_down_spacing_reserves_the_complete_three_verse_block_before_next_staff(self):
         import pymupdf as fitz
         from lxml import etree
-        from pdf_visual_qa import _staff_system_count
+        from pdf_visual_qa import _staff_system_count, inspect_pdf_layout
         from scoreflow_spacing_optimizer import optimize_musicxml_layout
 
         with tempfile.TemporaryDirectory() as td:
@@ -1305,6 +1305,16 @@ class DirectVerovioTests(unittest.TestCase):
                         "spacing_report": spacing,
                     },
                 )
+                visual_qa = inspect_pdf_layout(
+                    output,
+                    expected_system_count=2,
+                    expected_systems_per_page=[2],
+                    lyric_tokens=["Con", "Gọi", "Đường", "về"],
+                    chord_tokens=["Dm"],
+                    expected_page_size_mm=(406.4, 228.6),
+                )
+                self.assertEqual(visual_qa["status"], "PASS", visual_qa)
+                self.assertEqual(visual_qa["text_geometry_status"], "PASS", visual_qa)
 
     @unittest.skipUnless(
         importlib.util.find_spec("verovio")
