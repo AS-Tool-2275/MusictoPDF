@@ -185,13 +185,21 @@ class NoteData:
 
 @dataclass(frozen=True)
 class XmlElementData:
-    """Generic ordered MusicXML element with attributes and full subtree."""
+    """Generic ordered MusicXML node with QName, attributes, text and full subtree.
+
+    This is a structured semantic fallback for schema elements not yet modeled
+    with dedicated dataclasses. It also preserves comments and processing
+    instructions without treating them as musical events.
+    """
 
     kind: str
     attributes: tuple[tuple[str, str], ...]
     text: str | None
     children: tuple["XmlElementData", ...]
     source_xml: str
+    namespace: str | None = None
+    tail: str | None = None
+    target: str | None = None
 
 
 @dataclass(frozen=True)
@@ -309,6 +317,7 @@ class Score:
     parts: tuple[Part, ...]
     source_xml: str
     source_format: str = "MusicXML partwise"
+    semantic_data: XmlElementData | None = None
 
 
 def _tag(element: etree._Element) -> str:
@@ -365,13 +374,19 @@ def _lyric_element(element: etree._Element) -> LyricElement:
 
 
 def _xml_element_data(element: etree._Element) -> XmlElementData:
-    """Preserve an ordered XML subtree for semantic groups not yet specialized."""
+    """Preserve an ordered XML subtree as structured data, not only raw XML."""
+    is_element = isinstance(element.tag, str)
+    namespace = etree.QName(element).namespace if is_element else None
+    target = element.target if isinstance(element, etree._ProcessingInstruction) else None
     return XmlElementData(
         kind=_tag(element),
         attributes=_attribute_items(element),
         text=(element.text or "").strip() or None,
         children=tuple(_xml_element_data(child) for child in element),
         source_xml=_xml(element),
+        namespace=namespace,
+        tail=(element.tail or "").strip() or None,
+        target=target,
     )
 
 
@@ -773,4 +788,5 @@ def parse_musicxml(source: str | Path | bytes) -> Score:
         composer=composer,
         parts=tuple(parts),
         source_xml=_xml(root),
+        semantic_data=_xml_element_data(root),
     )
