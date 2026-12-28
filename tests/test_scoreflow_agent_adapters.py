@@ -551,6 +551,42 @@ class RuntimeAdapterTests(unittest.TestCase):
             ("E", "-1", "3", "2", "2", "2"),
         ])
 
+    def test_typed_music_model_rebuilds_raw_annotation_and_lyric_signatures(self):
+        from scoreflow_agents.adapters import (
+            _engraving_annotation_signature,
+            _lyric_assignment_signature,
+            _music_model_annotation_signature,
+            _music_model_lyric_assignment_signature,
+        )
+        xml = """<score-partwise version="4.0">
+          <work><work-title>Test</work-title></work>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>1</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration>
+              <voice>1</voice><staff>1</staff>
+              <lyric number="1" default-y="-35"><syllabic>begin</syllabic><text font-size="12">Hồng</text></lyric>
+            </note>
+            <harmony placement="above"><root><root-step>D</root-step></root><kind text="Dm">minor</kind>
+              <degree><degree-value>7</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>
+            </harmony>
+            <direction placement="above"><direction-type>
+              <words font-family="Noto Sans" font-size="18" font-weight="bold">Dm</words>
+              <dynamics><f/></dynamics>
+            </direction-type><sound tempo="96"/></direction>
+          </measure></part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "typed_annotation_signatures.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            raw_annotations = _engraving_annotation_signature(path)
+            raw_lyrics = _lyric_assignment_signature(path)
+            typed_annotations = _music_model_annotation_signature(path)
+            typed_lyrics = _music_model_lyric_assignment_signature(path)
+        self.assertEqual(typed_annotations, raw_annotations[2])
+        self.assertEqual(typed_lyrics, raw_lyrics)
+
+
 
 if __name__ == "__main__":
     unittest.main()
