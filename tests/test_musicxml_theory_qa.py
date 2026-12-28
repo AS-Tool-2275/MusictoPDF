@@ -222,5 +222,31 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertIn("tie_stop_without_visible_start", codes)
         self.assertIn("tie_start_without_visible_stop", codes)
 
+    def test_cross_staff_slur_endpoints_are_paired_in_musical_not_xml_order(self):
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <forward><duration>3</duration></forward>
+          <note><pitch><step>G</step><octave>4</octave></pitch>
+            <duration>1</duration><voice>1</voice><staff>1</staff>
+            <notations><slur type="stop" number="2"/></notations>
+          </note>
+          <backup><duration>4</duration></backup>
+          <note><pitch><step>C</step><octave>4</octave></pitch>
+            <duration>1</duration><voice>1</voice><staff>2</staff>
+            <notations><slur type="start" number="2"/></notations>
+          </note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cross_staff_slur.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        relationships = report["notation_relationships"]
+        self.assertEqual(relationships["counts"]["slur"], 2)
+        self.assertEqual(relationships["boundary_markers"], [])
+        self.assertFalse(relationships["music_content_modified"])
+
 if __name__ == "__main__":
     unittest.main()
