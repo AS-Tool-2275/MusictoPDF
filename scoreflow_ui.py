@@ -1511,6 +1511,8 @@ elif run and uploaded:
                                     "warnings": pdf_visual_report.get("warnings"),
                                     "lyric_chord_clearance_issue_count": pdf_visual_report.get("lyric_chord_clearance_issue_count"),
                                     "text_geometry_status": pdf_visual_report.get("text_geometry_status"),
+                                    "page_edge_clearance_issue_count": pdf_visual_report.get("page_edge_clearance_issue_count"),
+                                    "minimum_page_edge_clearance_pt": pdf_visual_report.get("minimum_page_edge_clearance_pt"),
                                 })
                                 pdf_visual_json = work / f"{output_stem}.pdf_visual_qa.json"
                                 pdf_visual_json.write_text(
@@ -1530,6 +1532,8 @@ elif run and uploaded:
                                     release_blockers.append("PDF có trang sai khổ 16:9 (406,4 × 228,6 mm).")
                                 if pdf_visual_report.get("underfilled_pages"):
                                     release_blockers.append("Có trang quá rỗng: các khuông đang tập trung vào một vùng nhỏ của trang.")
+                                if pdf_visual_report.get("page_edge_clearance_issue_count", 0):
+                                    release_blockers.append("Lời ca/hợp âm nằm sát mép trang, không đạt lề an toàn 6,35 mm.")
                                 if theory_report is None or theory_report.get("status") != "PASS":
                                     release_blockers.append("Music Theory Preflight chưa xác nhận được clef/key/meter cho các khuông.")
                                 if pdf_visual_report.get("lyric_chord_clearance_issue_count", 0):
