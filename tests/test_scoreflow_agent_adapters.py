@@ -620,5 +620,39 @@ class RuntimeAdapterTests(unittest.TestCase):
             self.assertEqual(_music_model_annotation_signature(path), raw_annotations[2])
             self.assertEqual(_music_model_lyric_assignment_signature(path), raw_lyrics)
 
+    def test_structured_music_model_tree_matches_raw_xml_with_namespaces_comments_pi_and_all_event_kinds(self):
+        from scoreflow_agents.adapters import (
+            _music_model_tree_signature, _raw_musicxml_tree_signature,
+        )
+        xml = """<?xml version="1.0"?>
+        <score-partwise xmlns="http://www.musicxml.org/ns/musicxml" version="4.0">
+          <!-- header comment -->
+          <?score-editor source="tree-test"?>
+          <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+          <part id="P1"><measure number="1" width="180">
+            <attributes><divisions>2</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+            <!-- note comment -->
+            <note default-x="12"><pitch><step>C</step><octave>4</octave></pitch>
+              <duration>2</duration><voice>1</voice><staff>1</staff>
+              <lyric number="1"><syllabic>single</syllabic><text>Ánh</text></lyric>
+            </note>
+            <backup><duration>2</duration></backup>
+            <harmony placement="above"><root><root-step>C</root-step></root><kind text="C">major</kind></harmony>
+            <direction placement="above"><direction-type><words font-size="12">C</words></direction-type>
+              <offset>1</offset><staff>1</staff><sound tempo="88"/></direction>
+            <figured-bass><figure><figure-number>6</figure-number></figure></figured-bass>
+            <barline location="right"><bar-style>light-heavy</bar-style></barline>
+          </measure></part>
+        </score-partwise>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "complete_semantic_tree.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            raw = _raw_musicxml_tree_signature(path)
+            typed = _music_model_tree_signature(path)
+        self.assertEqual(typed, raw)
+        self.assertEqual(typed[0], "score-partwise")
+        self.assertEqual(typed[1], "http://www.musicxml.org/ns/musicxml")
+
+
 if __name__ == "__main__":
     unittest.main()
