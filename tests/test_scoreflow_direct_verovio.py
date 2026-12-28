@@ -1290,7 +1290,7 @@ class DirectVerovioTests(unittest.TestCase):
                 })
                 final_verse = [
                     word for word in page.get_text("words")
-                    if unicodedata.normalize("NFC", str(word[4])).strip() == "về"
+                    if unicodedata.normalize("NFC", str(word[4])).strip() == "Đường"
                 ]
                 self.assertEqual(len(final_verse), 1, page.get_text("words"))
                 next_staff_top_pt = systems[1]["top_px"] / 2.0
