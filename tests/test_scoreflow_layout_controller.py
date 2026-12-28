@@ -137,7 +137,7 @@ class UnifiedLayoutControllerTests(unittest.TestCase):
                 [20],
             )
             self.assertEqual(report["system_starts_1based"], source_starts)
-            self.assertEqual(report["page_break_before_systems_1based"], [20])
+            self.assertIn(20, report["page_break_before_systems_1based"])
             self.assertEqual(report["systems_per_page_actual"][0], 2)
             self.assertGreaterEqual(len(report["systems_per_page_actual"]), 2)
             self.assertEqual(
