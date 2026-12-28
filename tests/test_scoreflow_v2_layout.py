@@ -326,7 +326,21 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             second_system_layout = measures[second_start].xpath("./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance']")
             self.assertEqual(len(first_system_layout), 1)
             self.assertEqual(len(second_system_layout), 1)
-            self.assertGreater(float(first_system_layout[0].text), float(second_system_layout[0].text))
+            # MusicXML system-distance on system N describes the gap after
+            # system N-1; it is therefore the preceding plan's value.
+            expected_second_distance_tenths = (
+                distances[0]["system_distance_mm"] * 40.0 / 7.0
+            )
+            self.assertAlmostEqual(
+                float(second_system_layout[0].text),
+                expected_second_distance_tenths,
+                delta=1.0,
+            )
+            self.assertNotAlmostEqual(
+                float(second_system_layout[0].text),
+                distances[1]["system_distance_mm"] * 40.0 / 7.0,
+                delta=1.0,
+            )
 
             default_distance = float(tree.xpath(
                 "string((//*[local-name()='defaults']/*[local-name()='system-layout']/*[local-name()='system-distance'])[1])"
@@ -368,7 +382,16 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             output = Path(td) / "out.musicxml"
             score = XML.replace(
                 "<measure number=\"2\">",
-                "<measure number=\"2\"><print new-system=\"yes\" new-page=\"yes\"/>",
+                "<measure number=\"2\"><print new-page=\"yes\"/>",
+            ).replace(
+                "<measure number=\"3\">",
+                "<measure number=\"3\"><print new-system=\"yes\"/>",
+            ).replace(
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>',
+                '<lyric number="1"><syllabic>single</syllabic><text>Con</text></lyric>'
+                '<lyric number="2"><syllabic>single</syllabic><text>Gọi</text></lyric>'
+                '<lyric number="3"><syllabic>single</syllabic><text>Đường</text></lyric>',
+                1,
             )
             source.write_text(score, encoding="utf-8")
             before = etree.parse(str(source))
@@ -402,6 +425,30 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
             self.assertEqual(lyric_font.get("font-family"), "Noto Sans Condensed")
             self.assertEqual(before_breaks, after_breaks)
             self.assertTrue(report["source_system_breaks_preserved"])
+            system_distances = report["system_distance_mm_by_system"]
+            self.assertEqual(len(system_distances), 3)
+            self.assertGreater(
+                system_distances[0]["system_distance_mm"],
+                system_distances[1]["system_distance_mm"],
+            )
+            third_system_start = next(
+                measure for measure in tree.xpath("//*[local-name()='measure']")
+                if measure.xpath("string(./*[local-name()='print']/@new-system)") == "yes"
+            )
+            encoded_distance = third_system_start.xpath(
+                "string(./*[local-name()='print']/*[local-name()='system-layout']/*[local-name()='system-distance'])"
+            )
+            scaling_ratio = 40.0 / 7.0
+            self.assertAlmostEqual(
+                float(encoded_distance),
+                system_distances[1]["system_distance_mm"] * scaling_ratio,
+                delta=1.0,
+            )
+            self.assertNotAlmostEqual(
+                float(encoded_distance),
+                system_distances[0]["system_distance_mm"] * scaling_ratio,
+                delta=1.0,
+            )
             for lyric in lyrics:
                 for attr in ("font-size", "font-family", "font-weight"):
                     self.assertNotIn(attr, lyric.attrib)
