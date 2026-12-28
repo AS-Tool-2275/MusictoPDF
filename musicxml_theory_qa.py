@@ -224,6 +224,153 @@ def _analyze_beaming(root: etree._Element) -> dict[str, Any]:
     }
 
 
+def _analyze_notation_relationships(root: etree._Element) -> dict[str, Any]:
+    """Audit tie/slur/tuplet marks without completing or rewriting relationships.
+
+    Unmatched markers are advisory because a score may be an intentional excerpt
+    whose tie/slur/tuplet begins before or ends after the supplied source.
+    Structurally invalid values and unusable tuplet ratios are reported as issues.
+    """
+    allowed_types = {
+        "tie": {"start", "stop"},
+        "tied": {"start", "stop", "continue", "let-ring"},
+        "slur": {"start", "stop", "continue"},
+        "tuplet": {"start", "stop"},
+    }
+    counts = {"tie": 0, "tied": 0, "slur": 0, "tuplet": 0, "time_modification": 0}
+    issues: list[dict[str, Any]] = []
+    boundary_markers: list[dict[str, Any]] = []
+    active: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+
+    def location_for(part_id: str, measure_no: str, note_index: int,
+                     voice: str, staff: str) -> dict[str, Any]:
+        return {
+            "part": part_id,
+            "measure": measure_no,
+            "note_index": note_index,
+            "voice": voice,
+            "staff": staff,
+        }
+
+    def consume(kind: str, marker: etree._Element, key: tuple[Any, ...],
+                location: dict[str, Any]) -> None:
+        mark_type = marker.get("type", "")
+        counts[kind] += 1
+        if mark_type not in allowed_types[kind]:
+            issues.append({
+                "code": f"invalid_{kind}_type",
+                **location,
+                "value": mark_type,
+                "number": marker.get("number", "1"),
+            })
+            return
+        if mark_type == "let-ring":
+            return
+        if mark_type == "start":
+            active.setdefault(key, []).append(location)
+        elif mark_type == "stop":
+            stack = active.get(key)
+            if stack:
+                stack.pop()
+                if not stack:
+                    active.pop(key, None)
+            else:
+                boundary_markers.append({
+                    "code": f"{kind}_stop_without_visible_start",
+                    **location,
+                    "number": marker.get("number", "1"),
+                    "advisory": True,
+                })
+        elif mark_type == "continue" and not active.get(key):
+            boundary_markers.append({
+                "code": f"{kind}_continue_without_visible_start",
+                **location,
+                "number": marker.get("number", "1"),
+                "advisory": True,
+            })
+
+    for part_index, part in enumerate(
+        node for node in root if _local(node) == "part"
+    , 1):
+        part_id = part.get("id", str(part_index))
+        for measure_index, measure in enumerate(
+            node for node in part if _local(node) == "measure"
+        , 1):
+            measure_no = measure.get("number", str(measure_index))
+            for note_index, note in enumerate(
+                node for node in measure if _local(node) == "note"
+            , 1):
+                voice = _text(_child(note, "voice"), "1")
+                staff = _text(_child(note, "staff"), "1")
+                pitch = _child(note, "pitch")
+                pitch_key = (
+                    _text(_child(pitch, "step")),
+                    _text(_child(pitch, "alter"), "0"),
+                    _text(_child(pitch, "octave")),
+                ) if pitch is not None else None
+                location = location_for(part_id, measure_no, note_index, voice, staff)
+
+                modification = _child(note, "time-modification")
+                if modification is not None:
+                    counts["time_modification"] += 1
+                    actual_text = _text(_child(modification, "actual-notes"))
+                    normal_text = _text(_child(modification, "normal-notes"))
+                    valid = (
+                        actual_text.isdigit()
+                        and normal_text.isdigit()
+                        and int(actual_text) > 0
+                        and int(normal_text) > 0
+                    )
+                    if not valid:
+                        issues.append({
+                            "code": "invalid_time_modification_ratio",
+                            **location,
+                            "actual_notes": actual_text or None,
+                            "normal_notes": normal_text or None,
+                        })
+
+                for marker in (child for child in note if _local(child) == "tie"):
+                    key = ("tie", part_id, voice, staff, pitch_key, "1")
+                    consume("tie", marker, key, location)
+
+                for notation_group in (child for child in note if _local(child) == "notations"):
+                    for marker in notation_group:
+                        kind = _local(marker)
+                        if kind not in {"tied", "slur", "tuplet"}:
+                            continue
+                        number = marker.get("number", "1")
+                        key = (
+                            kind, part_id, voice, staff,
+                            pitch_key if kind == "tied" else None,
+                            number,
+                        )
+                        consume(kind, marker, key, location)
+
+    for key, locations in active.items():
+        kind = key[0]
+        for location in locations:
+            boundary_markers.append({
+                "code": f"{kind}_start_without_visible_stop",
+                **location,
+                "number": key[-1],
+                "advisory": True,
+            })
+
+    return {
+        "counts": counts,
+        "boundary_markers": boundary_markers,
+        "issues": issues,
+        "principles": [
+            "Playback tie and engraved tied/slur/tuplet notation are analyzed separately.",
+            "Markers are paired only within their part, voice, staff and notation number; tied marks also retain pitch identity.",
+            "Unmatched boundary markers are advisory because source excerpts may omit surrounding measures.",
+            "Invalid marker types and non-positive or incomplete tuplet ratios are REVIEW issues.",
+            "This audit is read-only and never adds, removes, pairs, or changes musical notation.",
+        ],
+        "music_content_modified": False,
+    }
+
+
 def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
     """Summarize clef, key, meter, staff assignment and accidental theory without editing notes.
 
@@ -345,6 +492,8 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
                     accidental_state[(step, int(octave_text), staff_no)] = alter
 
     beaming_report = _analyze_beaming(root)
+    notation_relationships = _analyze_notation_relationships(root)
+    issues.extend(notation_relationships["issues"])
 
     repeat_markings = []
     ending_markings = []
@@ -401,11 +550,12 @@ def analyze_musicxml_theory(musicxml_path: str | Path) -> dict[str, Any]:
     status = "REVIEW" if issues else "PASS"
     return {
         "engine": "ScoreFlow Music Theory Staff Preflight",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "status": status,
         "staff_count": len(reports),
         "staffs": reports,
         "beaming": beaming_report,
+        "notation_relationships": notation_relationships,
         "repeat_notation": {
             "barline_repeat_count": len(repeat_markings), "barline_repeats": repeat_markings,
             "ending_count": len(ending_markings), "endings": ending_markings,
