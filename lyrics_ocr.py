@@ -823,9 +823,8 @@ def _resolve_lyric_track_for_system(
             anchor["part_id"] = best["part"].get("id")
             anchor["part_index"] = best["part_index"]
             anchor["measure_index"] = global_index
-            anchor["measure_number"] = (
-                _text(_child(best["measures"][global_index].getparent(), "number"))
-                if False else str(best["measures"][global_index].get("number", global_index + 1))
+            anchor["measure_number"] = str(
+                best["measures"][global_index].get("number", global_index + 1)
             )
             anchor["track_key"] = list(best["track_key"])
         selected_anchors[global_index] = anchors
