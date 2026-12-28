@@ -17,7 +17,7 @@ class ScoreFlowOutputPackageTests(unittest.TestCase):
 
     def test_builds_canonical_core_files_and_manifest(self):
         artifacts = self._core_artifacts() + [
-            {"file_name": "song.lyrics_ocr.json", "mime": "application/json", "data": b'{"status":"REVIEW"}'},
+            {"file_name": "song.lyrics_ocr.json", "mime": "application/json", "data": b'{"status":"PASS"}'},
         ]
         payload, manifest = build_output_package(
             artifacts,
