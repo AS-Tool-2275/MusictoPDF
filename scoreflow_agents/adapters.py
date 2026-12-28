@@ -833,10 +833,17 @@ def build_runtime_handlers(
         musicxml = _artifact(qa, "musicxml")
         modules = _load_modules()
         lyric_tokens = modules["scoreflow_direct_verovio"]._musicxml_lyric_texts(musicxml)
+        lyric_word_sequences = modules["pdf_visual_qa"].musicxml_lyric_word_sequences(musicxml)
+        lyric_tokens.extend(
+            word
+            for sequence in lyric_word_sequences
+            for word in sequence
+        )
         chord_tokens = modules["pdf_visual_qa"].musicxml_chord_tokens(musicxml)
         options = dict(cfg.get("pdf_qa_options") or {})
         options.pop("lyric_tokens", None)
         options.pop("chord_tokens", None)
+        options.pop("lyric_word_sequences", None)
         options["expected_page_size_mm"] = modules["pdf_visual_qa"].TARGET_PAGE_SIZE_MM
         layout_result = _dep(context, "layout")
         layout_report = layout_result.get("report") or {}
@@ -873,7 +880,11 @@ def build_runtime_handlers(
         options.setdefault("expected_system_count", expected_system_count)
         options.setdefault("expected_systems_per_page", expected_distribution)
         report = modules["pdf_visual_qa"].inspect_pdf_layout(
-            pdf, lyric_tokens=lyric_tokens, chord_tokens=chord_tokens, **options
+            pdf,
+            lyric_tokens=lyric_tokens,
+            chord_tokens=chord_tokens,
+            lyric_word_sequences=lyric_word_sequences,
+            **options,
         )
         report_path = _workdir(cfg) / _REPORT_NAME["pdf_visual_qa"]
         _write_json(report_path, report)
