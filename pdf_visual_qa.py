@@ -241,7 +241,7 @@ def musicxml_lyric_word_sequences(musicxml_path: str | Path | None) -> list[list
                     pending = []
                 words.append(text_value)
         # Do not treat an unfinished begin/middle fragment as a complete word.
-        if len(words) >= 2:
+        if words:
             result.append(words)
     return result
 
