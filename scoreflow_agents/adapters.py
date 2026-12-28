@@ -681,6 +681,9 @@ def build_runtime_handlers(
         modules = _load_modules()
         output = _workdir(cfg) / "score.metadata.musicxml"
         result = modules["source_metadata"].apply_source_metadata_to_musicxml(source, output, dict(report))
+        source_metadata_report_path = metadata.get("artifacts", {}).get("report")
+        if source_metadata_report_path and Path(source_metadata_report_path).is_file():
+            _write_json(Path(source_metadata_report_path), dict(report))
         if not output.is_file():
             return _manifest("source_metadata_apply", status="FAIL", report=result,
                              artifacts={"musicxml": str(output)})
