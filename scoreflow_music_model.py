@@ -97,6 +97,15 @@ class NotationElement:
 
 
 @dataclass(frozen=True)
+class NotationGroup:
+    """One ordered <notations> container; containers are not collapsed."""
+
+    attributes: tuple[tuple[str, str], ...]
+    elements: tuple[NotationElement, ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
 class TieData:
     """Playback tie, distinct from the notated <tied> element."""
 
@@ -140,6 +149,7 @@ class NoteData:
     accidental: AccidentalData | None = None
     time_modification: TimeModificationData | None = None
     notations: tuple[NotationElement, ...] = ()
+    notation_groups: tuple[NotationGroup, ...] = ()
     instrument_ids: tuple[str, ...] = ()
     attack: str | None = None
     release: str | None = None
@@ -390,10 +400,19 @@ def _note_data(element: etree._Element) -> NoteData:
             source_xml=_xml(modification_node),
         )
 
-    notations_node = _first(element, "notations")
-    notations = (
-        tuple(_notation_element(child) for child in notations_node)
-        if notations_node is not None else ()
+    notation_nodes = [child for child in element if _tag(child) == "notations"]
+    notation_groups = tuple(
+        NotationGroup(
+            attributes=_attribute_items(node),
+            elements=tuple(_notation_element(child) for child in node),
+            source_xml=_xml(node),
+        )
+        for node in notation_nodes
+    )
+    # Keep the original convenience view as a flattened, ordered sequence;
+    # notation_groups retains the container boundaries and per-container attrs.
+    notations = tuple(
+        item for group in notation_groups for item in group.elements
     )
     instrument_ids = tuple(
         child.get("id", "") for child in element if _tag(child) == "instrument"
@@ -419,6 +438,7 @@ def _note_data(element: etree._Element) -> NoteData:
         accidental=accidental,
         time_modification=time_modification,
         notations=notations,
+        notation_groups=notation_groups,
         instrument_ids=instrument_ids,
         attack=element.get("attack"),
         release=element.get("release"),
