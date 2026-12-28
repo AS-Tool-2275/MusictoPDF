@@ -1197,6 +1197,15 @@ class DirectVerovioTests(unittest.TestCase):
                                 if parent is not None:
                                     parent.remove(lyric)
                     fixture_part.append(clone)
+            # The original copy of measure 3 remains in system 1, while its
+            # first clone (measure 7) is the single-row lyric start of system 2.
+            # Remove the original lyric so the acceptance fixture has only one
+            # occurrence of "về" in the receiving system.
+            for lyric in list(fixture_measures[2].iter()):
+                if etree.QName(lyric).localname == "lyric":
+                    parent = lyric.getparent()
+                    if parent is not None:
+                        parent.remove(lyric)
             source.write_bytes(etree.tostring(
                 fixture_root, encoding="UTF-8", xml_declaration=True, pretty_print=True
             ))
