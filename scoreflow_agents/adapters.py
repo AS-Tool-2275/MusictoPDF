@@ -703,6 +703,145 @@ def _attach_note_anchor_guard(
     return payload, status
 
 
+def _music_model_lyric_mapping_index(path: str | Path) -> dict[str, Any]:
+    """Index lyrics against stable typed note positions after lyric mapping."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    mappings = []
+    block_count = 0
+    multi_lyric_notes = 0
+    for part in score.parts:
+        for measure in part.measures:
+            for note_index, event in enumerate(
+                (item for item in measure.events if item.kind == "note"), 1
+            ):
+                note = event.note
+                if note is None or not note.lyrics:
+                    continue
+                pitch = None if note.pitch is None else {
+                    "step": note.pitch.step,
+                    "alter": note.pitch.alter if note.pitch.alter is not None else "0",
+                    "octave": note.pitch.octave,
+                }
+                lyrics = [{
+                    "number": lyric.verse_number,
+                    "name": lyric.name,
+                    "time_only": lyric.time_only,
+                    "text": lyric.text,
+                    "syllabics": list(lyric.syllabics),
+                    "extend_type": lyric.extend_type,
+                    "elision_count": sum(item.kind == "elision" for item in lyric.elements),
+                } for lyric in note.lyrics]
+                block_count += len(lyrics)
+                multi_lyric_notes += len(lyrics) > 1
+                mappings.append({
+                    "part": part.part_id,
+                    "measure": measure.number,
+                    "note_index": note_index,
+                    "voice": note.voice or "1",
+                    "staff": note.staff or "1",
+                    "pitch": pitch,
+                    "duration": note.duration,
+                    "lyrics": lyrics,
+                })
+    return {
+        "source": str(path),
+        "part_count": len(score.parts),
+        "mapped_note_count": len(mappings),
+        "lyric_block_count": block_count,
+        "notes_with_multiple_lyric_blocks": multi_lyric_notes,
+        "mappings": mappings,
+    }
+
+
+def _music_model_chord_mapping_index(path: str | Path) -> dict[str, Any]:
+    """Index typed harmony events separately from display/direction words."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+    mappings = []
+    for part in score.parts:
+        for measure in part.measures:
+            for event_index, event in enumerate(measure.events):
+                harmony = event.harmony
+                if harmony is None:
+                    continue
+                mappings.append({
+                    "part": part.part_id,
+                    "measure": measure.number,
+                    "event_index": event_index,
+                    "root_step": harmony.root_step,
+                    "root_alter": harmony.root_alter,
+                    "quality": harmony.kind,
+                    "display_text": harmony.kind_text,
+                    "bass_step": harmony.bass_step,
+                    "bass_alter": harmony.bass_alter,
+                    "inversion": harmony.inversion,
+                    "offset": harmony.offset,
+                    "staff": harmony.staff,
+                    "placement": harmony.placement,
+                    "print_object": harmony.print_object,
+                    "degrees": [
+                        {
+                            "value": next((c.text for c in comp.children if c.kind == "degree-value"), None),
+                            "alter": next((c.text for c in comp.children if c.kind == "degree-alter"), None),
+                            "type": next((c.text for c in comp.children if c.kind == "degree-type"), None),
+                        }
+                        for comp in harmony.components if comp.kind == "degree"
+                    ],
+                })
+    return {
+        "source": str(path),
+        "part_count": len(score.parts),
+        "harmony_count": len(mappings),
+        "mappings": mappings,
+    }
+
+
+def _music_model_harmony_identity_signature(path: str | Path) -> tuple[Any, ...]:
+    """Return chord identities excluding the display-only kind@text label."""
+    from scoreflow_music_model import parse_musicxml
+
+    score = parse_musicxml(Path(path))
+
+    def component_signature(component: Any) -> tuple[Any, ...]:
+        attributes = tuple(
+            (key, value) for key, value in component.attributes
+            if not (component.kind == "kind" and key == "text")
+        )
+        return (
+            component.kind,
+            attributes,
+            component.text,
+            tuple(component_signature(child) for child in component.children),
+        )
+
+    signature = []
+    for part in score.parts:
+        for measure in part.measures:
+            for event_index, event in enumerate(measure.events):
+                harmony = event.harmony
+                if harmony is None:
+                    continue
+                signature.append((
+                    part.part_id,
+                    measure.number,
+                    event_index,
+                    harmony.root_step,
+                    harmony.root_alter,
+                    harmony.kind,
+                    harmony.bass_step,
+                    harmony.bass_alter,
+                    harmony.inversion,
+                    harmony.offset,
+                    harmony.staff,
+                    tuple(component_signature(c) for c in harmony.components),
+                ))
+    return tuple(signature)
+
+
+
 def _music_model_pitched_signature(path: str | Path) -> list[tuple[str, str, str, str, str, str]]:
     """Read pitched events through the typed model in the same stable order as XML."""
     from scoreflow_music_model import parse_musicxml
