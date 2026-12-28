@@ -312,7 +312,14 @@ class Score:
 
 
 def _tag(element: etree._Element) -> str:
-    return etree.QName(element).localname
+    """Return a stable name for XML elements and non-element nodes."""
+    if isinstance(element.tag, str):
+        return etree.QName(element).localname
+    if isinstance(element, etree._Comment):
+        return "#comment"
+    if isinstance(element, etree._ProcessingInstruction):
+        return "#processing-instruction"
+    return "#non-element"
 
 
 def _first(element: etree._Element, name: str) -> etree._Element | None:
