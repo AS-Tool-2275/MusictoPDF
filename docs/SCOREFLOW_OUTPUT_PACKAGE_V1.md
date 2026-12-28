@@ -19,7 +19,7 @@ ScoreFlow creates a single ZIP handoff in addition to the existing individual do
 └── package_manifest.json
 ```
 
-The four root files are the primary deliverables. Diagnostic reports are retained under `reports/` and keep their original filenames. A compressed MusicXML (`.mxl`) retains that extension.
+The four root files are the primary deliverables. Diagnostic reports are retained under `reports/` and keep their original filenames. A compressed MusicXML (`.mxl`) retains that extension. The DAG's stage report names `layout.json` and `render_pdf.json` are normalized to the spacing and render report roles, so both execution routes produce the same root layout.
 
 ## Manifest and release status
 
