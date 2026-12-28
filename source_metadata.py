@@ -412,10 +412,24 @@ def extract_source_metadata(
                 pass
 
     fields = _metadata_from_lines(all_lines, document_metadata)
+    metadata_fields_status = (
+        "PASS" if fields.get("title") or fields.get("composer") or fields.get("credits")
+        else "REVIEW"
+    )
+    header_ocr_evidence = any(
+        item.get("zone") == "header" and str(item.get("text", "")).strip()
+        for item in all_lines
+    )
     report = {
         "engine": "ScoreFlow Source Metadata OCR",
-        "version": "1.0.0",
-        "status": "PASS" if fields.get("title") or fields.get("composer") or fields.get("credits") else "REVIEW",
+        "version": "1.1.0",
+        # A completed header OCR pass may continue to the evidence-based
+        # MusicXML title resolver even when individual fields were not parsed.
+        # Keep field-level status separate so OCR completion is not mistaken
+        # for title/composer verification.
+        "status": "PASS" if metadata_fields_status == "PASS" or header_ocr_evidence else "REVIEW",
+        "metadata_fields_status": metadata_fields_status,
+        "header_ocr_evidence_available": header_ocr_evidence,
         **fields,
         "pages_processed": page_records,
         "raw_lines": all_lines,
