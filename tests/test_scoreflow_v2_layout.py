@@ -214,7 +214,7 @@ class ScoreFlowV2LayoutTests(unittest.TestCase):
         measured = _lyric_row_width(words, 32.95, font)
         glyphs = sum(_text_width_mm(word, 32.95, font) for word, _ in words)
         self.assertAlmostEqual(measured - glyphs, 2 * MIN_LYRIC_WORD_GAP_MM, delta=0.02)
-        self.assertEqual(MIN_LYRIC_WORD_GAP_MM, 3.0)
+        self.assertEqual(MIN_LYRIC_WORD_GAP_MM, 3.5)
 
     def test_next_system_chord_lane_has_thirty_mm_clearance(self):
         self.assertEqual(CHORD_CLEARANCE_BEFORE_NEXT_SYSTEM_MM, 30.0)
