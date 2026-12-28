@@ -9,7 +9,13 @@ from lxml import etree
 
 
 def _local(node: etree._Element) -> str:
-    return etree.QName(node).localname
+    if isinstance(node.tag, str):
+        return etree.QName(node).localname
+    if isinstance(node, etree._Comment):
+        return "#comment"
+    if isinstance(node, etree._ProcessingInstruction):
+        return "#processing-instruction"
+    return "#non-element"
 
 
 def _child(node: etree._Element, name: str) -> etree._Element | None:
