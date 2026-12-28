@@ -421,7 +421,7 @@ class RuntimeAdapterTests(unittest.TestCase):
         inspector.assert_called_once()
         kwargs = inspector.call_args.kwargs
         self.assertEqual(kwargs["lyric_word_sequences"], word_sequences)
-        self.assertEqual(kwargs["lyric_tokens"], ["Al", "pha", "Beta", "Alpha", "Beta"])
+        self.assertEqual(kwargs["lyric_tokens"], ["Al", "pha", "Beta"])
         self.assertEqual(kwargs["chord_tokens"], ["C"])
 
     def test_factory_does_not_require_omr_until_an_omr_stage_runs(self):
