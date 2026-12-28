@@ -710,8 +710,10 @@ def apply_source_metadata_to_musicxml(
 
     target.parent.mkdir(parents=True, exist_ok=True)
     tree.write(str(target), encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    resolution_status = "PASS" if (title or composer) else "REVIEW"
+    metadata_report["status"] = resolution_status
     return {
-        "status": "PASS",
+        "status": resolution_status,
         "inserted_fields": inserted,
         "updated_fields": updated,
         "title": title,
