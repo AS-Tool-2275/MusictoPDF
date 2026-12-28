@@ -145,6 +145,65 @@ class TestScoreFlowMusicModel(unittest.TestCase):
         self.assertEqual(events[1].direction.words, ("rit.",))
         self.assertEqual(events[2].attributes.keys[0].fifths, "1")
 
+    def test_parses_sound_and_printed_accidentals_separately_with_tuplet_and_notations(self):
+        score = parse_musicxml(_score("""
+          <note attack="-1" release="2" time-only="1,3">
+            <pitch><step>C</step><alter>1</alter><octave>4</octave></pitch>
+            <duration>1</duration><voice>1</voice>
+            <accidental cautionary="yes" parentheses="yes" bracket="yes">sharp</accidental>
+            <time-modification>
+              <actual-notes>3</actual-notes><normal-notes>2</normal-notes>
+              <normal-type>eighth</normal-type><normal-dot/>
+            </time-modification>
+            <tie type="start"/>
+            <notations>
+              <tied type="start" number="1"/>
+              <slur type="start" number="2" placement="below"/>
+              <tuplet type="start" number="1" bracket="yes"/>
+              <articulations><staccato/></articulations>
+            </notations>
+            <instrument id="P1-I1"/>
+            <lyric number="1"><syllabic>single</syllabic><text>la</text><extend type="start"/></lyric>
+          </note>
+        """))
+        note = score.parts[0].measures[0].events[0].note
+
+        # Pitch alteration is sound semantics; accidental is the printed glyph.
+        self.assertEqual((note.pitch.step, note.pitch.alter), ("C", "1"))
+        self.assertEqual(note.accidental.value, "sharp")
+        self.assertIn(("cautionary", "yes"), note.accidental.attributes)
+        self.assertIn(("parentheses", "yes"), note.accidental.attributes)
+
+        self.assertEqual(note.time_modification.actual_notes, "3")
+        self.assertEqual(note.time_modification.normal_notes, "2")
+        self.assertEqual(note.time_modification.normal_type, "eighth")
+        self.assertEqual(note.time_modification.normal_dots, 1)
+
+        # Playback tie and engraved tied/slur/tuplet markings remain distinct.
+        self.assertEqual(note.ties, ("start",))
+        kinds = [item.kind for item in note.notations]
+        self.assertEqual(kinds, ["tied", "slur", "tuplet", "articulations"])
+        self.assertEqual(note.notations[1].attributes, (("number", "2"), ("placement", "below"), ("type", "start")))
+        self.assertEqual(note.notations[3].children[0].kind, "staccato")
+
+        self.assertEqual(note.instrument_ids, ("P1-I1",))
+        self.assertEqual((note.attack, note.release, note.time_only), ("-1", "2", "1,3"))
+        self.assertEqual(note.lyrics[0].extend_type, "start")
+        self.assertIn(("type", "start"), note.lyrics[0].extend_attributes)
+
+    def test_parses_unpitched_notes_without_inventing_pitch(self):
+        score = parse_musicxml(_score("""
+          <note>
+            <unpitched><display-step>F</display-step><display-octave>5</display-octave></unpitched>
+            <duration>1</duration><voice>2</voice><staff>2</staff>
+          </note>
+        """))
+        note = score.parts[0].measures[0].events[0].note
+        self.assertIsNone(note.pitch)
+        self.assertEqual(note.unpitched.display_step, "F")
+        self.assertEqual(note.unpitched.display_octave, "5")
+        self.assertIn("<unpitched>", note.unpitched.source_xml)
+
 
 if __name__ == "__main__":
     unittest.main()
