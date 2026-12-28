@@ -248,5 +248,64 @@ class MusicXmlTheoryQaTests(unittest.TestCase):
         self.assertEqual(relationships["boundary_markers"], [])
         self.assertFalse(relationships["music_content_modified"])
 
+
+    def test_musicxml_number_level_can_be_reused_for_crossing_score_order_slurs(self):
+        # MusicXML 4.0 number-level example: three slurs may share number=1
+        # because their endpoint pairs do not overlap in document order, even
+        # though they overlap in musical score order.
+        xml = """<score-partwise><part-list/><part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <forward><duration>2</duration></forward>
+          <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>1</staff>
+            <notations><slur type="start" number="1"/></notations>
+          </note>
+          <note><pitch><step>A</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>1</staff>
+            <notations><slur type="stop" number="1"/></notations>
+          </note>
+          <note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>1</staff>
+            <notations><slur type="stop" number="1"/></notations>
+          </note>
+          <backup><duration>5</duration></backup>
+          <forward><duration>1</duration></forward>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>2</staff>
+            <notations><slur type="start" number="1"/></notations>
+          </note>
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>2</staff>
+            <notations><slur type="start" number="1"/></notations>
+          </note>
+          <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration>
+            <voice>1</voice><staff>2</staff>
+            <notations><slur type="stop" number="1"/></notations>
+          </note>
+        </measure></part></score-partwise>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "number_level_reuse.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            report = analyze_musicxml_theory(path)
+        relationships = report["notation_relationships"]
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(relationships["counts"]["slur"], 6)
+        self.assertEqual(len(relationships["slur_pairings"]), 3)
+        self.assertEqual(
+            [(p["start"]["cursor_position"], p["stop"]["cursor_position"])
+             for p in relationships["slur_pairings"]],
+            [(2, 3), (1, 4), (2, 3)],
+        )
+        self.assertEqual(
+            [p["xml_order_reversed"] for p in relationships["slur_pairings"]],
+            [False, True, False],
+        )
+        self.assertEqual(relationships["boundary_markers"], [])
+        self.assertFalse(relationships["music_content_modified"])
+
+
 if __name__ == "__main__":
     unittest.main()
