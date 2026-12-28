@@ -76,7 +76,7 @@ def _musicxml_encoded_system_starts(path: str | Path) -> list[int]:
                 print_node.get("new-system") == "yes"
                 or print_node.get("new-page") == "yes"
             ):
-                starts.append(index + 1)
+                starts.append(index)
         starts_by_part.append(sorted(set(starts)))
 
     if len(measure_counts) != 1:
@@ -231,6 +231,7 @@ def apply_unified_score_layout(
                         ),
                     }
                 else:
+                    source_starts = None
                     source_fallback_reason = "musicxml_encoded_system_breaks_unavailable"
             except Exception as exc:
                 source_fallback_reason = f"{type(exc).__name__}: {exc}"
