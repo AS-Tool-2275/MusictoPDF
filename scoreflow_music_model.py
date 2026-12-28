@@ -21,12 +21,50 @@ class Pitch:
 
 
 @dataclass(frozen=True)
+class AccidentalData:
+    """Printed accidental glyph; intentionally distinct from pitch.alter."""
+
+    value: str | None
+    attributes: tuple[tuple[str, str], ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class UnpitchedData:
+    display_step: str | None
+    display_octave: str | None
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class TimeModificationData:
+    actual_notes: str | None
+    normal_notes: str | None
+    normal_type: str | None
+    normal_dots: int
+    source_xml: str
+
+
+@dataclass(frozen=True)
+class NotationElement:
+    """Lossless typed tree for the ordered children under <notations>."""
+
+    kind: str
+    attributes: tuple[tuple[str, str], ...]
+    text: str | None
+    children: tuple["NotationElement", ...]
+    source_xml: str
+
+
+@dataclass(frozen=True)
 class LyricSyllable:
     text: str
     syllabic: str | None = None
     verse_number: str | None = None
     name: str | None = None
     source_xml: str = ""
+    extend_type: str | None = None
+    extend_attributes: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,6 +84,14 @@ class NoteData:
     ties: tuple[str, ...]
     lyrics: tuple[LyricSyllable, ...]
     source_xml: str
+    unpitched: UnpitchedData | None = None
+    accidental: AccidentalData | None = None
+    time_modification: TimeModificationData | None = None
+    notations: tuple[NotationElement, ...] = ()
+    instrument_ids: tuple[str, ...] = ()
+    attack: str | None = None
+    release: str | None = None
+    time_only: str | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +202,22 @@ def _xml(element: etree._Element) -> str:
     return etree.tostring(element, encoding="unicode", with_tail=False)
 
 
+def _attribute_items(element: etree._Element) -> tuple[tuple[str, str], ...]:
+    """Return attributes without interpreting or normalizing their values."""
+    return tuple(sorted((str(key), str(value)) for key, value in element.attrib.items()))
+
+
+def _notation_element(element: etree._Element) -> NotationElement:
+    """Parse notation markup recursively while retaining each original subtree."""
+    return NotationElement(
+        kind=_tag(element),
+        attributes=_attribute_items(element),
+        text=(element.text or "").strip() or None,
+        children=tuple(_notation_element(child) for child in element),
+        source_xml=_xml(element),
+    )
+
+
 def _note_data(element: etree._Element) -> NoteData:
     pitch_node = _first(element, "pitch")
     pitch = None
@@ -170,12 +232,15 @@ def _note_data(element: etree._Element) -> NoteData:
     for lyric in (child for child in element if _tag(child) == "lyric"):
         texts = [child for child in lyric if _tag(child) == "text"]
         syllabics = [child for child in lyric if _tag(child) == "syllabic"]
+        extender = _first(lyric, "extend")
         lyrics.append(LyricSyllable(
             text="".join("".join(node.itertext()) for node in texts),
             syllabic=_value(syllabics[0]) if syllabics else None,
             verse_number=lyric.get("number"),
             name=lyric.get("name"),
             source_xml=_xml(lyric),
+            extend_type=extender.get("type") if extender is not None else None,
+            extend_attributes=_attribute_items(extender) if extender is not None else (),
         ))
 
     beams = tuple(
@@ -186,6 +251,46 @@ def _note_data(element: etree._Element) -> NoteData:
         child.get("type", "")
         for child in element if _tag(child) == "tie"
     )
+    unpitched_node = _first(element, "unpitched")
+    unpitched = None
+    if unpitched_node is not None:
+        unpitched = UnpitchedData(
+            display_step=_value(_first(unpitched_node, "display-step")),
+            display_octave=_value(_first(unpitched_node, "display-octave")),
+            source_xml=_xml(unpitched_node),
+        )
+
+    accidental_node = _first(element, "accidental")
+    accidental = None
+    if accidental_node is not None:
+        accidental = AccidentalData(
+            value=_value(accidental_node),
+            attributes=_attribute_items(accidental_node),
+            source_xml=_xml(accidental_node),
+        )
+
+    modification_node = _first(element, "time-modification")
+    time_modification = None
+    if modification_node is not None:
+        time_modification = TimeModificationData(
+            actual_notes=_value(_first(modification_node, "actual-notes")),
+            normal_notes=_value(_first(modification_node, "normal-notes")),
+            normal_type=_value(_first(modification_node, "normal-type")),
+            normal_dots=sum(
+                1 for child in modification_node if _tag(child) == "normal-dot"
+            ),
+            source_xml=_xml(modification_node),
+        )
+
+    notations_node = _first(element, "notations")
+    notations = (
+        tuple(_notation_element(child) for child in notations_node)
+        if notations_node is not None else ()
+    )
+    instrument_ids = tuple(
+        child.get("id", "") for child in element if _tag(child) == "instrument"
+    )
+
     return NoteData(
         pitch=pitch,
         is_rest=_first(element, "rest") is not None,
@@ -202,6 +307,14 @@ def _note_data(element: etree._Element) -> NoteData:
         ties=ties,
         lyrics=tuple(lyrics),
         source_xml=_xml(element),
+        unpitched=unpitched,
+        accidental=accidental,
+        time_modification=time_modification,
+        notations=notations,
+        instrument_ids=instrument_ids,
+        attack=element.get("attack"),
+        release=element.get("release"),
+        time_only=element.get("time-only"),
     )
 
 
