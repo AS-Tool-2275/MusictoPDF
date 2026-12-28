@@ -278,6 +278,32 @@ class TestScoreFlowMusicModel(unittest.TestCase):
         )
         self.assertEqual(lyric.elements[2].attributes, (("smufl", "lyrics.elision"),))
 
+    def test_preserves_multiple_ordered_notations_containers(self):
+        score = parse_musicxml(_score("""
+          <note>
+            <pitch><step>G</step><octave>4</octave></pitch>
+            <duration>1</duration><voice>1</voice>
+            <notations><slur type="start" number="1"/></notations>
+            <notations print-object="no"><articulations><staccato/></articulations>
+              <ornaments><trill-mark/></ornaments></notations>
+          </note>
+        """))
+        note = score.parts[0].measures[0].events[0].note
+        self.assertEqual(len(note.notation_groups), 2)
+        self.assertEqual(note.notation_groups[0].elements[0].kind, "slur")
+        self.assertEqual(
+            note.notation_groups[1].attributes,
+            (("print-object", "no"),),
+        )
+        self.assertEqual(
+            [item.kind for item in note.notation_groups[1].elements],
+            ["articulations", "ornaments"],
+        )
+        self.assertEqual(
+            [item.kind for item in note.notations],
+            ["slur", "articulations", "ornaments"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
