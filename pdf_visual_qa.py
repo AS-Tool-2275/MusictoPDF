@@ -645,7 +645,7 @@ def inspect_pdf_layout(
         warnings.append({
             "code": "pdf_lyric_chord_cross_system_collision",
             "count": lyric_chord_clearance_total,
-            "message": "Lời ca của hệ trước quá sát hoặc chồng lên hợp âm của hệ kế tiếp.",
+            "message": "Lời ca và hợp âm trên cùng trang quá sát hoặc chồng lấn trong cùng hệ hoặc giữa các hệ.",
         })
     if staff_clearance_total:
         warnings.append({
@@ -666,7 +666,7 @@ def inspect_pdf_layout(
     ) else "REVIEW"
     return {
         "engine": "ScoreFlow PDF Visual QA",
-        "version": "1.5.0",
+        "version": "1.6.0",
         "pdf_file": path.name,
         "pages": len(pages),
         "actual_systems_per_page": actual_counts,
