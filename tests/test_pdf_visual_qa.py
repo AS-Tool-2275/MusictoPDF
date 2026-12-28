@@ -218,6 +218,7 @@ class PdfVisualQaTests(unittest.TestCase):
             document = self._make_pdf([1])
             page = document[0]
             page.insert_text((100, 250), "AlphaBeta", fontsize=24)
+            page.insert_text((100, 220), "C", fontsize=18)
             document.save(path)
             document.close()
 
@@ -226,9 +227,11 @@ class PdfVisualQaTests(unittest.TestCase):
                 expected_system_count=1,
                 lyric_tokens=["Alpha", "Beta"],
                 lyric_word_sequences=[["Alpha", "Beta"]],
+                chord_tokens=["C"],
             )
 
             self.assertGreater(report["fused_lyric_word_count"], 0)
+            self.assertGreater(report["lyric_chord_clearance_issue_count"], 0)
             self.assertEqual(report["text_geometry_status"], "REVIEW")
             issue = report["page_details"][0]["text_geometry"]["fused_lyric_words"][0]
             self.assertEqual(issue["segments"], ["alpha", "beta"])
