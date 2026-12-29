@@ -195,12 +195,15 @@ class NoteEvent:
     notated_type: Optional[str] = None
     dots: int = 0
     chord_tone: bool = False
+    measure_rest: bool = False
 
     def __post_init__(self) -> None:
         _nonempty(self.event_id, "event_id")
         _nonempty(self.voice, "voice")
         if self.is_rest and (self.pitch is not None or self.accidental is not None):
             raise ValueError("A rest cannot carry pitch or accidental data")
+        if self.measure_rest and not self.is_rest:
+            raise ValueError("measure_rest is valid only for a rest")
         if not self.is_rest and self.pitch is None:
             raise ValueError("A pitched event must carry a pitch")
         if self.staff < 1:
@@ -466,6 +469,7 @@ class ScoreDocument:
                             "notated_type": e.notated_type,
                             "dots": e.dots,
                             "chord_tone": e.chord_tone,
+                            "measure_rest": e.measure_rest,
                             "pitch": None if e.pitch is None else e.pitch.to_dict(),
                             "duration": e.duration.to_dict(),
                             "is_rest": e.is_rest,
