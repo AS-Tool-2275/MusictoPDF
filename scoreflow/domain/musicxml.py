@@ -274,6 +274,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     identification = _child(root, "identification")
     composer = None
     source_hash = None
+    source_uri = None
+    score_metadata: dict[str, str] = {}
     if identification is not None:
         for creator in _children(identification, "creator"):
             if creator.get("type") == "composer" and creator.text:
@@ -281,8 +283,14 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
         miscellaneous = _child(identification, "miscellaneous")
         if miscellaneous is not None:
             for field in _children(miscellaneous, "miscellaneous-field"):
-                if field.get("name") == "source-sha256":
-                    source_hash = (field.text or "").strip() or None
+                name = field.get("name", "")
+                value = (field.text or "").strip()
+                if name == "source-sha256":
+                    source_hash = value or None
+                elif name == "source-uri":
+                    source_uri = value or None
+                elif name.startswith("metadata:"):
+                    score_metadata[name.removeprefix("metadata:")] = value
 
     divisions = 1
     global_clefs: dict[int, Clef] = {}
@@ -560,8 +568,9 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     # invent visual systems; leave them empty for the layout stage to create.
     return ScoreDocument(
         title=title, composer=composer, part_id=part_id, part_name=part_name,
-        source_sha256=source_hash, measures=tuple(measures), systems=(),
-        clefs=global_clefs, slurs=tuple(score_slurs), lyric_spans=lyric_spans,
+        source_sha256=source_hash, source_uri=source_uri, metadata=score_metadata,
+        measures=tuple(measures), systems=(), clefs=global_clefs,
+        slurs=tuple(score_slurs), lyric_spans=lyric_spans,
     )
 
 
@@ -569,6 +578,8 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
     """Export canonical ScoreDocument as one-part MusicXML 4.0 score-partwise."""
     if not score.measures:
         raise MusicXMLCodecError("Cannot export a score with no measures")
+    if score.verse_lines:
+        raise UnsupportedMusicXMLFeature("Unanchored layout verse lines must be aligned to notes before MusicXML export")
     events_all = [event for measure in score.measures for event in measure.events]
     if not events_all:
         raise MusicXMLCodecError("Cannot export a score with no note or rest events")
@@ -581,13 +592,18 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
     if score.title:
         work = ET.SubElement(root, "work")
         ET.SubElement(work, "work-title").text = score.title
-    if score.composer or score.source_sha256:
+    if score.composer or score.source_sha256 or score.source_uri or score.metadata:
         identification = ET.SubElement(root, "identification")
         if score.composer:
             ET.SubElement(identification, "creator", {"type": "composer"}).text = score.composer
-        if score.source_sha256:
+        if score.source_sha256 or score.source_uri or score.metadata:
             misc = ET.SubElement(identification, "miscellaneous")
-            ET.SubElement(misc, "miscellaneous-field", {"name": "source-sha256"}).text = score.source_sha256
+            if score.source_sha256:
+                ET.SubElement(misc, "miscellaneous-field", {"name": "source-sha256"}).text = score.source_sha256
+            if score.source_uri:
+                ET.SubElement(misc, "miscellaneous-field", {"name": "source-uri"}).text = score.source_uri
+            for key, value in sorted(score.metadata.items()):
+                ET.SubElement(misc, "miscellaneous-field", {"name": f"metadata:{key}"}).text = value
     part_list = ET.SubElement(root, "part-list")
     score_part = ET.SubElement(part_list, "score-part", {"id": score.part_id or "P1"})
     ET.SubElement(score_part, "part-name").text = score.part_name or score.title or "ScoreFlow Part"
@@ -595,7 +611,10 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
 
     slur_starts = defaultdict(list)
     slur_stops = defaultdict(list)
-    for slur in score.slurs:
+    all_slurs = list(score.slurs)
+    for measure in score.measures:
+        all_slurs.extend(measure.slurs)
+    for slur in all_slurs:
         slur_starts[slur.start_event_id].append(slur)
         slur_stops[slur.end_event_id].append(slur)
     for measure_index, measure in enumerate(score.measures):
