@@ -172,6 +172,40 @@ class NativeDomainModelTests(unittest.TestCase):
         restored = score_from_dict(original.to_dict())
         self.assertEqual(restored.to_dict(), original.to_dict())
 
+    def test_global_event_identity_and_system_membership_are_unique(self):
+        duplicate = NoteEvent("same", Duration(1), Pitch("C", 4))
+        with self.assertRaises(ValueError):
+            ScoreDocument(
+                "Duplicate event",
+                measures=(Measure("m1", "1", (duplicate,)), Measure("m2", "2", (duplicate,))),
+            )
+        with self.assertRaises(ValueError):
+            ScoreDocument(
+                "Repeated measure",
+                measures=(Measure("m1", "1", ()),),
+                systems=(StaffSystem("s1", ("m1",), 1, 0), StaffSystem("s2", ("m1",), 1, 1)),
+            )
+
+    def test_beam_and_tuplet_relations_must_stay_in_one_voice_and_source_order(self):
+        events = (
+            NoteEvent("n1", Duration(Fraction(1, 2)), Pitch("C", 4), voice="1"),
+            NoteEvent("n2", Duration(Fraction(1, 2)), Pitch("D", 4), voice="2"),
+        )
+        with self.assertRaises(ValueError):
+            Measure("m1", "1", events, beams=(BeamGroup("b1", ("n1", "n2")),))
+        with self.assertRaises(ValueError):
+            Measure(
+                "m2", "2", events,
+                tuplets=(TupletGroup("t1", ("n2", "n1"), 3, 2),),
+            )
+
+    def test_single_event_beam_is_only_valid_as_hook(self):
+        with self.assertRaises(ValueError):
+            BeamGroup("bad", ("n1",))
+        hook = BeamGroup("hook", ("n1",), 1, ("forward hook",))
+        self.assertEqual(hook.states, ("forward hook",)
+
+
 
 if __name__ == "__main__":
     unittest.main()
