@@ -39,7 +39,7 @@ from scoreflow.domain.serialization import score_from_dict
 from scoreflow.domain.validation import validate_score
 
 
-FEATURED_SCORE = b"""<?xml version="1.0" encoding="UTF-8"?>
+FEATURED_SCORE = """<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
   <work><work-title>Thử nghiệm liên khúc</work-title></work>
   <identification>
