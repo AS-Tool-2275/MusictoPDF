@@ -1,165 +1,126 @@
-# ScoreFlow Musical Notation & Engraving Knowledge
+# ScoreFlow Musical Notation & Native Engraving Knowledge
 
-Version: 1.0
-Scope: general notation and score-engraving rules used by the ScoreFlow recognition, MusicXML, layout, renderer and QA stages.
+Version: 2.0
+Scope: notation semantics, lyric underlay, layout invariants, and the planned
+Python-native engraving engine.
 
-This document is an implementation reference, not permission to invent notation absent from the source. Source evidence takes priority. Ambiguous musical intent is reported for review.
+This document is an implementation reference, not permission to invent
+notation absent from the source. Source evidence takes priority. Ambiguous
+musical intent is reported for review.
 
 ## 1. Rhythm, note values and beams
 
-### Beam-level mapping
-
-MusicXML encodes each beam level as a separate `<beam>` child of a note. The standard levels are:
-
-| Written value | Beam level |
-|---|---:|
-| Eighth note | 1 (primary beam) |
-| Sixteenth note | 2 (secondary beam) |
-| Thirty-second note | 3 |
-| Sixty-fourth note | 4 |
-| 128th note | 5 |
-| 256th note | 6 |
-| 512th note | 7 |
-| 1024th note | 8 |
-
-The beam value is one of `begin`, `continue`, `end`, `forward hook`, or `backward hook`. Beam number 1 is the eighth-note beam; each additional level represents the next shorter written value. See the official MusicXML beam reference: https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/beam/
-
-### Example: two adjacent sixteenth notes
-
-When two sixteenth notes belong to the same rhythmic group, the normal beamed representation has two parallel beam levels connecting the same pair. It does not alter their duration.
-
-```xml
-<note>
-  <pitch><step>C</step><octave>4</octave></pitch>
-  <duration>1</duration><voice>1</voice><type>16th</type>
-  <beam number="1">begin</beam>
-  <beam number="2">begin</beam>
-</note>
-<note>
-  <pitch><step>D</step><octave>4</octave></pitch>
-  <duration>1</duration><voice>1</voice><type>16th</type>
-  <beam number="1">end</beam>
-  <beam number="2">end</beam>
-</note>
-```
-
-If the two sixteenth notes are not in the same beat/subdivision group, or a rest, barline, syncopation, phrase or source convention separates them, they may appear as individually flagged notes or in different groups. Adjacency alone is not enough to decide. Meter and beat grouping must be read first.
-
-### Mixed rhythmic values
-
-A group containing an eighth followed by two sixteenths normally has:
-- beam level 1 across all three notes;
-- beam level 2 only across the two sixteenth notes.
-
-For a group of thirty-second notes, level 3 is added on the relevant notes. Partial beams/hooks are used to show subdivisions when a full secondary beam would imply the wrong grouping.
-
-### Grouping policy
-
-- Beams clarify the beat and subdivisions, not just the physical proximity of noteheads.
-- In simple meter, preserve the beat structure and the expected half-measure or beat divisions for the meter.
-- In compound meter, group according to the compound pulse and show the subdivision clearly (for example, 6/8 is generally perceived in two dotted-quarter pulses, not six unrelated eighth-note beats).
+- MusicXML stores each beam level independently. Level 1 is the primary
+  eighth-note beam; higher levels represent shorter subdivisions.
+- Beam groups clarify meter and beat grouping, not merely physical proximity.
+- A group containing an eighth note followed by two sixteenth notes normally
+  has a primary beam across all three and a secondary beam across the two
+  sixteenths.
+- A pair of adjacent notes is not automatically a beam group. Consider meter,
+  beat boundaries, rests, tuplets, voice, phrase structure, and source notation.
 - Do not beam across a barline by default.
-- Do not join notes belonging to different voices/staves merely because their x-coordinates are close.
-- Vocal beaming follows modern rhythmic notation; lyrics do not imply that all syllables must be flagged separately. Use beams to make rhythmic grouping clear.
-- Tuplets retain both timing semantics (`time-modification`) and visual tuplet notation (`notations/tuplet`) where needed.
+- Never change note duration to make a beam pattern visually convenient.
+- Tuplets retain exact timing semantics and explicit visual grouping where
+  the source supports it.
 
-### Stem direction and beam placement
-
-- For a single melodic voice on one staff, notes on the middle line or above normally take down-stems; notes below the middle line normally take up-stems. The renderer may apply grouping-aware exceptions.
-- For a beamed group, choose a consistent group direction using the note positions and standard engraving rules; avoid flipping stems note-by-note within one group.
-- Stems attach cleanly to the beam. Beam slope should follow the outer-note contour where appropriate; use a horizontal beam when the outer notes are at the same pitch or the contour does not justify a slope.
-- Normal stems, ledger lines, beam thickness and staff-line weights must remain visually distinct.
-
-Reference: MusicXML notation basics (stems and beams): https://www.w3.org/2021/06/musicxml40/tutorial/notation-basics/
+Reference: MusicXML beam element:
+https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/beam/
 
 ## 2. Staff geometry and score spacing
 
-- A standard staff has five evenly spaced lines. Spaces, note positions and ledger lines use the same staff-space grid.
-- Ledger lines continue the staff spacing and extend slightly beyond the notehead; crowded ledger lines should be resolved with horizontal spacing before arbitrary pitch/note movement.
-- Clef and staff number determine pitch interpretation. Staff 1 and staff 2 must be analyzed independently when both exist.
-- Horizontal measure spacing is proportional, not equal-per-note and not strictly duration-times-two. It balances rhythmic duration, note density, accidentals, dots, tuplets, chords and text extents.
-- Vertical spacing is collision-aware. Notes, ledger lines, stems, slurs, articulations, dynamics, chord labels and lyrics projecting from one staff must not collide with another staff/system.
-- The distance between systems is normally greater than the distance between staves within one system. It must expand for dense material, extra lyric verses or chord lanes, rather than using one fixed global distance for every system.
-- Balance the music block against page margins and number of systems. Avoid orphaned short final systems when a better safe partition exists.
-
-Engraving reference: Essential Dictionary of Music Notation, spacing and vertical spacing: https://musescore.org/sites/musescore.org/files/2022-02/EssentialDictionaryOfMusicNotation_0.pdf
-Verovio reference: https://book.verovio.org/advanced-topics/layout-options.html
+- A standard staff has five evenly spaced lines. Spaces and ledger lines use
+  the same staff-space grid.
+- Pitch interpretation depends on clef, staff, key signature, and local
+  accidentals. Each staff and voice must be analyzed explicitly.
+- Horizontal spacing is proportional and collision-aware. Account for rhythm,
+  accidentals, dots, tuplets, chords, and text extents.
+- Vertical spacing must account for noteheads, ledger lines, stems, beams,
+  slurs, articulations, dynamics, chords, and every lyric verse.
+- The gap between systems is normally larger than the gap between staves
+  within one system. Expand it when content requires more room.
+- Keep output geometry stable and traceable. A layout optimization may move
+  visual objects, but it cannot rewrite musical events.
 
 ## 3. Lyrics and vocal underlay
 
-### Mapping model
+- Lyrics attach to notes; they are not an extra musical voice.
+- Multiple verses are separate, independently laid out lyric rows.
+- A syllable may span several notes. MusicXML lyric extenders describe melisma
+  progression using start, continue, and stop.
+- Word fragments use the syllabic values begin, middle, end, and single.
+- A tie, slur, and lyric extender are different concepts. Preserve their
+  meanings independently.
+- Punctuation precedes the lyric extender. The extender must stop at the
+  source-supported end of the sung syllable.
+- Do not force verses with different source rhythms onto an invented note map.
 
-- Lyrics are attached to notes using MusicXML `<lyric>` elements, not represented as separate note events or extra voices.
-- Multiple verses are represented by multiple lyric elements with distinct `number` values on the same melody notes.
-- Each lyric verse is laid out and QA-checked independently.
-- Normal syllables/words are centered beneath their corresponding notehead where possible.
-- In a melisma (one syllable sung over several notes), align the lyric flush-left with the first notehead and use an extender to the end of the melisma.
-- For a word divided across notes, use `syllabic` values `begin`, `middle`, `end`, or `single`, with hyphens between syllables.
-- A tie and a melisma are not the same musical symbol. Lyric extenders describe the vocal text underlay; ties/slurs describe musical connections. Preserve both semantics independently.
-- Punctuation precedes lyric extender lines. Extender lines should stop at the last note of the sung syllable, not continue to the end of a long note's full graphic width.
-- When verses have different rhythms, do not force them onto the same note map. Use source-backed cue-size notes/rests or flag for review; do not fabricate additional melody events.
+References:
+- https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/extend/
+- https://www.w3.org/2021/06/musicxml40/musicxml-reference/examples/extend-element-lyric/
+- https://www.w3.org/2021/06/musicxml40/musicxml-reference/data-types/start-stop-continue/
 
-MusicXML uses `<syllabic>`, `<text>`, `<extend>` and multiple numbered `<lyric>` elements. Reference: https://www.musicxml.com/musicxml-reference/examples/lyric-element/
-Engraving reference for melisma alignment, extender lines and numbered verses: https://musescore.org/sites/musescore.org/files/2022-02/EssentialDictionaryOfMusicNotation_0.pdf
+## 4. Chords and other indications
 
-## 4. Chord symbols and other staff indications
+- Chord symbols occupy a dedicated lane above the staff/system to which they
+  apply. Preserve their source-backed measure, staff, and rhythmic association.
+- Do not map chords by horizontal coordinate alone when multiple staves or
+  systems overlap.
+- Measure the complete chord spelling with the actual selected font.
+- Chord labels must not collide with the previous system's lyric rows or the
+  next system's notes.
+- Dynamics and tempo indications normally remain above the staff.
+- A verse/chorus label such as D.K. is not a repeat instruction unless source
+  notation and musical context establish that meaning.
 
-- Chord symbols belong to a dedicated lane above the staff/system to which they apply.
-- Preserve the association with the intended measure, staff and rhythmic location; do not map a chord using x-coordinate alone when multiple systems/staves overlap.
-- Chord text width is measured using the actual rendering font and complete chord spelling (alteration, quality, extension and bass inversion).
-- A chord lane must not overlap the preceding system's final lyric row or the next staff's notes.
-- Dynamics and tempo indications normally remain above the staff to avoid lyric collisions.
-- Do not treat a verse/chorus label such as D.K. as a repeat instruction unless the notation and musical context explicitly establish that meaning.
+## 5. Text-First Engraving contract
 
-## 5. MusicXML and renderer implementation contract
+The active design works at verse scope rather than placing notes system by
+system before the text is known:
 
-### MusicXML
+1. Collect the complete lyric text for one verse across all source systems.
+2. Establish line breaks, syllable order, punctuation, melisma spans, and verse
+   identity.
+3. Allocate text rows and horizontal positions across the full sequence of
+   systems before placing the verse's notes.
+4. Compose subsequent verses against the same global system geometry.
+5. Place only confirmed note/rest events without changing musical semantics.
+6. Place the verse separator after text composition. Current target: about
+   20 px below the final lyric line, calibrated to the output coordinate space.
+7. Run collision, clipping, wrapping, and page-boundary checks.
 
-- `<duration>` and timing/voice structure preserve the musical event; `<type>`, `<stem>`, `<beam>`, `<notations>` and lyric fields carry notation/display information.
-- Each beam level is explicit and independent.
-- Preserve source `<beam>`, `<stem>`, ties, tuplets, accidentals, lyric numbers, syllabic data and extenders through non-musical layout passes.
-- A layout optimizer may modify page/system directives and supported typography/layout metadata only. It must not reconstruct, reorder or delete notes to make the page fit.
+The algorithm may adjust positions and spacing only. It must not add, remove,
+transpose, shorten, lengthen, or reassign notes/rests to make a layout fit.
 
-### Verovio
+## 6. Python-native renderer contract
 
-- The selected layout authority writes system/page breaks once. Verovio must render encoded breaks rather than run a second independent reflow.
-- Verovio's rhythmic spacing is duration-aware. `spacing-linear` and `spacing-non-linear` tune note/rest spacing.
-- `spacing-staff` and `spacing-system` are MEI-unit controls. The default is not a guarantee of collision-free output; vertical extents must be checked after rendering.
-- Page width/height, margins, system breaks and font registration must match the selected output profile.
-- Verovio documentation: https://book.verovio.org/advanced-topics/layout-options.html
+The planned renderer consumes the canonical ScoreFlow domain model and a
+validated layout model. It must explicitly implement glyph metrics, notehead,
+stem, beam, accidental, rest, tie/slur, staff-line, lyric, chord, spacing, and
+page/system geometry.
 
-## 6. ScoreFlow implementation policy
+It must not call Verovio or silently fall back to another engraving engine.
+Renderer provenance must identify the actual engine and version. A preview
+must not be labeled release-ready until independent semantic and visual QA
+passes.
 
-The pipeline separates musical interpretation from engraving:
+## 7. Safe automation and release checks
 
-| Module | Responsibility |
-|---|---|
-| OMR | Recover note/rest events, pitch, duration, staff, voice and visible notation evidence |
-| Lyrics OCR/alignment | Recover Vietnamese text and map syllables/verses to note anchors |
-| Chord OCR | Recover chord identity and attach it to the right measure/staff |
-| Music Theory/Notation QA | Audit clef, key, meter, accidentals, beams, ties, tuplets and repeat structure |
-| V1/V2 Layout Controller | Choose one system-break authority and calculate proportional widths/page packing |
-| Typography | Measure actual text using the same font used by the renderer |
-| Verovio | Engrave the locked MusicXML layout |
-| PDF Visual QA | Check the actual rendered staff/text/chord geometry |
+- Preserve exact rational durations and stable event IDs.
+- Preserve confirmed pitch, rest, tie, slur, accidental, repeat, voice, and
+  measure structure through every layout stage.
+- Compare pre-layout and post-layout musical event signatures.
+- Keep source geometry and confidence attached to recognition results.
+- Mark uncertain notation REVIEW; never silently repair a source ambiguity.
+- Raster-check the actual PDF independently of renderer reports.
 
-### Safe automation
+## 8. Required regression cases
 
-- The current MusicXML Theory Preflight audits explicit beam levels and begin/continue/end/hook sequences.
-- Missing beams on isolated short notes are advisory; they are not automatically treated as errors.
-- A malformed explicit beam group is REVIEW.
-- The preflight does not invent beam groups, change stems or alter durations. Automatic re-beaming requires a confident rhythmic grouping from source evidence and should be added only with dedicated tests for simple/compound meter, rests, tuplets, voice changes, syncopation and vocal syllables.
-- Existing beam/stem markup is part of the optimizer's musical-content signature and must remain unchanged during layout.
-- Ambiguous source symbols are asked back to the user only after checking the PDF, MusicXML, renderer documentation and repository implementation.
-
-## 7. Test cases required for future notation changes
-
-1. Two sixteenth notes in one rhythmic group: two complete beam levels.
-2. Eighth + two sixteenths: primary beam across all three, secondary beam only over the pair.
-3. An isolated sixteenth: flag is valid; no automatic error.
-4. Malformed beam sequence: missing begin/end or a secondary beam without primary level is REVIEW.
-5. Three lyric verses under one melody: three lyric rows, one musical voice.
-6. Melisma in one verse but not another: independent verse alignment and extenders.
-7. High/low notes with ledger lines: staff spacing adapts without changing pitch.
-8. Dense chord lane and low final lyric row: system gap expands by measured extents.
-9. Different meters and tuplets: system breaks preserve beat groupings and never alter durations.
+1. Two sixteenth notes in one rhythmic group: two beam levels.
+2. Eighth + two sixteenths: primary beam across all three, secondary over the pair.
+3. Isolated sixteenth: a flag is valid and is not treated as a missing beam error.
+4. Malformed explicit beam sequence: REVIEW, not guessed repair.
+5. Three verses under one melody: three independent lyric rows.
+6. Melisma in one verse but not another: independent verse alignment/extenders.
+7. Ledger lines and dense chords: spacing changes without pitch/duration changes.
+8. Low lyric row with chord lane: system gap expands by measured extents.
+9. Tuplets, pickup measures, and incomplete source bars: preserve exact source timing.

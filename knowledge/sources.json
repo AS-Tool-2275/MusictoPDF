@@ -1,12 +1,34 @@
 {
- "schema_version":1,
- "trusted_hosts":["w3.org","musicxml.com","book.verovio.org","verovio.org"],
- "sources":[
-  {"id":"musicxml-extend","title":"MusicXML 4.0 — The extend element","url":"https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/extend/","authority":"normative","topics":["lyrics","melisma"]},
-  {"id":"musicxml-extend-example","title":"MusicXML 4.0 — extend lyric example","url":"https://www.w3.org/2021/06/musicxml40/musicxml-reference/examples/extend-element-lyric/","authority":"normative","topics":["lyrics","melisma"]},
-  {"id":"musicxml-start-stop-continue","title":"MusicXML 4.0 — start-stop-continue","url":"https://www.w3.org/2021/06/musicxml40/musicxml-reference/data-types/start-stop-continue/","authority":"normative","topics":["ties","slurs","melisma"]},
-  {"id":"verovio-layout","title":"Verovio Reference Book — Layout options","url":"https://book.verovio.org/advanced-topics/layout-options.html","authority":"official","topics":["page-layout","spacing"]},
-  {"id":"verovio-toolkit","title":"Verovio Reference Book — Toolkit options","url":"https://book.verovio.org/toolkit-reference/toolkit-options.html","authority":"official","topics":["page-size","system-breaks"]},
-  {"id":"w3c-prov","title":"W3C PROV-DM","url":"https://www.w3.org/TR/prov-dm/","authority":"normative","topics":["evidence","provenance"]}
- ]
+  "schema_version": 1,
+  "trusted_hosts": ["w3.org", "musicxml.com"],
+  "sources": [
+    {
+      "id": "musicxml-extend",
+      "title": "MusicXML 4.0 — The extend element",
+      "url": "https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/extend/",
+      "authority": "normative",
+      "topics": ["lyrics", "melisma"]
+    },
+    {
+      "id": "musicxml-extend-example",
+      "title": "MusicXML 4.0 — extend lyric example",
+      "url": "https://www.w3.org/2021/06/musicxml40/musicxml-reference/examples/extend-element-lyric/",
+      "authority": "normative",
+      "topics": ["lyrics", "melisma"]
+    },
+    {
+      "id": "musicxml-start-stop-continue",
+      "title": "MusicXML 4.0 — start-stop-continue",
+      "url": "https://www.w3.org/2021/06/musicxml40/musicxml-reference/data-types/start-stop-continue/",
+      "authority": "normative",
+      "topics": ["ties", "slurs", "melisma"]
+    },
+    {
+      "id": "w3c-prov",
+      "title": "W3C PROV-DM",
+      "url": "https://www.w3.org/TR/prov-dm/",
+      "authority": "normative",
+      "topics": ["evidence", "provenance"]
+    }
+  ]
 }
