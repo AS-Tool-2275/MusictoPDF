@@ -7,14 +7,14 @@ the Git archive branch for reference and recovery; it is not the active runtime.
 ## Current implementation status
 
 **Milestone 1 — foundation: CI PASS.**  
-**Milestone 2 — Source Analyzer: implemented; CI validation pending.**
+**Milestone 2 — Source Analyzer: implemented; CI validation pending for the latest hardening change.**
 
 Implemented on `main`:
 - A direct Streamlit entry point in `app.py`.
 - A canonical music domain model using exact rational note durations.
 - A source ingestion API for PDF, PNG, JPEG, and multi-frame TIFF.
 - File signature validation, upload/page/pixel limits, and password-protected PDF rejection.
-- PDF rasterization at a configurable DPI; raster image dimensions are preserved.
+- PDF rasterization at a configurable DPI; raster image inputs are not resized.
 - Source and derived-page SHA-256 hashes for traceability.
 - Conservative five-line staff-group candidate detection. This is geometry
   analysis only, not music OCR or pitch recognition.
@@ -46,9 +46,10 @@ for page in result.pages:
 
 Default guardrails: 50 MB per upload, 20 pages/frames, 40 million pixels
 per page, and 200 DPI for PDF rasterization. The original input bytes are
-never rewritten. PDF pages are rasterized into derived PNG data; image inputs
-are decoded and normalized to RGB without rescaling their pixel dimensions.
-A blank page is a valid source page but receives a staff-detection REVIEW.
+never rewritten. PDF pages are rasterized into derived PNG data; raster-image
+inputs are decoded and normalized to RGB without resizing. EXIF orientation is
+applied to the derived raster page. A blank page is a valid source page but
+receives a staff-detection REVIEW.
 
 A detected staff group means only that five approximately equally spaced,
 long horizontal lines were found. It does not confirm clef, notes, pitches,

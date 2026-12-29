@@ -32,13 +32,14 @@ def to_png_bytes(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def make_pdf(page_count: int = 1) -> bytes:
+def make_pdf(page_count: int = 1, *, width: float = 612, height: float = 792) -> bytes:
     document = pymupdf.open()
     for _ in range(page_count):
-        page = document.new_page(width=612, height=792)
-        for index in range(5):
-            y = 180 + index * 15
-            page.draw_line((50, y), (562, y), color=(0, 0, 0), width=1)
+        page = document.new_page(width=width, height=height)
+        if width < 1000:
+            for index in range(5):
+                y = 180 + index * 15
+                page.draw_line((50, y), (562, y), color=(0, 0, 0), width=1)
     payload = document.tobytes()
     document.close()
     return payload
@@ -73,6 +74,15 @@ class NativeSourceAnalysisTests(unittest.TestCase):
                 make_pdf(page_count=2),
                 "too-many-pages.pdf",
                 config=SourceAnalyzerConfig(max_pages=1),
+            )
+
+    def test_pdf_pixel_budget_is_checked_before_rasterization(self):
+        payload = make_pdf(width=2500, height=2500)
+        with self.assertRaisesRegex(SourceAnalysisError, "pixel"):
+            analyze_source(
+                payload,
+                "oversized-page.pdf",
+                config=SourceAnalyzerConfig(dpi=200, max_pixels_per_page=40_000_000),
             )
 
     def test_upload_size_limit_is_enforced_before_decoding(self):

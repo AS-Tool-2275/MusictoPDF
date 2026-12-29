@@ -1,6 +1,8 @@
 """ScoreFlow Streamlit entry point for the Python-native rebuild."""
 from __future__ import annotations
 
+from hashlib import sha256
+
 import streamlit as st
 
 from scoreflow.source import SourceAnalysisError, analyze_source
@@ -28,17 +30,26 @@ uploaded = st.file_uploader(
 )
 
 if uploaded is not None:
+    uploaded_bytes = uploaded.getvalue()
+    uploaded_sha256 = sha256(uploaded_bytes).hexdigest()
+    if st.session_state.get("selected_source_sha256") != uploaded_sha256:
+        st.session_state.pop("source_analysis", None)
+        st.session_state["selected_source_sha256"] = uploaded_sha256
+
     st.caption(f"Tệp đã chọn: {uploaded.name}")
     if st.button("Phân tích nguồn", type="primary"):
         try:
             with st.spinner("Đang kiểm tra tệp và phân tích cấu trúc trang..."):
                 st.session_state["source_analysis"] = analyze_source(
-                    uploaded.getvalue(),
+                    uploaded_bytes,
                     uploaded.name,
                 )
         except SourceAnalysisError as exc:
             st.session_state.pop("source_analysis", None)
             st.error(str(exc))
+else:
+    st.session_state.pop("source_analysis", None)
+    st.session_state.pop("selected_source_sha256", None)
 
 analysis = st.session_state.get("source_analysis")
 if analysis is not None:
