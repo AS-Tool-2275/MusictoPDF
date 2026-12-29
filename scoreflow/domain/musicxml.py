@@ -218,11 +218,16 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
         raw_pitch = _child(note, "pitch")
         if raw_pitch is None:
             raise MusicXMLCodecError(f"{measure_id}: note must have pitch or rest")
+        if {_tag(item) for item in raw_pitch} - {"step", "alter", "octave"}:
+            raise UnsupportedMusicXMLFeature("Unsupported pitch transposition or display data")
         step = _required_text(raw_pitch, "step", "pitch")
         octave = int(_required_text(raw_pitch, "octave", "pitch"))
         alter = _parse_fraction(_text(raw_pitch, "alter", "0"), "pitch alter")
         pitch = Pitch(step, octave, alter)
-    accidental_text = _text(note, "accidental")
+    accidental_node = _child(note, "accidental")
+    if accidental_node is not None and (accidental_node.attrib or list(accidental_node)):
+        raise UnsupportedMusicXMLFeature("Cautionary/editorial accidental display attributes are not yet modeled")
+    accidental_text = None if accidental_node is None else (accidental_node.text or "").strip()
     accidental = None
     if accidental_text:
         try:
@@ -456,6 +461,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                 cursor = new_cursor
                 events.append(event)
                 for beam in _children(child, "beam"):
+                    if set(beam.attrib) - {"number"}:
+                        raise UnsupportedMusicXMLFeature("Beam fan/repeater metadata is not yet modeled")
                     level = int(beam.get("number", "1"))
                     key = (event.voice, event.staff, level)
                     state = (beam.text or "").strip()
@@ -529,7 +536,18 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                 notations = _child(child, "notations")
                 if notations is not None:
                     for slur in _children(notations, "slur"):
+                        if set(slur.attrib) - {"type", "number"}:
+                            raise UnsupportedMusicXMLFeature("Slur placement/shape metadata is not yet modeled")
                         slur_markers.append((event, slur))
+                    for tied in _children(notations, "tied"):
+                        if set(tied.attrib) - {"type"}:
+                            raise UnsupportedMusicXMLFeature("Tie placement metadata is not yet modeled")
+                    for tuplet_mark in _children(notations, "tuplet"):
+                        if set(tuplet_mark.attrib) - {"type", "number"}:
+                            raise UnsupportedMusicXMLFeature("Tuplet bracket/number display metadata is not yet modeled")
+                    for group in _children(notations, "articulations"):
+                        if any(item.attrib for item in group):
+                            raise UnsupportedMusicXMLFeature("Articulation placement metadata is not yet modeled")
                 for lyric in _children(child, "lyric"):
                     verse = int(lyric.get("number", "1"))
                     ext = _child(lyric, "extend")
