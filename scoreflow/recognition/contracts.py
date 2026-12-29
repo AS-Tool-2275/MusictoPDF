@@ -286,6 +286,43 @@ class MusicRecognitionArtifact:
                 }
                 for item in self.candidates
             ],
+            "measure_candidates": [
+                {
+                    "measure_id": item.measure_id,
+                    "measure_number": item.measure_number,
+                    "staff_index": item.staff_index,
+                    "source_order": item.source_order,
+                    "confidence": item.confidence,
+                    "status": item.status.value,
+                    "page_index": item.evidence.page_index,
+                    "page_image_sha256": item.evidence.page_image_sha256,
+                    "bbox": {
+                        "x": item.evidence.bbox.x, "y": item.evidence.bbox.y,
+                        "width": item.evidence.bbox.width, "height": item.evidence.bbox.height,
+                    },
+                    "time_signature": (
+                        None if item.time_signature is None else {
+                            "numerator": item.time_signature.numerator,
+                            "denominator": item.time_signature.denominator,
+                            "symbol": item.time_signature.symbol,
+                        }
+                    ),
+                    "key_signature": (
+                        None if item.key_signature is None else {
+                            "fifths": item.key_signature.fifths,
+                            "mode": item.key_signature.mode,
+                        }
+                    ),
+                    "clef": (
+                        None if item.clef is None else {
+                            "sign": item.clef.sign.value,
+                            "line": item.clef.line,
+                            "octave_change": item.clef.octave_change,
+                        }
+                    ),
+                }
+                for item in self.measure_candidates
+            ],
         }
 
 
