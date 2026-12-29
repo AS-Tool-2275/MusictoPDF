@@ -96,6 +96,8 @@ class TextSpan:
             "role_confidence": self.role_confidence,
             "status": self.status.value,
             "source_order": self.source_order,
+            "source_sha256": self.evidence.source_sha256,
+            "page_image_sha256": self.evidence.page_image_sha256,
             "page_index": self.evidence.page_index,
             "bbox": {"x": box.x, "y": box.y, "width": box.width, "height": box.height},
             "region_label": self.evidence.region_label,
