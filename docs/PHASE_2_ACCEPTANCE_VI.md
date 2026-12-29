@@ -65,7 +65,7 @@ Module `scoreflow.domain.musicxml` có hai API:
 - `import_musicxml(xml_data)`
 - `export_musicxml(score)`
 
-Codec sử dụng MusicXML 4.0 `score-partwise` và hiện hỗ trợ **strict one-part profile**. Đây là phạm vi interchange được xác định cho Giai đoạn 2, không phải cam kết hỗ trợ toàn bộ MusicXML.
+Codec chỉ nhận MusicXML 4.0 `score-partwise`, yêu cầu đúng một `score-part` và một `part` có ID khớp, và hiện hỗ trợ **strict one-part profile**. Đây là phạm vi interchange được xác định cho Giai đoạn 2, không phải cam kết hỗ trợ toàn bộ MusicXML.
 
 ### 2.1 Semantics đã có test
 
@@ -83,14 +83,14 @@ Codec sử dụng MusicXML 4.0 `score-partwise` và hiện hỗ trợ **strict o
 ### 2.2 Fail-closed: không âm thầm bỏ dữ liệu
 
 Codec báo `UnsupportedMusicXMLFeature` thay vì tạo kết quả có vẻ hợp lệ nhưng mất semantics khi gặp ngoài profile, gồm:
-- score-timewise hoặc nhiều part;
+- score-timewise, phiên bản khác 4.0 hoặc nhiều part/part-list không khớp;
 - grace/cue notes, unpitched percussion và transposition;
 - additive/composite meter, nhiều key/time song song hoặc staff-specific key/time;
 - mid-score clef change;
 - nested tuplets và measure-style repeats/multiple rests;
-- directions, dynamics, tempo, figured bass, playback/per-note instrument data;
+- directions, dynamics, tempo, figured bass, playback/per-note instrument data, credit/defaults, composer/identification metadata ngoài profile;
 - harmony offset hoặc harmony payload chưa mô hình hóa;
-- note notations/note elements chưa được domain model biểu diễn;
+- note notations/note elements chưa được domain model biểu diễn, gồm accidental/editorial display options, stem/notehead overrides, beam fan và vị trí đồ họa của slur/tuplet/articulation;
 - pitch alter không thể biểu diễn chính xác bằng decimal MusicXML;
 - lyrics dạng layout-only chưa được anchor vào notes.
 
