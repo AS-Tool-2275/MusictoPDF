@@ -39,10 +39,10 @@ def validate_score(score: ScoreDocument) -> ScoreValidationReport:
         for measure_index, measure in enumerate(score.measures)
         for event_index, event in enumerate(measure.events)
     }
-    pending_ties: dict[tuple[str, int], tuple[str, object]] = {}
+    pending_ties: dict[tuple[str, int, object], tuple[str, object]] = {}
     for measure in score.measures:
         for event in measure.events:
-            key = (event.voice, event.staff)
+            key = (event.voice, event.staff, event.pitch)
             if event.tie_stop:
                 pending = pending_ties.pop(key, None)
                 if pending is None:
@@ -68,7 +68,7 @@ def validate_score(score: ScoreDocument) -> ScoreValidationReport:
                         "REVIEW", (previous_id, event.event_id),
                     ))
                 pending_ties[key] = (event.event_id, event)
-    for (voice, staff), (event_id, _) in pending_ties.items():
+    for (voice, staff, _pitch), (event_id, _) in pending_ties.items():
         issues.append(ValidationIssue(
             "TIE_WITHOUT_STOP",
             f"Tie start '{event_id}' in voice {voice}, staff {staff} has no following tie stop.",
