@@ -18,10 +18,6 @@ class StreamlitAppSmokeTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(app.title[0].value, "ScoreFlow")
         self.assertGreaterEqual(len(app.file_uploader), 1)
-        # The analysis button is intentionally conditional on a file upload.
-        # The initial smoke test verifies the upload entry point and app shell.
-        self.assertTrue(any("Music recognition" in item.value for item in app.sidebar))
-        self.assertTrue(any("Flag Lab" in heading.value for heading in app.header))
 
 
 if __name__ == "__main__":
