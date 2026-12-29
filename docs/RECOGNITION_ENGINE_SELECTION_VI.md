@@ -62,7 +62,7 @@ It is useful as a comparison candidate, not a release dependency.
 
 ## 3. OMR backend integration decision
 
-**Current Phase 4 decision: use a strict external-engine JSON boundary; do not bundle HOMR or Audiveris in the core application yet.**
+**Current Phase 4 decision: keep the strict external-engine JSON boundary and provide an opt-in isolated HOMR CLI adapter; do not bundle HOMR or Audiveris in the core application.**
 
 HOMR 1.0.0 is the strongest near-term Python backend candidate found in this review:
 - It provides CPU and CUDA extras and exports MusicXML from image/PDF input.
@@ -70,7 +70,7 @@ HOMR 1.0.0 is the strongest near-term Python backend candidate found in this rev
 - Its current dependency set requires NumPy >=2.4.2 and Pillow >=12.1.1, while ScoreFlow core currently pins NumPy 1.26.4. Installing HOMR into the same environment would create a hard NumPy conflict.
 - Its code carries AGPL-3.0 with an additional permission for the `homr/` package; model weights are CC BY-SA 4.0. Training code and other code remain AGPL-3.0. This needs legal review before redistribution or service deployment.
 
-Therefore, if HOMR is selected after the benchmark, run it in an isolated environment/process and write ScoreFlow Music OMR JSON v1. Do not install it into the ScoreFlow core environment. Its approximate image positions must be retained as approximate evidence, not described as pixel-exact. The current JSON bridge is ready to receive such a backend adapter, but no HOMR runner has been committed or enabled.
+Therefore, if HOMR is selected after the benchmark, run it in an isolated environment/process and write ScoreFlow Music OMR JSON v1. Do not install it into the ScoreFlow core environment. Its approximate image positions must be retained as approximate evidence, not described as pixel-exact. ScoreFlow now includes `HomrMusicRecognitionEngine`, an isolated subprocess adapter that invokes an externally installed HOMR CLI, parses supported MusicXML note/rest events and maps approximate `imgpos` comments to explicitly approximate page evidence. The adapter is opt-in in Streamlit via `SCOREFLOW_HOMR_EXECUTABLE`; HOMR itself and its model weights are not installed or bundled by ScoreFlow. See `docs/HOMR_ISOLATED_BACKEND_VI.md`. The adapter is an integration candidate, not production acceptance.
 
 Audiveris remains a second candidate: mature OMR/editor workflow, MusicXML 4.0 subset export and manual correction, but Java runtime, AGPL-3.0 and source-coordinate integration require separate assessment.
 
