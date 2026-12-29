@@ -203,7 +203,7 @@ class NativeDomainModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BeamGroup("bad", ("n1",))
         hook = BeamGroup("hook", ("n1",), 1, ("forward hook",))
-        self.assertEqual(hook.states, ("forward hook",)
+        self.assertEqual(hook.states, ("forward hook",))
 
 
 
