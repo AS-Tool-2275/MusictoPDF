@@ -500,33 +500,70 @@ def _draw_system(page, score: ScoreDocument, plan: ScoreLayoutPlan, system,
         _draw_glyph(page, bravura_name, glyph, cfg.layout.margin_left_px - 12,
                     top + staff_space * 5.2, staff_space * 7.0)
         staff_measures = [item for item in measure_positions]
-        first_measure = next(
-            (measure for measure in score.measures if staff in {event.staff for event in measure.events}
-             and measure.measure_id in system.measure_ids), None
-        )
-        if first_measure and first_measure.key_signature:
-            key_x = cfg.layout.margin_left_px + 52
-            key_x = _draw_key_signature(
-                page, bravura_name, first_measure.key_signature.fifths, key_x, top,
-                staff_space, clef.sign,
+        first_measure_pos = next(
+            item for item in measure_positions
+            if staff in {
+                event.staff for measure in score.measures if measure.measure_id == item.measure_id
+                for event in measure.events
+            }
+        ) if any(
+            staff in {event.staff for event in measure.events}
+            for measure in score.measures if measure.measure_id in system.measure_ids
+        ) else None
+        if first_measure_pos is not None:
+            first_measure = next(
+                measure for measure in score.measures
+                if measure.measure_id == first_measure_pos.measure_id
             )
-        if first_measure and first_measure.time_signature:
             key_x = cfg.layout.margin_left_px + 52
-            key_x += abs(first_measure.key_signature.fifths) * staff_space * 1.25 if first_measure.key_signature else 0
-            numerator = str(first_measure.time_signature.numerator)
-            denominator = str(first_measure.time_signature.denominator)
-            page.insert_text(_point(key_x + 8, top + staff_space * 3.3), numerator,
-                             fontsize=staff_space * 2.8 * PX_TO_PT, fontname="helv")
-            page.insert_text(_point(key_x + 8, top + staff_space * 6.0), denominator,
-                             fontsize=staff_space * 2.8 * PX_TO_PT, fontname="helv")
+            if first_measure_pos.key_signature is not None:
+                key_x = _draw_key_signature(
+                    page, bravura_name, first_measure_pos.key_signature.fifths,
+                    key_x, top, staff_space, clef.sign,
+                )
+            if first_measure_pos.time_signature is not None:
+                if first_measure_pos.time_signature.symbol not in {None, "common", "cut"}:
+                    raise EngravingError(
+                        f"Unsupported time-signature display symbol: {first_measure_pos.time_signature.symbol}"
+                    )
+                if first_measure_pos.time_signature.symbol in {"common", "cut"}:
+                    time_glyph = "\\ue08b" if first_measure_pos.time_signature.symbol == "cut" else "\\ue08a"
+                    _draw_glyph(page, bravura_name, time_glyph, key_x + 4,
+                                top + staff_space * 5.4, staff_space * 4.5)
+                else:
+                    numerator = str(first_measure_pos.time_signature.numerator)
+                    denominator = str(first_measure_pos.time_signature.denominator)
+                    page.insert_text(_point(key_x + 8, top + staff_space * 3.3), numerator,
+                                     fontsize=staff_space * 2.8 * PX_TO_PT, fontname="helv")
+                    page.insert_text(_point(key_x + 8, top + staff_space * 6.0), denominator,
+                                     fontsize=staff_space * 2.8 * PX_TO_PT, fontname="helv")
 
-    # Draw measure barlines and per-measure time/key text after staff foundations.
-    for measure_position in measure_positions:
+    # Draw source barlines, repeats and endings; no measure boundary is invented.
+    for measure_index, measure_position in enumerate(measure_positions):
         measure = next(item for item in score.measures if item.measure_id == measure_position.measure_id)
         for staff, top in staff_tops.items():
-            right_style = measure.right_barline
-            _draw_barline(page, right_style, measure_position.x + measure_position.width,
-                          top, staff_space)
+            right_x = measure_position.x + measure_position.width
+            _draw_barline(page, measure.right_barline, right_x, top, staff_space)
+            if measure_index == 0 and (
+                measure.left_barline is not BarlineStyle.REGULAR or measure.repeat_forward
+            ):
+                _draw_barline(page, measure.left_barline, measure_position.x, top, staff_space)
+            if measure.repeat_forward:
+                for dot_y in (top + staff_space * 3, top + staff_space * 5):
+                    page.draw_circle(_point(measure_position.x + 9, dot_y), 1.3 * PX_TO_PT,
+                                     color=None, fill=(0.02, 0.02, 0.02))
+            if measure.repeat_backward:
+                for dot_y in (top + staff_space * 3, top + staff_space * 5):
+                    page.draw_circle(_point(right_x - 9, dot_y), 1.3 * PX_TO_PT,
+                                     color=None, fill=(0.02, 0.02, 0.02))
+            for ending in measure.endings:
+                bracket_y = top - 18
+                x1 = measure_position.x + 5 if ending.location == "left" else right_x - 90
+                x2 = right_x - 5 if ending.location == "left" else right_x - 5
+                page.draw_line(_point(x1, bracket_y), _point(x2, bracket_y), width=0.75)
+                page.draw_line(_point(x1, bracket_y), _point(x1, bracket_y + 10), width=0.75)
+                page.insert_text(_point(x1 + 2, bracket_y - 2), ending.number,
+                                 fontsize=8, fontname="helv")
         # Keep pickup/implicit measures visually labelled by their original number.
         page.insert_text(
             _point(measure_position.x + 4, system.page_top_y + 16),
@@ -535,6 +572,12 @@ def _draw_system(page, score: ScoreDocument, plan: ScoreLayoutPlan, system,
             fontname="helv",
             color=(0.25, 0.25, 0.25),
         )
+    for previous, current in zip(measure_positions, measure_positions[1:]):
+        if current.key_signature != previous.key_signature or current.time_signature != previous.time_signature:
+            raise EngravingError(
+                "Mid-system key/time signature changes require a system break; "
+                "automatic reflow is not yet implemented."
+            )
 
     note_stems: dict[str, tuple[float, float]] = {}
     events_by_id = {
