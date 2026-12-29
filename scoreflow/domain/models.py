@@ -125,6 +125,7 @@ class Clef:
     octave_change: int = 0
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "sign", ClefSign(self.sign))
         if self.line < 1 or self.line > 5:
             raise ValueError("Clef line must be between 1 and 5")
         if self.sign in {ClefSign.PERCUSSION, ClefSign.TAB} and self.octave_change != 0:
@@ -200,6 +201,8 @@ class NoteEvent:
     def __post_init__(self) -> None:
         _nonempty(self.event_id, "event_id")
         _nonempty(self.voice, "voice")
+        if self.accidental is not None:
+            object.__setattr__(self, "accidental", Accidental(self.accidental))
         if self.is_rest and (self.pitch is not None or self.accidental is not None):
             raise ValueError("A rest cannot carry pitch or accidental data")
         if self.measure_rest and not self.is_rest:
@@ -299,6 +302,7 @@ class EndingMark:
 
     def __post_init__(self) -> None:
         _nonempty(self.number, "ending number")
+        object.__setattr__(self, "type", EndingType(self.type))
         if self.location not in {"left", "right"}:
             raise ValueError("Ending location must be left or right")
 
@@ -325,6 +329,8 @@ class Measure:
 
     def __post_init__(self) -> None:
         _nonempty(self.measure_id, "measure_id")
+        object.__setattr__(self, "left_barline", BarlineStyle(self.left_barline))
+        object.__setattr__(self, "right_barline", BarlineStyle(self.right_barline))
         if self.repeat_times is not None and self.repeat_times < 2:
             raise ValueError("repeat_times must be at least 2")
         event_ids = [event.event_id for event in self.events]
@@ -418,6 +424,9 @@ class ScoreDocument:
         if len(measure_membership) != len(set(measure_membership)):
             raise ValueError("A measure cannot belong to more than one staff system")
         known_systems = set(system_ids)
+        for measure in self.measures:
+            if measure.source_system_id is not None and measure.source_system_id not in known_systems:
+                raise ValueError("Measure references an unknown source staff system")
         event_id_list = [event.event_id for measure in self.measures for event in measure.events]
         if len(event_id_list) != len(set(event_id_list)):
             raise ValueError("event_id values must be unique across the score")
@@ -428,6 +437,9 @@ class ScoreDocument:
         for span in self.lyric_spans:
             if not set(span.event_ids).issubset(event_ids):
                 raise ValueError("Lyric span references an unknown event")
+        score_slur_ids = [slur.slur_id for slur in self.slurs]
+        if len(score_slur_ids) != len(set(score_slur_ids)):
+            raise ValueError("Score slur IDs must be unique")
         for slur in self.slurs:
             if slur.start_event_id not in event_ids or slur.end_event_id not in event_ids:
                 raise ValueError("Score slur references an unknown event")
@@ -449,8 +461,6 @@ class ScoreDocument:
                 raise ValueError("source_sha256 must be a lowercase SHA-256 digest")
         if self.composer is not None:
             _nonempty(self.composer, "composer")
-        if self.source_system_id if False else False:
-            pass
         frozen_metadata = dict(self.metadata)
         if any(not isinstance(k, str) or not isinstance(v, str) for k, v in frozen_metadata.items()):
             raise ValueError("metadata keys and values must be strings")
