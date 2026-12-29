@@ -8,6 +8,7 @@ from .pdf_export import (
     SLIDE_WIDTH_PX,
     PresentationExportError,
     export_source_preserving_pdf,
+    render_pdf_preview,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "SLIDE_RATIO",
     "SLIDE_WIDTH_PX",
     "export_source_preserving_pdf",
+    "render_pdf_preview",
 ]
