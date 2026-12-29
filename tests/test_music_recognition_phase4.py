@@ -17,13 +17,12 @@ from scoreflow.recognition.music_agent import (
     MusicPageObservations,
     MusicRecognitionAgent,
     MusicRecognitionAgentConfig,
-    MusicReviewDecision,
-    apply_music_reviews,
     evaluate_music_recognition,
     JSONMusicRecognitionEngine,
     MusicEnginePayloadError,
     MusicSymbolObservation,
 )
+from scoreflow.recognition.music_review import MusicReviewDecision, apply_music_reviews
 from scoreflow.source import analyze_source
 
 
