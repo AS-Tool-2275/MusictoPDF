@@ -152,6 +152,7 @@ class MusicRecognitionAgent:
         measure_candidates: list[MusicMeasureCandidate] = []
         warnings: list[str] = []
         seen_orders: set[tuple[int, int]] = set()
+        seen_measure_orders: set[tuple[int, int]] = set()
 
         for page in source.pages:
             result = self.engine.recognize_page(page)
@@ -199,6 +200,10 @@ class MusicRecognitionAgent:
                 ))
 
             for observation in sorted(result.measures, key=lambda item: item.source_order):
+                measure_order_key = (page.page_index, observation.source_order)
+                if measure_order_key in seen_measure_orders:
+                    raise ValueError("duplicate measure source_order on one page")
+                seen_measure_orders.add(measure_order_key)
                 evidence = self._evidence(
                     source, page, observation.bbox, observation.polygon, "music-measure"
                 )
