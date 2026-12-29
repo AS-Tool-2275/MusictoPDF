@@ -40,7 +40,7 @@ class BundledBravuraTests(unittest.TestCase):
         image = renderer.render_sheet(staff_space=21, dpi_scale=1.0)
         self.assertEqual(image.size, (900, 520))
         png = renderer.render_png(staff_space=21, dpi_scale=1.0)
-        self.assertTrue(png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        self.assertTrue(png.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10))))
         decoded = Image.open(BytesIO(png)).convert("RGB")
         self.assertEqual(decoded.size, (900, 520))
         self.assertGreater(len(decoded.getcolors(maxcolors=1_000_000) or []), 2)
