@@ -5,7 +5,7 @@ never changes recognized words or musical semantics.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import re
 
 from scoreflow.recognition.contracts import (
@@ -14,7 +14,7 @@ from scoreflow.recognition.contracts import (
     TextRole,
     TextSpan,
 )
-from scoreflow.source.models import PageAnalysis, SourceAnalysis, StaffSystemCandidate
+from scoreflow.source.models import PageAnalysis, SourceAnalysis, StaffGroupCandidate
 
 
 _CHORD_PATTERN = re.compile(
@@ -31,33 +31,61 @@ _VERSE_MARKER_PATTERN = re.compile(
 _NUMERIC_MARKER_PATTERN = re.compile(r"^\d{1,2}[.)]?$")
 
 
+@dataclass(frozen=True, slots=True)
+class _StaffGeometry:
+    """Lane geometry adapted from the current five-line staff candidate model."""
+
+    staff_index: int
+    top: int
+    bottom: int
+    x_start: int
+    x_end: int
+    spacing_px: float
+    confidence: float
+
+
+def _staff_geometries(page: PageAnalysis) -> tuple[_StaffGeometry, ...]:
+    return tuple(
+        _StaffGeometry(
+            staff_index=staff.staff_index,
+            top=staff.line_y_positions[0],
+            bottom=staff.line_y_positions[-1],
+            x_start=staff.x_start,
+            x_end=staff.x_end,
+            spacing_px=staff.spacing_px,
+            confidence=staff.confidence,
+        )
+        for staff in sorted(page.staff_groups, key=lambda item: item.line_y_positions[0])
+    )
+
+
 def _horizontal_overlap(
     text_left: float,
     text_right: float,
-    system: StaffSystemCandidate,
+    staff: _StaffGeometry,
 ) -> float:
-    overlap = max(0.0, min(text_right, system.x_end) - max(text_left, system.x_start))
-    return overlap / max(1.0, min(text_right - text_left, system.x_end - system.x_start))
+    overlap = max(0.0, min(text_right, staff.x_end) - max(text_left, staff.x_start))
+    return overlap / max(1.0, min(text_right - text_left, staff.x_end - staff.x_start))
 
 
-def _candidate_for_system(
+def _candidate_for_staff(
     span: TextSpan,
     page: PageAnalysis,
-    system: StaffSystemCandidate,
-    next_system_top: int,
+    staff: _StaffGeometry,
+    next_staff_top: int,
 ) -> tuple[TextRole, str, int, int | None] | None:
     box = span.evidence.bbox
     left = box.x * page.pixel_width
     top = box.y * page.pixel_height
     right = (box.x + box.width) * page.pixel_width
     bottom = (box.y + box.height) * page.pixel_height
-    spacing = max(1.0, system.spacing_px)
-    overlap = _horizontal_overlap(left, right, system)
+    spacing = max(1.0, staff.spacing_px)
+    overlap = _horizontal_overlap(left, right, staff)
     text = span.text.strip()
 
     chord_match = bool(_CHORD_PATTERN.fullmatch(text))
-    chord_gap = system.top - bottom
-    expanded_x = left <= system.x_end + 2 * spacing and right >= system.x_start - 2 * spacing
+    chord_gap = staff.top - bottom
+    expanded_x = left <= staff.x_end + 2 * spacing and right >= staff.x_start - 2 * spacing
     if (
         chord_match
         and 0 <= chord_gap <= 4.0 * spacing
@@ -67,28 +95,28 @@ def _candidate_for_system(
         return (
             TextRole.CHORD,
             "chord-lane-candidate",
-            min(system.staff_indices),
+            staff.staff_index,
             None,
         )
 
-    lyric_gap = top - system.bottom
+    lyric_gap = top - staff.bottom
     in_lyric_lane = (
         0 <= lyric_gap <= 6.0 * spacing
-        and bottom <= next_system_top
+        and bottom <= next_staff_top
         and overlap >= 0.20
     )
     marker_match = _VERSE_MARKER_PATTERN.fullmatch(text)
     marker_in_margin = (
-        left >= system.x_start - 3.0 * spacing
-        and right <= system.x_start + 2.0 * spacing
+        left >= staff.x_start - 3.0 * spacing
+        and right <= staff.x_start + 2.0 * spacing
     )
-    if marker_match and 0 <= lyric_gap <= 6.0 * spacing and bottom <= next_system_top:
+    if marker_match and 0 <= lyric_gap <= 6.0 * spacing and bottom <= next_staff_top:
         if marker_in_margin or overlap >= 0.20:
             number = marker_match.group("number")
             return (
                 TextRole.VERSE_MARKER,
                 "verse-marker-candidate",
-                max(system.staff_indices),
+                staff.staff_index,
                 int(number) if number else None,
             )
 
@@ -96,7 +124,7 @@ def _candidate_for_system(
         return (
             TextRole.LYRIC,
             "lyric-lane-candidate",
-            max(system.staff_indices),
+            staff.staff_index,
             None,
         )
     return None
@@ -126,8 +154,8 @@ def classify_text_lanes(
         if span.evidence.page_image_sha256 != page.image_sha256:
             raise ValueError("Text evidence page-image hash does not match the analyzed page raster")
 
-        systems = page.staff_system_candidates
-        if not systems:
+        staffs = _staff_geometries(page)
+        if not staffs:
             output.append(span)
             continue
 
@@ -136,18 +164,18 @@ def classify_text_lanes(
         text_top = box.y * page.pixel_height
         text_bottom = (box.y + box.height) * page.pixel_height
 
-        for index, system in enumerate(systems):
-            if system.confidence < 0.40:
+        for index, staff in enumerate(staffs):
+            if staff.confidence < 0.40:
                 continue
-            next_top = systems[index + 1].top if index + 1 < len(systems) else page.pixel_height
-            candidate = _candidate_for_system(span, page, system, next_top)
+            next_staff_top = staffs[index + 1].top if index + 1 < len(staffs) else page.pixel_height
+            candidate = _candidate_for_staff(span, page, staff, next_staff_top)
             if candidate is None:
                 continue
             role, label, staff_index, verse_number = candidate
             distance = (
-                abs(system.top - text_bottom)
+                abs(staff.top - text_bottom)
                 if role is TextRole.CHORD
-                else abs(text_top - system.bottom)
+                else abs(text_top - staff.bottom)
             )
             possible.append((distance, role, label, staff_index, verse_number))
 
