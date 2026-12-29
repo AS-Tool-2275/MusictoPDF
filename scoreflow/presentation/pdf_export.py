@@ -8,6 +8,7 @@ from __future__ import annotations
 from io import BytesIO
 
 from PIL import Image
+import pymupdf
 
 from scoreflow.source.models import SourceAnalysis
 
@@ -91,3 +92,25 @@ def export_source_preserving_pdf(
     if not payload.startswith(b"%PDF-"):
         raise PresentationExportError("PDF xuất ra không hợp lệ.")
     return payload
+
+
+def render_pdf_preview(pdf_bytes: bytes, *, scale: float = 0.5) -> bytes:
+    """Render the first exported slide as PNG for an in-app visual preview."""
+    if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
+        raise PresentationExportError("Dữ liệu xem trước không phải PDF hợp lệ.")
+    if not 0.1 <= scale <= 2.0:
+        raise PresentationExportError("Tỷ lệ xem trước phải nằm trong khoảng 0.1–2.0.")
+    try:
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
+            if document.page_count < 1:
+                raise PresentationExportError("PDF không có trang để xem trước.")
+            page = document.load_page(0)
+            ratio = page.rect.width / page.rect.height
+            if abs(ratio - SLIDE_RATIO) > 0.002:
+                raise PresentationExportError("Trang PDF xem trước không đúng tỷ lệ 16:9.")
+            pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+            return pixmap.tobytes("png")
+    except PresentationExportError:
+        raise
+    except (pymupdf.FileDataError, RuntimeError, ValueError) as exc:
+        raise PresentationExportError("Không thể tạo ảnh xem trước từ PDF.") from exc
