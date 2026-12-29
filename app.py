@@ -201,7 +201,7 @@ if analysis is not None:
                         note=note_value,
                     ))
                 if not decisions:
-                    st.warning("Chưa có span nào được xác nhận hoặc từ chối.")
+                    st.warning("Chưa có span nào thay đổi quyết định kiểm duyệt.")
                 else:
                     reviewed = apply_text_reviews(
                         text_artifact, decisions, reviewer_id=reviewer_id
