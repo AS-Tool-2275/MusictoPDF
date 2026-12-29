@@ -42,7 +42,7 @@ def build_score(measure_count=7):
         composer="ScoreFlow",
         measures=tuple(measures),
         clefs={1: Clef(ClefSign.G, 2)},
-        slurs=(Slur("slur-1", "e3", "e10"),),
+        slurs=(Slur("slur-1", "e3", "e10"),) if measure_count >= 3 else (),
     )
 
 
