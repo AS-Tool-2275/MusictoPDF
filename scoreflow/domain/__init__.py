@@ -10,6 +10,7 @@ from .models import (
     Duration,
     KeySignature,
     LyricSyllable,
+    LyricSpan,
     Measure,
     NoteEvent,
     Pitch,
@@ -23,7 +24,7 @@ from .models import (
 
 __all__ = [
     "Accidental", "BarlineStyle", "BeamGroup", "ChordSymbol", "Clef",
-    "ClefSign", "Duration", "KeySignature", "LyricSyllable", "Measure",
+    "ClefSign", "Duration", "KeySignature", "LyricSyllable", "LyricSpan", "Measure",
     "NoteEvent", "Pitch", "ScoreDocument", "Slur", "StaffSystem",
     "TimeSignature", "TupletGroup", "VerseTextLine",
 ]
