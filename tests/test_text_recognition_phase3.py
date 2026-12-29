@@ -261,9 +261,8 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
         source = make_source()
         span = make_span(source, "candidate", "text", 100, 260, 60, 20)
         artifact = TextRecognitionArtifact(source.source_sha256, "agent", (span,))
-        decision = TextReviewDecision("candidate", TextRole.UNKNOWN, RecognitionStatus.CONFIRMED)
         with self.assertRaisesRegex(ValueError, "known semantic role"):
-            apply_text_reviews(artifact, (decision,), reviewer_id="reviewer")
+            TextReviewDecision("candidate", TextRole.UNKNOWN, RecognitionStatus.CONFIRMED)
         with self.assertRaisesRegex(ValueError, "reviewer_id"):
             apply_text_reviews(
                 artifact,
