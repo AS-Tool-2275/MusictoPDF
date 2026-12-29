@@ -151,6 +151,8 @@ def _parse_time(element: ET.Element) -> TimeSignature:
 def _parse_barline(element: ET.Element, location: str):
     if location not in {"left", "right"}:
         raise UnsupportedMusicXMLFeature(f"Unsupported barline location: {location}")
+    if set(element.attrib) - {"location"}:
+        raise UnsupportedMusicXMLFeature("Barline display attributes are not yet modeled")
     extra = {_tag(item) for item in element} - {"bar-style", "repeat", "ending"}
     if extra:
         raise UnsupportedMusicXMLFeature("Unsupported barline data: " + ", ".join(sorted(extra)))
@@ -160,6 +162,11 @@ def _parse_barline(element: ET.Element, location: str):
     except KeyError as exc:
         raise UnsupportedMusicXMLFeature(f"Unsupported barline style: {bar_style}") from exc
     repeat = _child(element, "repeat")
+    if repeat is not None and set(repeat.attrib) - {"direction", "times"}:
+        raise UnsupportedMusicXMLFeature("Repeat winging/display attributes are not yet modeled")
+    for ending in _children(element, "ending"):
+        if set(ending.attrib) - {"number", "type"}:
+            raise UnsupportedMusicXMLFeature("Ending display attributes are not yet modeled")
     forward = bool(repeat is not None and repeat.get("direction") == "forward")
     backward = bool(repeat is not None and repeat.get("direction") == "backward")
     times = None
@@ -178,11 +185,15 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
         raise UnsupportedMusicXMLFeature("Grace notes are not represented by the current canonical model")
     if _child(note, "cue") is not None:
         raise UnsupportedMusicXMLFeature("Cue notes are not represented by the current canonical model")
-    if note.get("attack") is not None or note.get("release") is not None:
-        raise UnsupportedMusicXMLFeature("Performance attack/release offsets are not yet modeled")
+    if note.attrib:
+        raise UnsupportedMusicXMLFeature("Per-note layout/performance attributes are not yet modeled")
     chord_tone = _child(note, "chord") is not None
     raw_rest = _child(note, "rest")
     is_rest = raw_rest is not None
+    if raw_rest is not None and set(raw_rest.attrib) - {"measure"}:
+        raise UnsupportedMusicXMLFeature("Rest display-position attributes are not yet modeled")
+    if _child(note, "chord") is not None and _child(note, "chord").attrib:
+        raise UnsupportedMusicXMLFeature("Chord-tone display offsets are not yet modeled")
     measure_rest = is_rest and raw_rest.get("measure", "no") == "yes"
     if _child(note, "unpitched") is not None:
         raise UnsupportedMusicXMLFeature("Unpitched percussion is not yet modeled")
@@ -385,6 +396,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     score_slurs: list[Slur] = []
 
     for measure_index, raw_measure in enumerate(_children(part, "measure")):
+        if set(raw_measure.attrib) - {"number", "implicit"}:
+            raise UnsupportedMusicXMLFeature("Measure width/non-controlling metadata is not yet modeled")
         measure_id = f"m{measure_index + 1}"
         number = raw_measure.get("number", str(measure_index + 1))
         implicit = raw_measure.get("implicit", "no") == "yes"
@@ -430,6 +443,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                 if times:
                     time_signature = _parse_time(times[0])
                 if keys:
+                    if keys[0].attrib:
+                        raise UnsupportedMusicXMLFeature("Key signature display attributes are not yet modeled")
                     if keys[0].get("number") is not None:
                         raise UnsupportedMusicXMLFeature("Staff-specific key signatures are not yet modeled")
                     extra_key = {_tag(item) for item in keys[0]} - {"fifths", "mode"}
@@ -439,6 +454,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                     mode = _text(keys[0], "mode", "major") or "major"
                     key_signature = KeySignature(fifths, mode)
                 for raw_clef in _children(child, "clef"):
+                    if set(raw_clef.attrib) - {"number"}:
+                        raise UnsupportedMusicXMLFeature("Clef display attributes are not yet modeled")
                     staff = int(raw_clef.get("number", "1"))
                     clef = _parse_clef(raw_clef)
                     if staff in global_clefs and global_clefs[staff] != clef:
