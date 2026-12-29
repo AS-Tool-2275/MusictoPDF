@@ -206,9 +206,9 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
         syllabic = _text(lyric, "syllabic", "single") or "single"
         extend = _child(lyric, "extend")
         extender = None if extend is None else extend.get("type")
-        if lyric_text:
-            lyrics.append(LyricSyllable(lyric_text, verse, syllabic, extender))
-        elif extender not in {"start", "continue", "stop"}:
+        if lyric_text and extender is None:
+            lyrics.append(LyricSyllable(lyric_text, verse, syllabic, None))
+        elif not lyric_text and extender not in {"start", "continue", "stop"}:
             raise UnsupportedMusicXMLFeature("Empty lyric without a lyric extender is not modeled")
     return NoteEvent(
         event_id=f"{measure_id}-e{event_index}",
@@ -276,7 +276,7 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     lyric_open: dict[int, dict] = {}
     slur_open: dict[tuple[int, int, str], str] = {}
     score_slurs: list[Slur] = []
-    system_staff_count = 1
+    pending_lyric_spans: list[tuple[int, dict]] = []
 
     for measure_index, raw_measure in enumerate(_children(part, "measure")):
         measure_id = f"m{measure_index + 1}"
@@ -401,14 +401,7 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                         lyric_open[verse]["ids"].append(event.event_id)
                         if ext_type == "stop":
                             item = lyric_open.pop(verse)
-                            if len(item["ids"]) == 1:
-                                # One-note melisma is still represented explicitly.
-                                lyric_spans_local = None
-                            else:
-                                lyric_spans_local = item
-                            if lyric_spans_local is not None:
-                                # Attach to temporary score-wide staging list.
-                                pending_lyric_spans.append((measure_index, lyric_spans_local))
+                            pending_lyric_spans.append((measure_index, item))
                     elif lyric_text:
                         # Simple lyric text is already represented on the event.
                         pass
@@ -505,18 +498,19 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     if lyric_open:
         raise MusicXMLCodecError("MusicXML contains lyric extender starts without matching stops")
 
-    lyric_spans = []
-    # pending_lyric_spans is lazily created for the parser's first extender.
-    # Build it in a second pass from the per-note extender markers if absent.
-    # (The normal path stages spans above.)
-    for index, item in globals().get("_unused", []):
-        pass
-    # A one-part import keeps systems aligned one measure at a time. Callers
-    # can regroup systems later without changing note semantics.
+    lyric_spans = tuple(
+        LyricSpan(
+            f"lyric-span-{index+1}", item["text"], int(item.get("verse_number", 1)),
+            tuple(item["ids"]), item.get("syllabic", "single"), "start", item.get("confidence")
+        )
+        for index, (_measure_index, item) in enumerate(pending_lyric_spans)
+    )
+    # MusicXML does not reliably encode rendered system/page grouping. Do not
+    # invent visual systems; leave them empty for the layout stage to create.
     return ScoreDocument(
         title=title, composer=composer, part_id=part_id, part_name=part_name,
-        source_sha256=source_hash, measures=tuple(measures), systems=tuple(systems),
-        clefs=global_clefs, slurs=tuple(score_slurs), lyric_spans=tuple(lyric_spans),
+        source_sha256=source_hash, measures=tuple(measures), systems=(),
+        clefs=global_clefs, slurs=tuple(score_slurs), lyric_spans=lyric_spans,
     )
 
 
@@ -631,6 +625,10 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                     lane_cursor = event.onset
                 if event.chord_tone and event.onset not in seen_onsets:
                     raise MusicXMLCodecError("A chord-tone event has no earlier base note at the same onset")
+                for chord in chord_lookup[event.event_id]:
+                    harmony = ET.SubElement(measure_node, "harmony")
+                    kind = ET.SubElement(harmony, "kind", {"text": chord.text})
+                    kind.text = "other"
                 note = ET.SubElement(measure_node, "note")
                 if event.chord_tone:
                     ET.SubElement(note, "chord")
@@ -658,6 +656,11 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                     ET.SubElement(note, "dot")
                 if event.accidental:
                     ET.SubElement(note, "accidental").text = _ACCIDENTAL_OUT[event.accidental]
+                for tuplet in tuplet_by_event[event.event_id]:
+                    if _child(note, "time-modification") is None:
+                        tm = ET.SubElement(note, "time-modification")
+                        ET.SubElement(tm, "actual-notes").text = str(tuplet.actual_notes)
+                        ET.SubElement(tm, "normal-notes").text = str(tuplet.normal_notes)
                 for level, state in sorted(beam_by_event[event.event_id]):
                     ET.SubElement(note, "beam", {"number": str(level)}).text = state
 
@@ -680,10 +683,15 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                         ET.SubElement(notation_node(), "tuplet", {"type": "start", "number": str(tuplet.number)})
                     if event.event_id == tuplet.event_ids[-1]:
                         ET.SubElement(notation_node(), "tuplet", {"type": "stop", "number": str(tuplet.number)})
-                    if _child(note, "time-modification") is None:
-                        tm = ET.SubElement(note, "time-modification")
-                        ET.SubElement(tm, "actual-notes").text = str(tuplet.actual_notes)
-                        ET.SubElement(tm, "normal-notes").text = str(tuplet.normal_notes)
+                if event.articulations:
+                    articulation_parent = ET.SubElement(notation_node(), "articulations")
+                    supported = {"accent", "strong-accent", "staccato", "tenuto", "detached-legato",
+                                 "staccatissimo", "spiccato", "scoop", "plop", "doit", "falloff",
+                                 "breath-mark", "caesura", "stress", "unstress"}
+                    for articulation in event.articulations:
+                        if articulation not in supported:
+                            raise UnsupportedMusicXMLFeature(f"Unsupported articulation: {articulation}")
+                        ET.SubElement(articulation_parent, articulation)
                 for lyric in event.lyrics:
                     lyric_node = ET.SubElement(note, "lyric", {"number": str(lyric.verse_number)})
                     ET.SubElement(lyric_node, "syllabic").text = lyric.syllabic
@@ -700,11 +708,6 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                         ET.SubElement(lyric_node, "extend", {
                             "type": "stop" if position == len(span.event_ids) - 1 else "continue"
                         })
-                for chord in chord_lookup[event.event_id]:
-                    harmony = ET.SubElement(measure_node, "harmony")
-                    kind = ET.SubElement(harmony, "kind", {"text": chord.text})
-                    kind.text = "other"
-
                 if not event.chord_tone:
                     lane_cursor = event.onset + event.duration.quarter_units
                 seen_onsets.add(event.onset)
