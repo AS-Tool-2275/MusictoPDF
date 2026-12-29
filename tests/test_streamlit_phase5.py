@@ -68,6 +68,10 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         score = at.session_state["canonical_score"]
         self.assertEqual(score.title, "Phase 5 Streamlit smoke test")
 
+        # Release-ready export requires a named human review attestation.
+        at.text_input(key="canonical_musicxml_reviewer").set_value("reviewer-test")
+        at.checkbox(key="canonical_musicxml_review_attested").set_value(True)
+        at.run()
         at.button(key="render_canonical_score").click().run()
         self.assertFalse(at.exception, msg=str(at.exception))
         self.assertIn("canonical_score_render", at.session_state)
@@ -75,6 +79,8 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         self.assertTrue(artifact.pdf_bytes.startswith(b"%PDF-"))
         self.assertTrue(artifact.report["release_ready"])
         self.assertEqual(artifact.report["page_ratio"], "16:9")
+        self.assertEqual(artifact.report["human_review_attestation"]["reviewer_id"], "reviewer-test")
+        self.assertTrue(artifact.report["human_review_attestation"]["confirmed"])
 
 
 if __name__ == "__main__":
