@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+import re
 from io import BytesIO
 from typing import Any
 
@@ -34,8 +35,8 @@ class PaddleTextOCRConfig:
     def __post_init__(self) -> None:
         if not self.language.strip():
             raise ValueError("language must not be empty")
-        if self.device not in {"cpu", "gpu", "gpu:0"}:
-            raise ValueError("device must be cpu, gpu, or gpu:0")
+        if self.device != "cpu" and re.fullmatch(r"gpu(?::\d+)?", self.device) is None:
+            raise ValueError("device must be cpu, gpu, or gpu:<index>")
         if not self.producer_id.strip():
             raise ValueError("producer_id must not be empty")
 
@@ -85,6 +86,7 @@ class PaddleTextRecognitionEngine:
             lang=self.config.language,
             ocr_version=self.config.ocr_version,
             device=self.config.device,
+            engine="paddle",
             use_doc_orientation_classify=False,
             use_doc_unwarping=False,
             use_textline_orientation=False,
@@ -145,6 +147,8 @@ class PaddleTextRecognitionEngine:
                     points = np.asarray(polygon, dtype=float)
                     if points.ndim != 2 or points.shape[1] != 2 or points.shape[0] < 4:
                         raise ValueError("PaddleOCR returned an invalid text polygon")
+                    if not np.isfinite(points).all():
+                        raise ValueError("PaddleOCR returned non-finite polygon coordinates")
                     left = max(0.0, float(np.min(points[:, 0])))
                     top = max(0.0, float(np.min(points[:, 1])))
                     right = min(float(page.pixel_width), float(np.max(points[:, 0])))
@@ -155,6 +159,8 @@ class PaddleTextRecognitionEngine:
 
                 page_order.sort(key=lambda item: (item[0], item[1], item[2]))
                 for top, left, _index, value, score, right, bottom in page_order:
+                    if page.pixel_width <= 0 or page.pixel_height <= 0:
+                        raise ValueError("Source page dimensions must be positive for OCR geometry")
                     bbox = NormalizedBoundingBox(
                         x=left / page.pixel_width,
                         y=top / page.pixel_height,
