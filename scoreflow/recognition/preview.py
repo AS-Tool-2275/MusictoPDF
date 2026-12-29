@@ -37,7 +37,14 @@ def render_text_overlay(page: PageAnalysis, artifact: TextRecognitionArtifact) -
         right = int(round((box.x + box.width) * page.pixel_width))
         bottom = int(round((box.y + box.height) * page.pixel_height))
         color = _ROLE_COLORS[span.role]
-        draw.rectangle((left, top, right, bottom), outline=color, width=2)
+        if span.evidence.polygon:
+            polygon_points = [
+                (int(round(x * page.pixel_width)), int(round(y * page.pixel_height)))
+                for x, y in span.evidence.polygon
+            ]
+            draw.polygon(polygon_points, outline=color, width=2)
+        else:
+            draw.rectangle((left, top, right, bottom), outline=color, width=2)
         label = f"{span.role.value} / {span.status.value}"
         text_box = draw.textbbox((0, 0), label)
         label_width = text_box[2] - text_box[0]
