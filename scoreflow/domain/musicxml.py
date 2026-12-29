@@ -136,6 +136,8 @@ def _parse_clef(element: ET.Element) -> Clef:
 
 
 def _parse_time(element: ET.Element) -> TimeSignature:
+    if set(element.attrib) - {"symbol"}:
+        raise UnsupportedMusicXMLFeature("Staff-specific or display time attributes are not yet modeled")
     extra = {_tag(item) for item in element} - {"beats", "beat-type"}
     if extra:
         raise UnsupportedMusicXMLFeature("Unsupported time signature data: " + ", ".join(sorted(extra)))
@@ -231,6 +233,8 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
             raise MusicXMLCodecError(f"{measure_id}: note must have pitch or rest")
         if {_tag(item) for item in raw_pitch} - {"step", "alter", "octave"}:
             raise UnsupportedMusicXMLFeature("Unsupported pitch transposition or display data")
+        if any(item.attrib for item in raw_pitch):
+            raise UnsupportedMusicXMLFeature("Pitch element display attributes are not yet modeled")
         step = _required_text(raw_pitch, "step", "pitch")
         octave = int(_required_text(raw_pitch, "octave", "pitch"))
         alter = _parse_fraction(_text(raw_pitch, "alter", "0"), "pitch alter")
@@ -335,6 +339,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     if len(parts) != 1:
         raise UnsupportedMusicXMLFeature("Current canonical interchange supports exactly one MusicXML part")
     part = parts[0]
+    if set(part.attrib) - {"id"}:
+        raise UnsupportedMusicXMLFeature("Part display/transposition attributes are not yet modeled")
     part_id = part.get("id", "P1")
     part_name = None
     part_list = _child(root, "part-list")
@@ -443,10 +449,10 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                 if times:
                     time_signature = _parse_time(times[0])
                 if keys:
-                    if keys[0].attrib:
-                        raise UnsupportedMusicXMLFeature("Key signature display attributes are not yet modeled")
                     if keys[0].get("number") is not None:
                         raise UnsupportedMusicXMLFeature("Staff-specific key signatures are not yet modeled")
+                    if keys[0].attrib:
+                        raise UnsupportedMusicXMLFeature("Key signature display attributes are not yet modeled")
                     extra_key = {_tag(item) for item in keys[0]} - {"fifths", "mode"}
                     if extra_key:
                         raise UnsupportedMusicXMLFeature("Nonstandard key signature data is not yet modeled")
