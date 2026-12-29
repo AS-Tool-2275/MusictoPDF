@@ -67,7 +67,7 @@ artifacts through explicit contracts rather than editing shared files.
 
 - Source artifact: immutable original bytes, source SHA-256, detected format.
 - Page artifact: page index, geometry, raster SHA-256, source references.
-- Text artifact: text spans, verse/staff scope, source bounding boxes, confidence.
+- Text artifact: verbatim OCR text, separate OCR/role confidence, source polygons/bounding boxes, page and source hashes, verse/staff/line scope, method and review reasons.
 - Music artifact: typed events, exact rational durations, staff/voice, source boxes.
 - Reconciliation artifact: explicit mappings, confidence, unresolved conflicts.
 - Layout artifact: positions and extents only; no musical event mutations.
@@ -85,10 +85,22 @@ artifacts through explicit contracts rather than editing shared files.
 
 ## 6. Current implementation boundary
 
-Implemented: Streamlit shell, canonical domain model, source ingestion,
-PDF/image rasterization, source/page hashes, and conservative staff-group
-candidate detection.
+Implemented on main:
+- Streamlit shell and Source Analyzer.
+- Canonical Music Domain Model v2, strict one-part MusicXML 4.0 interchange,
+  JSON round-trip and read-only semantic validator.
+- OCR adapter contracts, parallel Text/Music agent orchestration and source
+  evidence primitives.
 
-Not implemented: recognition agents, semantic reconciliation, Text-First
-Engraving, note placement, verse composition, native vector rendering, and
-production release validation.
+Implemented on feature branch `feature/text-recognition-agent-v1`:
+- End-to-end Vietnamese PaddleOCR Text Recognition Agent.
+- Unified semantic classifier for TITLE, COMPOSER, LYRIC, VERSE_MARKER,
+  CHORD, CREDIT and UNKNOWN; every suggested role remains REVIEW.
+- Source-aligned preview overlay, Streamlit review UI and JSON export.
+- Human-reference evaluation harness and corpus acceptance instructions.
+
+Still not implemented/accepted:
+- Corpus-backed live OCR quality and role accuracy validation.
+- Production OMR, cross-agent semantic reconciliation, Text-First Engraving,
+  note placement, verse composition, native vector renderer and final
+  end-to-end musical equivalence.
