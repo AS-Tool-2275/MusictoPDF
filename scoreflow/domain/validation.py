@@ -39,41 +39,49 @@ def validate_score(score: ScoreDocument) -> ScoreValidationReport:
         for measure_index, measure in enumerate(score.measures)
         for event_index, event in enumerate(measure.events)
     }
-    pending_ties: dict[tuple[str, int, object], tuple[str, object]] = {}
-    for measure in score.measures:
-        for event in measure.events:
-            key = (event.voice, event.staff, event.pitch)
-            if event.tie_stop:
-                pending = pending_ties.pop(key, None)
-                if pending is None:
-                    issues.append(ValidationIssue(
-                        "TIE_WITHOUT_START",
-                        f"Tie stop '{event.event_id}' has no preceding tie start in the same voice/staff.",
-                        "REVIEW", (event.event_id,),
-                    ))
-                else:
-                    start_id, start_event = pending
-                    if start_event.pitch != event.pitch:
-                        issues.append(ValidationIssue(
-                            "TIE_PITCH_MISMATCH",
-                            f"Tie '{start_id}' to '{event.event_id}' connects different pitches.",
-                            "FAIL", (start_id, event.event_id),
-                        ))
-            if event.tie_start:
-                if key in pending_ties:
-                    previous_id, _ = pending_ties[key]
-                    issues.append(ValidationIssue(
-                        "OVERLAPPING_TIE_START",
-                        f"Event '{event.event_id}' starts a tie before '{previous_id}' is resolved.",
-                        "REVIEW", (previous_id, event.event_id),
-                    ))
-                pending_ties[key] = (event.event_id, event)
-    for (voice, staff, _pitch), (event_id, _) in pending_ties.items():
-        issues.append(ValidationIssue(
-            "TIE_WITHOUT_STOP",
-            f"Tie start '{event_id}' in voice {voice}, staff {staff} has no following tie stop.",
-            "REVIEW", (event_id,),
-        ))
+    pending_ties: dict[tuple[str, int], list[tuple[str, object]]] = {}
+    ordered_events = sorted(
+        (
+            (measure_index, event_index, measure, event)
+            for measure_index, measure in enumerate(score.measures)
+            for event_index, event in enumerate(measure.events)
+        ),
+        key=lambda item: (item[0], item[3].onset, item[3].staff, item[3].voice, item[1]),
+    )
+    for _measure_index, _event_index, _measure, event in ordered_events:
+        key = (event.voice, event.staff)
+        active = pending_ties.setdefault(key, [])
+        if event.tie_stop:
+            matching_index = next(
+                (index for index, (_start_id, start_event) in enumerate(active)
+                 if start_event.pitch == event.pitch),
+                None,
+            )
+            if matching_index is not None:
+                active.pop(matching_index)
+            elif active:
+                start_id, start_event = active.pop(0)
+                issues.append(ValidationIssue(
+                    "TIE_PITCH_MISMATCH",
+                    f"Tie '{start_id}' to '{event.event_id}' connects different pitches.",
+                    "FAIL", (start_id, event.event_id),
+                ))
+            else:
+                issues.append(ValidationIssue(
+                    "TIE_WITHOUT_START",
+                    f"Tie stop '{event.event_id}' has no preceding tie start in the same voice/staff.",
+                    "REVIEW", (event.event_id,),
+                ))
+        if event.tie_start:
+            active.append((event.event_id, event))
+
+    for (voice, staff), starts in pending_ties.items():
+        for event_id, _event in starts:
+            issues.append(ValidationIssue(
+                "TIE_WITHOUT_STOP",
+                f"Tie start '{event_id}' in voice {voice}, staff {staff} has no following tie stop.",
+                "REVIEW", (event_id,),
+            ))
 
     for span in score.lyric_spans:
         anchors = [event_map[event_id] for event_id in span.event_ids]
@@ -92,7 +100,10 @@ def validate_score(score: ScoreDocument) -> ScoreValidationReport:
                 "REVIEW", rests,
             ))
 
-    for slur in score.slurs:
+    all_slurs = list(score.slurs)
+    for measure in score.measures:
+        all_slurs.extend(measure.slurs)
+    for slur in all_slurs:
         start = event_map[slur.start_event_id]
         end = event_map[slur.end_event_id]
         if (end[0], end[1]) <= (start[0], start[1]):
