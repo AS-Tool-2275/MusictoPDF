@@ -30,6 +30,13 @@ from scoreflow.recognition import (
 )
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
 from scoreflow.engraving.flags import FlagRenderer
+from scoreflow.engraving.python_renderer import EngravingError, render_score_pdf
+from scoreflow.domain.musicxml import (
+    MusicXMLCodecError,
+    UnsupportedMusicXMLFeature,
+    import_musicxml,
+)
+from scoreflow.domain.validation import validate_score
 from scoreflow.presentation import PresentationExportError, export_source_preserving_pdf, render_pdf_preview
 
 st.set_page_config(
@@ -487,6 +494,140 @@ if analysis is not None:
         )
     except PresentationExportError as exc:
         st.error(f"Không thể xuất PDF: {exc}")
+
+st.divider()
+st.subheader("Tái khắc bản nhạc — Python-native vector 16:9")
+st.caption(
+    "Nạp MusicXML 4.0 đã được kiểm duyệt để dàn trang và tái khắc thành PDF vector. "
+    "Đầu ra giữ nguyên các event, pitch, duration, lyric và quan hệ notation trong canonical score. "
+    "PDF xuất từ ảnh nguồn phía trên là luồng bảo toàn ảnh riêng, không phải bản tái khắc."
+)
+score_xml_upload = st.file_uploader(
+    "Tải MusicXML đã kiểm duyệt",
+    type=["musicxml", "xml"],
+    accept_multiple_files=False,
+    key="canonical_musicxml_upload",
+    help=(
+        "Profile hiện hỗ trợ MusicXML 4.0 score-partwise, một part. "
+        "Dữ liệu ngoài profile sẽ bị từ chối để tránh mất ngữ nghĩa."
+    ),
+)
+if score_xml_upload is not None:
+    score_xml_bytes = score_xml_upload.getvalue()
+    score_xml_hash = sha256(score_xml_bytes).hexdigest()
+    if st.session_state.get("canonical_musicxml_sha256") != score_xml_hash:
+        st.session_state.pop("canonical_score", None)
+        st.session_state.pop("canonical_score_render", None)
+        st.session_state["canonical_musicxml_sha256"] = score_xml_hash
+
+    if st.button("Đọc và kiểm tra MusicXML", key="load_canonical_musicxml"):
+        try:
+            with st.spinner("Đang nạp MusicXML vào canonical domain model..."):
+                score = import_musicxml(score_xml_bytes)
+                st.session_state["canonical_score"] = score
+                st.session_state.pop("canonical_score_render", None)
+        except UnsupportedMusicXMLFeature as exc:
+            st.session_state.pop("canonical_score", None)
+            st.error(f"MusicXML có ngữ nghĩa chưa được hỗ trợ; chưa tạo PDF: {exc}")
+        except MusicXMLCodecError as exc:
+            st.session_state.pop("canonical_score", None)
+            st.error(f"MusicXML không hợp lệ: {exc}")
+        except (ValueError, TypeError, OSError) as exc:
+            st.session_state.pop("canonical_score", None)
+            st.error(f"Không thể nạp MusicXML: {exc}")
+
+canonical_score = st.session_state.get("canonical_score")
+if canonical_score is not None:
+    canonical_events = [
+        event for measure in canonical_score.measures for event in measure.events
+    ]
+    canonical_lyrics = [
+        lyric for measure in canonical_score.measures
+        for event in measure.events for lyric in event.lyrics
+    ]
+    validation = validate_score(canonical_score)
+    metric_cols = st.columns(4)
+    metric_cols[0].metric("Measures", len(canonical_score.measures))
+    metric_cols[1].metric("Notes / rests", len(canonical_events))
+    metric_cols[2].metric("Lyrics", len(canonical_lyrics) + len(canonical_score.lyric_spans))
+    metric_cols[3].metric("Semantic QA", validation.status)
+    st.write({
+        "Title": canonical_score.title or "(không có title)",
+        "Composer": canonical_score.composer or "(không có composer)",
+        "Part": canonical_score.part_name or canonical_score.part_id or "P1",
+        "Source SHA-256": canonical_score.source_sha256 or "(không có)",
+        "Clefs": {
+            str(staff): f"{clef.sign.value} line {clef.line}"
+            for staff, clef in canonical_score.clefs.items()
+        },
+    })
+    if validation.status == "PASS":
+        st.success("Semantic QA PASS trong phạm vi validator hiện tại.")
+    elif validation.status == "REVIEW":
+        st.warning(
+            "Score có quan hệ chưa được xác nhận. ScoreFlow chỉ tạo preview có watermark REVIEW, "
+            "không gắn nhãn release-ready."
+        )
+        st.json([{
+            "code": issue.code,
+            "severity": issue.severity,
+            "message": issue.message,
+            "event_ids": list(issue.event_ids),
+        } for issue in validation.issues])
+    else:
+        st.error("Semantic QA FAIL. Không cho phép render hoặc tải PDF.")
+
+    if validation.status != "FAIL" and st.button(
+        "Dàn trang và tạo PDF vector 16:9",
+        type="primary",
+        key="render_canonical_score",
+    ):
+        try:
+            with st.spinner("Đang đo font, bố trí lyrics theo note anchors và render vector PDF..."):
+                st.session_state["canonical_score_render"] = render_score_pdf(canonical_score)
+        except EngravingError as exc:
+            st.session_state.pop("canonical_score_render", None)
+            st.error(f"Không thể tái khắc an toàn: {exc}")
+        except (ValueError, TypeError, OSError) as exc:
+            st.session_state.pop("canonical_score_render", None)
+            st.error(f"Renderer không thể hoàn tất: {exc}")
+
+    rendered = st.session_state.get("canonical_score_render")
+    if rendered is not None:
+        report = rendered.report
+        if report["release_ready"]:
+            st.success(
+                f"PDF vector đã sẵn sàng: {report['page_count']} trang · "
+                f"{report['system_count']} systems · Semantic hash preserved."
+            )
+            pdf_label = "Tải PDF bản nhạc vector 16:9"
+        else:
+            st.warning(
+                f"Đã tạo preview REVIEW: {report['page_count']} trang. "
+                "File có watermark REVIEW và không được đánh dấu release-ready."
+            )
+            pdf_label = "Tải PDF preview REVIEW 16:9"
+        st.image(
+            rendered.preview_png,
+            caption="Trang đầu — Python-native vector engraving",
+            output_format="PNG",
+            use_container_width=True,
+        )
+        st.json(report)
+        base_name = score_xml_upload.name.rsplit(".", 1)[0] if score_xml_upload else "scoreflow"
+        st.download_button(
+            pdf_label,
+            data=rendered.pdf_bytes,
+            file_name=base_name + "_ScoreFlow_Vector_16x9.pdf",
+            mime="application/pdf",
+            type="primary" if report["release_ready"] else "secondary",
+        )
+        st.download_button(
+            "Tải báo cáo Engraving JSON",
+            data=json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name=base_name + "_engraving_report.json",
+            mime="application/json",
+        )
 
 with st.sidebar:
     st.header("ScoreFlow")
