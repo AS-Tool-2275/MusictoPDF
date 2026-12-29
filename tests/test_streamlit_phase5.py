@@ -53,7 +53,7 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         at = AppTest.from_file(str(app_path), default_timeout=60).run()
         self.assertFalse(at.exception, msg=str(at.exception))
 
-        uploader = at.get_by_key("canonical_musicxml_upload")
+        uploader = at.file_uploader(key="canonical_musicxml_upload")
         uploader.set_value((
             "phase5_smoke.musicxml",
             MUSICXML,
@@ -62,13 +62,13 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         at.run()
         self.assertFalse(at.exception, msg=str(at.exception))
 
-        at.get_by_key("load_canonical_musicxml").click().run()
+        at.button(key="load_canonical_musicxml").click().run()
         self.assertFalse(at.exception, msg=str(at.exception))
         score = at.session_state.get("canonical_score")
         self.assertIsNotNone(score)
         self.assertEqual(score.title, "Phase 5 Streamlit smoke test")
 
-        at.get_by_key("render_canonical_score").click().run()
+        at.button(key="render_canonical_score").click().run()
         self.assertFalse(at.exception, msg=str(at.exception))
         artifact = at.session_state.get("canonical_score_render")
         self.assertIsNotNone(artifact)
