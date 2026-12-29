@@ -178,17 +178,21 @@ def _lyric_items(score: ScoreDocument, measure_ids: set[str]):
         for measure in score.measures
         for event in measure.events
     }
+    measure_order = {
+        measure.measure_id: index
+        for index, measure in enumerate(score.measures)
+    }
     for measure in score.measures:
         if measure.measure_id not in measure_ids:
             continue
-        for event in measure.events:
+        for event_index, event in enumerate(measure.events):
             for lyric_index, lyric in enumerate(event.lyrics):
                 yield {
                     "text": lyric.text,
                     "verse": lyric.verse_number,
                     "staff": event.staff,
                     "event_id": event.event_id,
-                    "order": (measure.measure_id, event.onset, event.event_id, lyric_index),
+                    "order": (measure_order[measure.measure_id], event.onset, event_index, lyric_index),
                     "syllabic": lyric.syllabic,
                     "extender": lyric.extender,
                     "span_id": None,
@@ -211,7 +215,7 @@ def _lyric_items(score: ScoreDocument, measure_ids: set[str]):
             "verse": span.verse_number,
             "staff": first_event.staff,
             "event_id": first_event_id,
-            "order": (first_measure.measure_id, first_event.onset, first_event.event_id, 1000),
+            "order": (measure_order[first_measure.measure_id], first_event.onset, 0, 1000),
             "syllabic": span.syllabic,
             "extender": "start",
             "span_id": span.span_id,
