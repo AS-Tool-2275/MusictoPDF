@@ -270,8 +270,20 @@ class MusicXMLCodecTests(unittest.TestCase):
             import_musicxml("""<score-partwise version="4.0">
               <part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
               <part id="P1"><measure number="1"><attributes><staves>2</staves></attributes>
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+              </measure></part></score-partwise>""")
+        with self.assertRaises(UnsupportedMusicXMLFeature):
+            import_musicxml("""<score-partwise version="4.0">
+              <part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
+              <part id="P1"><measure number="1">
               <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><lyric name="chorus"><text>la</text></lyric></note>
               </measure></part></score-partwise>""")
+    def test_musicxml_version_must_match_the_declared_v4_profile(self):
+        with self.assertRaises(UnsupportedMusicXMLFeature):
+            import_musicxml("""<score-partwise version="3.1">
+              <part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
+              <part id="P1"><measure number="1"><note><rest/><duration>1</duration></note></measure></part>
+              </score-partwise>""")
 
 
 if __name__ == "__main__":
