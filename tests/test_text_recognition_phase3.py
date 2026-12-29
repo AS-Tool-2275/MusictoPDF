@@ -16,6 +16,7 @@ from scoreflow.recognition.contracts import (
 from scoreflow.recognition.evaluation import evaluate_text_recognition
 from scoreflow.recognition.paddle_text import PaddleTextOCRConfig, PaddleTextRecognitionEngine
 from scoreflow.recognition.preview import render_text_overlay
+from scoreflow.recognition.review import TextReviewDecision, apply_text_reviews
 from scoreflow.recognition.text_agent import (
     PaddleTextRecognitionAgent, TextRecognitionAgentConfig,
 )
@@ -233,6 +234,53 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
                 NormalizedBoundingBox(0.10, 0.10, 0.10, 0.05),
                 "invalid", polygon=((0.10, 0.10, 0.11), (0.20, 0.10), (0.20, 0.15)),
             )
+
+    def test_human_review_confirms_and_rejects_without_mutating_original_artifact(self):
+        source = make_source()
+        first = make_span(source, "candidate-1", "Thương nhau", 100, 260, 120, 20)
+        second = make_span(source, "candidate-2", "unclear", 250, 260, 80, 20, source_order=1)
+        artifact = TextRecognitionArtifact(source.source_sha256, "agent", (first, second))
+        reviewed = apply_text_reviews(
+            artifact,
+            (
+                TextReviewDecision("candidate-1", TextRole.LYRIC, RecognitionStatus.CONFIRMED, "Đã đối chiếu bản gốc."),
+                TextReviewDecision("candidate-2", TextRole.UNKNOWN, RecognitionStatus.REJECTED, "Không phải nội dung bản nhạc."),
+            ),
+            reviewer_id="choir-review-01",
+        )
+        self.assertEqual(artifact.spans[0].status, RecognitionStatus.REVIEW)
+        self.assertEqual(reviewed.spans[0].status, RecognitionStatus.CONFIRMED)
+        self.assertEqual(reviewed.spans[0].reviewed_by, "choir-review-01")
+        self.assertEqual(reviewed.spans[0].review_note, "Đã đối chiếu bản gốc.")
+        self.assertEqual(reviewed.spans[0].text, first.text)
+        self.assertEqual(reviewed.spans[0].evidence, first.evidence)
+        self.assertEqual(reviewed.spans[1].status, RecognitionStatus.REJECTED)
+        self.assertEqual(reviewed.spans[1].role, TextRole.UNKNOWN)
+
+    def test_human_review_requires_reviewer_and_known_role_for_confirmation(self):
+        source = make_source()
+        span = make_span(source, "candidate", "text", 100, 260, 60, 20)
+        artifact = TextRecognitionArtifact(source.source_sha256, "agent", (span,))
+        decision = TextReviewDecision("candidate", TextRole.UNKNOWN, RecognitionStatus.CONFIRMED)
+        with self.assertRaisesRegex(ValueError, "known semantic role"):
+            apply_text_reviews(artifact, (decision,), reviewer_id="reviewer")
+        with self.assertRaisesRegex(ValueError, "reviewer_id"):
+            apply_text_reviews(
+                artifact,
+                (TextReviewDecision("candidate", TextRole.LYRIC, RecognitionStatus.CONFIRMED),),
+                reviewer_id="",
+            )
+
+    def test_human_review_rejects_unknown_or_duplicate_span_decisions(self):
+        source = make_source()
+        span = make_span(source, "candidate", "text", 100, 260, 60, 20)
+        artifact = TextRecognitionArtifact(source.source_sha256, "agent", (span,))
+        decision = TextReviewDecision("missing", TextRole.UNKNOWN, RecognitionStatus.REJECTED)
+        with self.assertRaisesRegex(ValueError, "unknown spans"):
+            apply_text_reviews(artifact, (decision,), reviewer_id="reviewer")
+        same = TextReviewDecision("candidate", TextRole.LYRIC, RecognitionStatus.CONFIRMED)
+        with self.assertRaisesRegex(ValueError, "only one review decision"):
+            apply_text_reviews(artifact, (same, same), reviewer_id="reviewer")
 
     def test_artifact_summary_reports_role_and_status_counts(self):
         source = make_source()
