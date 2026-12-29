@@ -56,6 +56,7 @@ def score_from_dict(data: Mapping[str, Any]) -> ScoreDocument:
                 notated_type=raw_event.get("notated_type"),
                 dots=int(raw_event.get("dots", 0)),
                 chord_tone=bool(raw_event.get("chord_tone", False)),
+                measure_rest=bool(raw_event.get("measure_rest", False)),
             ))
         raw_time = raw_measure.get("time_signature")
         time_signature = None if raw_time is None else TimeSignature(
