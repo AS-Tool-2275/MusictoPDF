@@ -2,17 +2,28 @@
 
 from .models import (
     Accidental,
+    BarlineStyle,
+    BeamGroup,
+    ChordSymbol,
+    Clef,
+    ClefSign,
     Duration,
+    KeySignature,
     LyricSyllable,
     Measure,
     NoteEvent,
     Pitch,
     ScoreDocument,
+    Slur,
     StaffSystem,
+    TimeSignature,
+    TupletGroup,
     VerseTextLine,
 )
 
 __all__ = [
-    "Accidental", "Duration", "LyricSyllable", "Measure", "NoteEvent",
-    "Pitch", "ScoreDocument", "StaffSystem", "VerseTextLine",
+    "Accidental", "BarlineStyle", "BeamGroup", "ChordSymbol", "Clef",
+    "ClefSign", "Duration", "KeySignature", "LyricSyllable", "Measure",
+    "NoteEvent", "Pitch", "ScoreDocument", "Slur", "StaffSystem",
+    "TimeSignature", "TupletGroup", "VerseTextLine",
 ]
