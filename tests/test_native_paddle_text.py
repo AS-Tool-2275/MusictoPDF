@@ -106,6 +106,19 @@ class NativePaddleTextAdapterTests(unittest.TestCase):
         ).recognize(make_source())
         self.assertEqual(artifact.spans, ())
 
+    def test_non_finite_polygon_is_rejected(self):
+        fake = FakePaddlePipeline(
+            [{
+                "res": {
+                    "rec_texts": ["bad polygon"],
+                    "rec_scores": [0.9],
+                    "rec_polys": [[[float("nan"), 10], [30, 10], [30, 25], [10, 25]]],
+                }
+            }]
+        )
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            PaddleTextRecognitionEngine(pipeline=fake).recognize(make_source())
+
     def test_text_without_polygon_is_rejected_instead_of_losing_provenance(self):
         fake = FakePaddlePipeline([{"res": {"rec_texts": ["text"], "rec_scores": [0.9]}}])
         with self.assertRaisesRegex(ValueError, "polygons"):
