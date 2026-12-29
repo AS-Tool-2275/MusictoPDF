@@ -225,6 +225,30 @@ class MusicXMLCodecTests(unittest.TestCase):
         with self.assertRaises(UnsupportedMusicXMLFeature):
             export_musicxml(score)
 
+    def test_full_measure_rest_is_preserved_by_musicxml_round_trip(self):
+        xml = """<score-partwise version="4.0">
+          <part-list><score-part id="P1"><part-name>Choir</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">
+            <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+            <note><rest measure="yes"/><duration>4</duration><voice>1</voice><staff>1</staff></note>
+          </measure></part></score-partwise>"""
+        score = import_musicxml(xml)
+        rest = score.measures[0].events[0]
+        self.assertTrue(rest.is_rest)
+        self.assertTrue(rest.measure_rest)
+        restored = import_musicxml(export_musicxml(score))
+        self.assertTrue(restored.measures[0].events[0].measure_rest)
+
+    def test_export_and_import_rejects_loss_of_unsupported_pitch_alter(self):
+        score = ScoreDocument(
+            "Rational pitch",
+            measures=(Measure("m1", "1", (
+                NoteEvent("n1", Duration(1), Pitch("C", 4, Fraction(1, 3))),
+            )),),
+        )
+        with self.assertRaises(UnsupportedMusicXMLFeature):
+            export_musicxml(score)
+
 
 if __name__ == "__main__":
     unittest.main()
