@@ -127,7 +127,7 @@ if analysis is not None:
 
         st.markdown("**Kiểm duyệt kết quả OCR**")
         st.caption(
-            "Chọn vai trò đúng và quyết định CONFIRMED hoặc REJECTED cho từng span. "
+            "Chọn vai trò và CONFIRMED / REJECTED / REVIEW cho những span bạn thực sự đã xem. "
             "Văn bản OCR gốc và bằng chứng nguồn không bị chỉnh sửa."
         )
         reviewer_id = st.text_input(
@@ -180,19 +180,26 @@ if analysis is not None:
         )
         if st.button("Lưu quyết định kiểm duyệt", key="save_text_review"):
             try:
-                decisions = [
-                    TextReviewDecision(
-                        span_id=str(row["span_id"]),
-                        role=TextRole(str(row["review_role"])),
-                        status=RecognitionStatus(str(row["decision"])),
-                        note=str(row.get("review_note", "")).strip() or None,
-                    )
-                    for row in edited_reviews.to_dict(orient="records")
-                    if str(row["decision"]) in {
-                        RecognitionStatus.CONFIRMED.value,
-                        RecognitionStatus.REJECTED.value,
-                    }
-                ]
+                original_by_id = {span.span_id: span for span in text_artifact.spans}
+                decisions = []
+                for row in edited_reviews.to_dict(orient="records"):
+                    span_id = str(row["span_id"])
+                    original = original_by_id[span_id]
+                    role_value = str(row["review_role"])
+                    status_value = str(row["decision"])
+                    note_value = str(row.get("review_note", "")).strip() or None
+                    if (
+                        role_value == original.role.value
+                        and status_value == original.status.value
+                        and note_value == original.review_note
+                    ):
+                        continue
+                    decisions.append(TextReviewDecision(
+                        span_id=span_id,
+                        role=TextRole(role_value),
+                        status=RecognitionStatus(status_value),
+                        note=note_value,
+                    ))
                 if not decisions:
                     st.warning("Chưa có span nào được xác nhận hoặc từ chối.")
                 else:
