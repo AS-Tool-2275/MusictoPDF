@@ -59,6 +59,8 @@ class NativePaddleTextAdapterTests(unittest.TestCase):
         self.assertEqual(span.evidence.source_sha256, source.source_sha256)
         self.assertAlmostEqual(span.evidence.bbox.x, 30 / 400)
         self.assertAlmostEqual(span.evidence.bbox.y, 40 / 500)
+        self.assertEqual(len(span.evidence.polygon), 4)
+        self.assertEqual(span.evidence.polygon[0], (30 / 400, 40 / 500))
         self.assertEqual(fake.input_image.shape, (500, 400, 3))
 
     def test_ocr_results_are_sorted_top_to_bottom_then_left_to_right(self):
