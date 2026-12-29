@@ -149,10 +149,15 @@ class PaddleTextRecognitionEngine:
                         raise ValueError("PaddleOCR returned an invalid text polygon")
                     if not np.isfinite(points).all():
                         raise ValueError("PaddleOCR returned non-finite polygon coordinates")
-                    left = max(0.0, float(np.min(points[:, 0])))
-                    top = max(0.0, float(np.min(points[:, 1])))
-                    right = min(float(page.pixel_width), float(np.max(points[:, 0])))
-                    bottom = min(float(page.pixel_height), float(np.max(points[:, 1])))
+                    clipped_points = np.clip(
+                        points,
+                        (0.0, 0.0),
+                        (float(page.pixel_width), float(page.pixel_height)),
+                    )
+                    left = float(np.min(clipped_points[:, 0]))
+                    top = float(np.min(clipped_points[:, 1]))
+                    right = float(np.max(clipped_points[:, 0]))
+                    bottom = float(np.max(clipped_points[:, 1]))
                     if right <= left or bottom <= top:
                         continue
                     page_order.append((top, left, index, value, score, right, bottom))
@@ -167,12 +172,20 @@ class PaddleTextRecognitionEngine:
                         width=(right - left) / page.pixel_width,
                         height=(bottom - top) / page.pixel_height,
                     )
+                    normalized_polygon = tuple(
+                        (
+                            float(point[0]) / page.pixel_width,
+                            float(point[1]) / page.pixel_height,
+                        )
+                        for point in clipped_points
+                    )
                     evidence = SourceEvidence(
                         source_sha256=source.source_sha256,
                         page_image_sha256=page.image_sha256,
                         page_index=page.page_index,
                         bbox=bbox,
                         region_label="paddleocr-unclassified-text",
+                        polygon=normalized_polygon,
                     )
                     spans.append(
                         TextSpan(
