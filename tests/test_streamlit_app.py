@@ -24,5 +24,5 @@ class StreamlitAppSmokeTests(unittest.TestCase):
         self.assertTrue(any("Flag Lab" in heading.value for heading in app.header))
 
 
-if __r__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
