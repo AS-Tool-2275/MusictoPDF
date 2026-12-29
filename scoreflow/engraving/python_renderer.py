@@ -145,29 +145,35 @@ def _draw_glyph(page, font_name: str, glyph: str, x_px: float, baseline_px: floa
     )
 
 
-def _note_kind(event) -> tuple[str, int]:
+def _note_kind(event, measure=None) -> tuple[str, int]:
+    tuplet = None
+    if measure is not None:
+        matches = [group for group in measure.tuplets if event.event_id in group.event_ids]
+        if len(matches) > 1:
+            raise EngravingError(
+                f"Event {event.event_id} belongs to nested tuplets; this renderer profile cannot engrave nested tuplets."
+            )
+        tuplet = matches[0] if matches else None
+    ratio = Fraction(1) if tuplet is None else Fraction(tuplet.normal_notes, tuplet.actual_notes)
     if event.notated_type is not None:
         kind = event.notated_type
+        expected = _NOTE_BASE_QUARTERS[kind] * _DOT_FACTOR[event.dots] * ratio
+        if expected != event.duration.quarter_units:
+            raise EngravingError(
+                f"Event {event.event_id}: stored duration does not match its written type, dots "
+                "and tuplet ratio; note value is not guessed."
+            )
     else:
+        written_duration = event.duration.quarter_units / ratio
         kind = next(
             (name for name, value in _NOTE_BASE_QUARTERS.items()
-             if value * _DOT_FACTOR[event.dots] == event.duration.quarter_units),
+             if value * _DOT_FACTOR[event.dots] == written_duration),
             None,
         )
         if kind is None:
             raise EngravingError(
-                f"Event {event.event_id} has no notated type matching exact duration "
-                f"{event.duration.quarter_units}; note value is not guessed."
-            )
-    if event.notated_type is not None:
-        expected = _NOTE_BASE_QUARTERS[kind] * _DOT_FACTOR[event.dots]
-        if expected != event.duration.quarter_units:
-            # A canonical tuplet may alter sounding duration while retaining the
-            # notated base value. The renderer accepts it only when a real tuplet
-            # relation covers this event and the ratio explains the difference.
-            raise EngravingError(
-                f"Event {event.event_id}: written type/dots do not match the stored duration; "
-                "tuplet-adjusted duration must be validated before engraving."
+                f"Event {event.event_id} has no notated type matching exact written duration "
+                f"{written_duration}; note value is not guessed."
             )
     flags = {"eighth": 1, "16th": 2, "32nd": 3, "64th": 4,
              "128th": 5, "256th": 6, "512th": 7, "1024th": 8}.get(kind, 0)
@@ -177,7 +183,7 @@ def _note_kind(event) -> tuple[str, int]:
 def _check_supported_score(score: ScoreDocument) -> None:
     for measure in score.measures:
         for event in measure.events:
-            _note_kind(event)
+            _note_kind(event, measure)
             if not event.is_rest:
                 if event.pitch.alter not in {Fraction(-2), Fraction(-1), Fraction(0), Fraction(1), Fraction(2)}:
                     raise EngravingError(
@@ -343,10 +349,10 @@ def _draw_key_signature(page, font_name: str, fifths: int, x_px: float,
     return x_px + staff_space * 0.4
 
 
-def _draw_note(page, font_name: str, score: ScoreDocument, event, position: EventPosition,
+def _draw_note(page, font_name: str, score: ScoreDocument, measure, event, position: EventPosition,
                staff_top: float, cfg: EngravingConfig, beam_stem_override: float | None = None) -> tuple[float, float]:
     staff_space = cfg.layout.staff_space_px
-    kind, flags = _note_kind(event)
+    kind, flags = _note_kind(event, measure)
     x, y = position.x, position.y
     if event.is_rest:
         # Source rest type is preserved. This minimal glyph set uses a separate
@@ -496,11 +502,14 @@ def _draw_system(page, score: ScoreDocument, plan: ScoreLayoutPlan, system,
     events_by_id = {
         event.event_id: event for measure in score.measures for event in measure.events
     }
+    measures_by_event_id = {
+        event.event_id: measure for measure in score.measures for event in measure.events
+    }
     for position in (item for item in plan.events if item.system_id == system.system_id):
         event = events_by_id[position.event_id]
         staff_top = staff_tops[event.staff]
         note_stems[event.event_id] = _draw_note(
-            page, bravura_name, score, event, position, staff_top, cfg
+            page, bravura_name, score, measures_by_event_id[position.event_id], event, position, staff_top, cfg
         )
 
     for measure_position in measure_positions:
