@@ -20,6 +20,8 @@ from scoreflow.recognition.music_agent import (
     MusicReviewDecision,
     apply_music_reviews,
     evaluate_music_recognition,
+    JSONMusicRecognitionEngine,
+    MusicEnginePayloadError,
     MusicSymbolObservation,
 )
 from scoreflow.source import analyze_source
@@ -210,6 +212,48 @@ class MusicRecognitionAgentTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "iou_threshold"):
             evaluate_music_recognition(confirmed, artifact, iou_threshold=0)
+
+    def test_json_bridge_loads_source_bound_omr_payload(self):
+        source = make_source()
+        payload = {
+            "schema_version": 1,
+            "engine_id": "external-omr",
+            "source_sha256": source.source_sha256,
+            "pages": [{
+                "page_index": 0,
+                "page_image_sha256": source.pages[0].image_sha256,
+                "symbols": [{
+                    "bbox": {"x": .1, "y": .2, "width": .05, "height": .05},
+                    "confidence": .91,
+                    "staff_index": 1,
+                    "source_order": 0,
+                    "pitch": {"step": "C", "octave": 4, "alter": {"numerator": 0, "denominator": 1}},
+                    "duration": {"numerator": 1, "denominator": 2},
+                }],
+            }],
+        }
+        import json
+        engine = JSONMusicRecognitionEngine(
+            json.dumps(payload), expected_source_sha256=source.source_sha256
+        )
+        artifact = MusicRecognitionAgent(engine).recognize(source)
+        self.assertEqual(artifact.producer_id, "music-recognition-agent-v1:json-bridge:external-omr")
+        self.assertEqual(artifact.candidates[0].pitch, Pitch("C", 4))
+        self.assertEqual(artifact.candidates[0].duration.quarter_units, Fraction(1, 2))
+
+    def test_json_bridge_rejects_wrong_source_and_missing_pages(self):
+        with self.assertRaisesRegex(MusicEnginePayloadError, "different source"):
+            JSONMusicRecognitionEngine(
+                '{"schema_version":1,"engine_id":"x","source_sha256":"' + "a" * 64 + '","pages":[]}',
+                expected_source_sha256="b" * 64,
+            )
+        source = make_source()
+        engine = JSONMusicRecognitionEngine(
+            '{"schema_version":1,"engine_id":"x","source_sha256":"' + source.source_sha256 + '","pages":[]}',
+            expected_source_sha256=source.source_sha256,
+        )
+        with self.assertRaisesRegex(MusicEnginePayloadError, "no page"):
+            MusicRecognitionAgent(engine).recognize(source)
 
     def test_agent_rejects_page_hash_mismatch(self):
         source = make_source()
