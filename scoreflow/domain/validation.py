@@ -85,11 +85,18 @@ def validate_score(score: ScoreDocument) -> ScoreValidationReport:
 
     for span in score.lyric_spans:
         anchors = [event_map[event_id] for event_id in span.event_ids]
-        positions = [(item[0], item[1]) for item in anchors]
+        positions = [(item[0], item[3].onset, item[1]) for item in anchors]
         if positions != sorted(positions):
             issues.append(ValidationIssue(
                 "LYRIC_SPAN_ORDER",
-                f"Lyric span '{span.span_id}' has anchors outside source order.",
+                f"Lyric span '{span.span_id}' has anchors outside musical onset order.",
+                "REVIEW", span.event_ids,
+            ))
+        lanes = {(item[3].voice, item[3].staff) for item in anchors}
+        if len(lanes) != 1:
+            issues.append(ValidationIssue(
+                "LYRIC_SPAN_CROSSES_VOICES",
+                f"Lyric span '{span.span_id}' crosses voices or staves.",
                 "REVIEW", span.event_ids,
             ))
         rests = tuple(item[3].event_id for item in anchors if item[3].is_rest)
@@ -106,7 +113,7 @@ def validate_score(score: ScoreDocument) -> ScoreValidationReport:
     for slur in all_slurs:
         start = event_map[slur.start_event_id]
         end = event_map[slur.end_event_id]
-        if (end[0], end[1]) <= (start[0], start[1]):
+        if (end[0], end[3].onset, end[1]) <= (start[0], start[3].onset, start[1]):
             issues.append(ValidationIssue(
                 "SLUR_ORDER", f"Slur '{slur.slur_id}' does not end after it starts.",
                 "REVIEW", (slur.start_event_id, slur.end_event_id),
