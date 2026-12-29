@@ -197,8 +197,23 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
     ties = [item.get("type") for item in _children(note, "tie")]
     if any(value not in {"start", "stop"} for value in ties):
         raise MusicXMLCodecError(f"{measure_id}: invalid tie type")
+    notations_node = _child(note, "notations")
+    tied_types = [] if notations_node is None else [
+        item.get("type") for item in _children(notations_node, "tied")
+    ]
+    ties = ties + tied_types
     tie_start = "start" in ties
     tie_stop = "stop" in ties
+    articulations = []
+    if notations_node is not None:
+        for group in _children(notations_node, "articulations"):
+            articulations.extend(_tag(item) for item in group)
+        allowed_notations = {"tied", "slur", "tuplet", "articulations"}
+        unknown_notations = {_tag(item) for item in notations_node} - allowed_notations
+        if unknown_notations:
+            raise UnsupportedMusicXMLFeature(
+                "Unsupported note notation: " + ", ".join(sorted(unknown_notations))
+            )
     lyrics = []
     for lyric in _children(note, "lyric"):
         verse = int(lyric.get("number", "1"))
@@ -219,7 +234,7 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
         staff=staff,
         tie_start=tie_start,
         tie_stop=tie_stop,
-        articulations=(),
+        articulations=tuple(articulations),
         lyrics=tuple(lyrics),
         accidental=accidental,
         onset=onset,
@@ -393,11 +408,14 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                             "text": lyric_text,
                             "syllabic": _text(lyric, "syllabic", "single") or "single",
                             "ids": [event.event_id],
+                            "verse_number": verse,
                             "confidence": None,
                         }
                     elif ext_type in {"continue", "stop"}:
                         if verse not in lyric_open:
                             raise MusicXMLCodecError(f"Lyric extender {ext_type} without start in verse {verse}")
+                        if lyric_text:
+                            raise UnsupportedMusicXMLFeature("Text on a lyric extender continuation is ambiguous")
                         lyric_open[verse]["ids"].append(event.event_id)
                         if ext_type == "stop":
                             item = lyric_open.pop(verse)
@@ -649,7 +667,6 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                 if event.tie_start:
                     ET.SubElement(note, "tie", {"type": "start"})
                 ET.SubElement(note, "voice").text = event.voice
-                ET.SubElement(note, "staff").text = str(event.staff)
                 if event.notated_type:
                     ET.SubElement(note, "type").text = event.notated_type
                 for _ in range(event.dots):
@@ -661,6 +678,7 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                         tm = ET.SubElement(note, "time-modification")
                         ET.SubElement(tm, "actual-notes").text = str(tuplet.actual_notes)
                         ET.SubElement(tm, "normal-notes").text = str(tuplet.normal_notes)
+                ET.SubElement(note, "staff").text = str(event.staff)
                 for level, state in sorted(beam_by_event[event.event_id]):
                     ET.SubElement(note, "beam", {"number": str(level)}).text = state
 
