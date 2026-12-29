@@ -666,6 +666,13 @@ def _draw_system(page, score: ScoreDocument, plan: ScoreLayoutPlan, system,
             fontsize=cfg.lyric_font_size_px * PX_TO_PT,
             fontname=lyric_name,
         )
+    for separator in (item for item in plan.verse_separators if item.system_id == system.system_id):
+        page.draw_line(
+            _point(separator.x_start, separator.y),
+            _point(separator.x_end, separator.y),
+            color=(0.78, 0.78, 0.78),
+            width=0.45,
+        )
     for extender in (item for item in plan.lyric_extenders if item.system_id == system.system_id):
         start = positions[extender.start_event_id]
         end = positions[extender.end_event_id]
@@ -872,6 +879,12 @@ def render_score_pdf(
         "rest_count": sum(1 for measure in score.measures for event in measure.events if event.is_rest),
         "lyric_placement_count": len(plan.lyrics),
         "lyric_verses": sorted({item.verse_number for item in plan.lyrics}),
+        "text_first_verse_line_count": sum(len(item.layout.lines) for item in plan.text_first_layouts),
+        "text_first_verse_lanes_complete": all(
+            item.layout.text_complete for item in plan.text_first_layouts
+        ),
+        "verse_separator_count": len(plan.verse_separators),
+        "verse_separator_gap_px": cfg.layout.lyric.separator_gap_px,
         "system_count": len(plan.systems),
         "systems_per_page": [
             sum(1 for item in plan.systems if item.page_index == page_index)
