@@ -147,17 +147,43 @@ def _metadata_candidates(spans: Sequence[TextSpan], page: PageAnalysis, staffs: 
 
 
 def _assign_line_indices(spans: list[TextSpan], pages: dict[int, PageAnalysis]) -> list[TextSpan]:
+    result = list(spans)
+    markers = defaultdict(list)
+    for span in result:
+        if span.role is TextRole.VERSE_MARKER and span.staff_index is not None and span.verse_number is not None:
+            page = pages[span.evidence.page_index]
+            top, bottom = _box(span, page)[1], _box(span, page)[3]
+            markers[(page.page_index, span.staff_index)].append(((top+bottom)/2, span.verse_number))
+
+    # Attach a numbered marker to lyric spans on the same staff and visual line.
+    for index, span in enumerate(result):
+        if span.role is not TextRole.LYRIC or span.staff_index is None or span.verse_number is not None:
+            continue
+        page = pages[span.evidence.page_index]
+        top, bottom = _box(span, page)[1], _box(span, page)[3]
+        center = (top+bottom)/2
+        staff = next((s for s in page.staff_groups if s.staff_index == span.staff_index), None)
+        tolerance = max(2.0, (staff.spacing_px if staff else 8.0)*1.5)
+        matches = [
+            (abs(marker_y-center), number)
+            for marker_y, number in markers.get((page.page_index, span.staff_index), [])
+            if abs(marker_y-center) <= tolerance
+        ]
+        if matches:
+            matches.sort(key=lambda item: item[0])
+            if len(matches) == 1 or matches[1][0]-matches[0][0] > 1.0:
+                result[index] = replace(span, verse_number=matches[0][1])
+
     groups = defaultdict(list)
-    for i, span in enumerate(spans):
+    for index, span in enumerate(result):
         if span.role is TextRole.LYRIC and span.staff_index is not None:
             page = pages[span.evidence.page_index]
             top, bottom = _box(span, page)[1], _box(span, page)[3]
             staff = next((s for s in page.staff_groups if s.staff_index == span.staff_index), None)
             tolerance = max(2.0, (staff.spacing_px if staff else 8.0)*.45)
-            groups[(page.page_index, span.staff_index, span.verse_number)].append((i, (top+bottom)/2, tolerance))
-    result = list(spans)
+            groups[(page.page_index, span.staff_index, span.verse_number)].append((index, (top+bottom)/2, tolerance))
     for items in groups.values():
-        items.sort(key=lambda x: x[1])
+        items.sort(key=lambda item: item[1])
         line, center = -1, None
         for index, y, tolerance in items:
             if center is None or abs(y-center) > tolerance:
