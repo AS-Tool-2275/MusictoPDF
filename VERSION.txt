@@ -1,12 +1,13 @@
-ScoreFlow Python-native 0.2.0
+ScoreFlow Python-native 0.3.0
 Milestone 1: Python-native foundation
 Milestone 2: Source Analyzer
+Milestone 3: Independent recognition contracts
 Runtime: Python 3.11
 Source formats: PDF, PNG, JPEG, TIFF
 Upload limit: 50 MB
 Page/frame limit: 20
 PDF rasterization default: 200 DPI
 Renderer: not implemented
-Music recognition: not implemented
-Lyrics recognition: not implemented
+Music recognition engine: not implemented
+Lyrics recognition engine: not implemented
 Text-first engraving: not implemented

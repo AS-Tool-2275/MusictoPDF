@@ -7,23 +7,29 @@ the Git archive branch for reference and recovery; it is not the active runtime.
 ## Current implementation status
 
 **Milestone 1 — foundation: CI PASS.**  
-**Milestone 2 — Source Analyzer: implemented; CI validation pending for the latest hardening change.**
+**Milestone 2 — Source Analyzer: CI PASS.**  
+**Milestone 3 — independent recognition contracts: implemented; CI validation pending.**
 
 Implemented on `main`:
 - A direct Streamlit entry point in `app.py`.
 - A canonical music domain model using exact rational note durations.
-- A source ingestion API for PDF, PNG, JPEG, and multi-frame TIFF.
+- Source ingestion for PDF, PNG, JPEG, and multi-frame TIFF.
 - File signature validation, upload/page/pixel limits, and password-protected PDF rejection.
-- PDF rasterization at a configurable DPI; raster image inputs are not resized.
+- PDF rasterization at configurable DPI; raster image inputs are not resized.
 - Source and derived-page SHA-256 hashes for traceability.
 - Conservative five-line staff-group candidate detection. This is geometry
   analysis only, not music OCR or pitch recognition.
-- A Python-native CI workflow that compiles the package and runs native tests.
+- Independent Text Recognition and Music Recognition artifact contracts.
+- Normalized page-relative bounding boxes, source-page evidence, confidence,
+  stable identifiers, and explicit CONFIRMED/REVIEW/REJECTED states.
+- A guard that prevents text/music artifacts or evidence from different source
+  files from being combined.
+- Python-native CI for compilation and native acceptance tests.
 
 Not yet implemented:
-- Vietnamese lyric and chord recognition.
-- Music-note recognition.
-- Cross-agent semantic reconciliation and confidence/review workflow.
+- The actual Vietnamese lyric/chord OCR engine.
+- The actual music-note recognition engine.
+- Cross-agent semantic reconciliation and conflict resolution.
 - Universal Text-First Engraving Algorithm.
 - Note placement, verse composition, and separators.
 - Native SVG/PDF renderer.
@@ -54,6 +60,20 @@ receives a staff-detection REVIEW.
 A detected staff group means only that five approximately equally spaced,
 long horizontal lines were found. It does not confirm clef, notes, pitches,
 durations, bars, lyrics, or musical correctness.
+
+## Recognition artifact contracts
+
+The Text Recognition and Music Recognition producers return separate immutable
+artifacts. Each span/event includes a stable ID and SourceEvidence reference.
+An artifact cannot contain evidence from another source hash. A combined
+RecognitionBundle is accepted only when both producer artifacts reference the
+same source SHA-256.
+
+An uncertain candidate remains REVIEW with partial fields where appropriate.
+A CONFIRMED pitched event requires both a pitch and exact rational duration.
+A CONFIRMED rest requires an exact duration and cannot carry a pitch.
+
+These contracts do not perform OCR or OMR by themselves.
 
 ## Architecture direction
 
