@@ -250,6 +250,29 @@ class MusicXMLCodecTests(unittest.TestCase):
         with self.assertRaises(UnsupportedMusicXMLFeature):
             export_musicxml(score)
 
+    def test_unmodeled_score_layout_and_note_overrides_fail_closed(self):
+        prefix = """<score-partwise version="4.0">
+          <part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
+          <part id="P1"><measure number="1">"""
+        suffix = """</measure></part></score-partwise>"""
+        with self.assertRaises(UnsupportedMusicXMLFeature):
+            import_musicxml(prefix + "<print new-system=\"yes\"/>" + suffix)
+        with self.assertRaises(UnsupportedMusicXMLFeature):
+            import_musicxml(prefix + "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><stem>up</stem></note>" + suffix)
+        with self.assertRaises(UnsupportedMusicXMLFeature):
+            import_musicxml("""<score-partwise version="4.0"><defaults/>
+              <part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
+              <part id="P1"><measure number="1"><note><rest/><duration>1</duration></note></measure></part>
+              </score-partwise>""")
+
+    def test_unmodeled_musicxml_attribute_and_lyric_metadata_fail_closed(self):
+        with self.assertRaises(UnsupportedMusicXMLFeature):
+            import_musicxml("""<score-partwise version="4.0">
+              <part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
+              <part id="P1"><measure number="1"><attributes><staves>2</staves></attributes>
+              <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><lyric name="chorus"><text>la</text></lyric></note>
+              </measure></part></score-partwise>""")
+
 
 if __name__ == "__main__":
     unittest.main()
