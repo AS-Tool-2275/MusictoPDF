@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from fractions import Fraction
 import json
+import re
 
 import streamlit as st
 
@@ -16,6 +18,11 @@ from scoreflow.recognition import (
     TextReviewDecision,
     apply_text_reviews,
     render_text_overlay,
+    JSONMusicRecognitionEngine,
+    MusicEnginePayloadError,
+    MusicRecognitionAgent,
+    MusicReviewDecision,
+    apply_music_reviews,
 )
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
 from scoreflow.engraving.flags import FlagRenderer
@@ -56,6 +63,7 @@ if uploaded is not None:
     if st.session_state.get("selected_source_sha256") != uploaded_sha256:
         st.session_state.pop("source_analysis", None)
         st.session_state.pop("text_recognition_artifact", None)
+        st.session_state.pop("music_recognition_artifact", None)
         st.session_state["selected_source_sha256"] = uploaded_sha256
 
     st.caption(f"Tệp đã chọn: {uploaded.name}")
@@ -69,6 +77,7 @@ if uploaded is not None:
 else:
     st.session_state.pop("source_analysis", None)
     st.session_state.pop("text_recognition_artifact", None)
+    st.session_state.pop("music_recognition_artifact", None)
     st.session_state.pop("selected_source_sha256", None)
 
 analysis = st.session_state.get("source_analysis")
@@ -227,6 +236,181 @@ if analysis is not None:
             mime="application/json",
         )
 
+    st.subheader("Nhận diện nốt nhạc — Music Recognition Agent")
+    st.caption(
+        "Nạp JSON do OMR engine xuất theo ScoreFlow Music OMR JSON v1. "
+        "Python Agent kiểm tra source/page hash, chuẩn hóa ứng viên và giữ mọi kết quả ở REVIEW."
+    )
+    omr_upload = st.file_uploader(
+        "Nạp kết quả OMR JSON",
+        type=["json"],
+        accept_multiple_files=False,
+        key="music_omr_json_upload",
+        help="JSON cần có schema_version=1, source_sha256, page_index, page_image_sha256 và bbox chuẩn hóa.",
+    )
+    if omr_upload is not None and st.button(
+        "Phân tích kết quả OMR", type="primary", key="run_music_recognition"
+    ):
+        try:
+            engine = JSONMusicRecognitionEngine(
+                omr_upload.getvalue(), expected_source_sha256=analysis.source_sha256
+            )
+            music_agent = MusicRecognitionAgent(engine)
+            st.session_state["music_recognition_artifact"] = music_agent.recognize(analysis)
+        except MusicEnginePayloadError as exc:
+            st.error(f"OMR JSON không hợp lệ: {exc}")
+        except (ValueError, TypeError, OSError) as exc:
+            st.error(f"Music Recognition Agent không thể hoàn tất: {exc}")
+
+    music_artifact = st.session_state.get("music_recognition_artifact")
+    if music_artifact is not None:
+        music_summary = music_artifact.to_dict()
+        st.success(
+            f"Đã nạp {music_summary['candidate_count']} ứng viên nốt/rest và "
+            f"{music_summary['measure_candidate_count']} ứng viên measure."
+        )
+        st.json({
+            "producer_id": music_summary["producer_id"],
+            "candidate_count": music_summary["candidate_count"],
+            "measure_candidate_count": music_summary["measure_candidate_count"],
+            "warnings": music_summary["warnings"],
+        })
+        st.markdown("**Kiểm duyệt và hiệu chỉnh OMR**")
+        st.caption(
+            "Pitch nhập dạng C4, F#4 hoặc Bb3; duration là số quarter-note units dạng phân số "
+            "(ví dụ 1/2, 1, 3/2). Chỉ CONFIRMED khi đã đối chiếu ảnh nguồn và nhập đủ pitch/duration."
+        )
+        music_reviewer = st.text_input(
+            "Mã người kiểm duyệt OMR",
+            key="music_reviewer_id",
+            placeholder="Ví dụ: choir-review-01",
+        )
+        music_rows = []
+        for item in music_artifact.candidates:
+            pitch_value = ""
+            if item.pitch is not None:
+                accidental = "#" if item.pitch.alter == 1 else "b" if item.pitch.alter == -1 else ""
+                pitch_value = f"{item.pitch.step}{accidental}{item.pitch.octave}"
+            duration_value = (
+                "" if item.duration is None else
+                f"{item.duration.quarter_units.numerator}/{item.duration.quarter_units.denominator}"
+            )
+            music_rows.append({
+                "event_id": item.event_id,
+                "pitch": pitch_value,
+                "duration": duration_value,
+                "is_rest": item.is_rest,
+                "decision": item.status.value,
+                "confidence": item.confidence,
+                "page": item.evidence.page_index + 1,
+                "staff": item.staff_index,
+                "measure": item.measure_number or "",
+                "bbox": (
+                    f"x={item.evidence.bbox.x:.4f}, y={item.evidence.bbox.y:.4f}, "
+                    f"w={item.evidence.bbox.width:.4f}, h={item.evidence.bbox.height:.4f}"
+                ),
+                "review_note": item.review_note or "",
+            })
+        music_key = sha256(
+            json.dumps(music_summary, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:12]
+        edited_music = st.data_editor(
+            music_rows,
+            key=f"music_review_editor_{music_key}",
+            use_container_width=True,
+            hide_index=True,
+            num_rows="fixed",
+            column_config={
+                "event_id": st.column_config.TextColumn("Event ID", disabled=True),
+                "pitch": st.column_config.TextColumn("Pitch"),
+                "duration": st.column_config.TextColumn("Duration"),
+                "is_rest": st.column_config.CheckboxColumn("Rest"),
+                "decision": st.column_config.SelectboxColumn(
+                    "Quyết định", options=["REVIEW", "CONFIRMED", "REJECTED"], required=True
+                ),
+                "confidence": st.column_config.NumberColumn("OMR confidence", disabled=True, format="%.3f"),
+                "page": st.column_config.NumberColumn("Trang", disabled=True),
+                "staff": st.column_config.NumberColumn("Khuông", disabled=True),
+                "measure": st.column_config.TextColumn("Measure", disabled=True),
+                "bbox": st.column_config.TextColumn("Bằng chứng bbox", disabled=True),
+                "review_note": st.column_config.TextColumn("Ghi chú"),
+            },
+            disabled=["event_id", "confidence", "page", "staff", "measure", "bbox"],
+        )
+        if st.button("Lưu kiểm duyệt OMR", key="save_music_review"):
+            try:
+                original_by_id = {item.event_id: item for item in music_artifact.candidates}
+                decisions = []
+                for row in edited_music.to_dict(orient="records"):
+                    event_id = str(row["event_id"])
+                    original = original_by_id[event_id]
+                    status = RecognitionStatus(str(row["decision"]))
+                    pitch_text = str(row.get("pitch", "")).strip()
+                    duration_text = str(row.get("duration", "")).strip()
+                    is_rest = bool(row.get("is_rest", False))
+                    note = str(row.get("review_note", "")).strip() or None
+                    pitch = None
+                    duration = None
+                    if status is RecognitionStatus.CONFIRMED:
+                        if not is_rest:
+                            match = re.fullmatch(r"([A-G])([#b]?)([0-9]+)", pitch_text)
+                            if not match:
+                                raise ValueError(f"{event_id}: pitch phải có dạng C4, F#4 hoặc Bb3.")
+                            step, accidental_text, octave_text = match.groups()
+                            alter = Fraction(1 if accidental_text == "#" else -1 if accidental_text == "b" else 0)
+                            pitch = Pitch(step, int(octave_text), alter)
+                        try:
+                            duration = Duration(Fraction(duration_text))
+                        except (ValueError, ZeroDivisionError) as exc:
+                            raise ValueError(f"{event_id}: duration phải là phân số dương hợp lệ.") from exc
+                    else:
+                        if pitch_text:
+                            match = re.fullmatch(r"([A-G])([#b]?)([0-9]+)", pitch_text)
+                            if match:
+                                step, accidental_text, octave_text = match.groups()
+                                pitch = Pitch(
+                                    step, int(octave_text),
+                                    Fraction(1 if accidental_text == "#" else -1 if accidental_text == "b" else 0),
+                                )
+                        if duration_text:
+                            try:
+                                duration = Duration(Fraction(duration_text))
+                            except (ValueError, ZeroDivisionError):
+                                duration = original.duration
+                    changed = (
+                        status != original.status
+                        or is_rest != original.is_rest
+                        or pitch != original.pitch
+                        or duration != original.duration
+                        or note != original.review_note
+                    )
+                    if changed:
+                        decisions.append(MusicReviewDecision(
+                            event_id=event_id,
+                            status=status,
+                            reviewer_id=music_reviewer,
+                            note=note,
+                            pitch=pitch,
+                            duration=duration,
+                            is_rest=is_rest,
+                        ))
+                if not decisions:
+                    st.warning("Chưa có ứng viên OMR nào thay đổi.")
+                else:
+                    reviewed = apply_music_reviews(music_artifact, decisions)
+                    st.session_state["music_recognition_artifact"] = reviewed
+                    st.success(f"Đã lưu {len(decisions)} quyết định OMR.")
+                    st.rerun()
+            except (ValueError, KeyError) as exc:
+                st.error(f"Không thể lưu kiểm duyệt OMR: {exc}")
+
+        st.download_button(
+            "Tải Music Recognition JSON",
+            data=json.dumps(music_summary, ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name=uploaded.name.rsplit(".", 1)[0] + "_music_recognition.json",
+            mime="application/json",
+        )
+
     st.subheader("Xuất file kết quả")
     st.info(
         "Bản xuất hiện tại giữ nguyên từng trang nguồn và căn vừa vào khung 16:9. "
@@ -255,7 +439,7 @@ with st.sidebar:
     st.write("Kiến trúc: Python-native")
     st.write("Source Analyzer: đã triển khai")
     st.write("Text Recognition Agent: đã có pipeline review-first")
-    st.write("Music recognition: chưa phát hành")
+    st.write("Music Recognition Agent: OMR JSON bridge + review-first")
     st.write("Text OCR/lyrics: candidate only, cần xác nhận")
     st.write("Text-first engraving: chưa phát hành")
     st.write("PDF 16:9 bảo toàn trang nguồn: đã triển khai")
