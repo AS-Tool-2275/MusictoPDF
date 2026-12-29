@@ -197,14 +197,14 @@ class MusicXMLCodecTests(unittest.TestCase):
         self.assertEqual(restored.slurs[0].start_event_id, "m1-e1")
 
     def test_unsupported_multiple_parts_and_grace_notes_fail_closed(self):
-        multi = """<score-partwise><part-list>
+        multi = """<score-partwise version="4.0"><part-list>
           <score-part id="P1"><part-name>A</part-name></score-part>
           <score-part id="P2"><part-name>B</part-name></score-part>
           </part-list><part id="P1"><measure number="1"/></part>
           <part id="P2"><measure number="1"/></part></score-partwise>"""
         with self.assertRaises(UnsupportedMusicXMLFeature):
             import_musicxml(multi)
-        grace = """<score-partwise><part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
+        grace = """<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
           <part id="P1"><measure number="1"><note><grace/><pitch><step>C</step><octave>4</octave></pitch></note></measure></part></score-partwise>"""
         with self.assertRaises(UnsupportedMusicXMLFeature):
             import_musicxml(grace)
