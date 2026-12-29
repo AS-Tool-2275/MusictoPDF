@@ -168,7 +168,9 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
     if note.get("attack") is not None or note.get("release") is not None:
         raise UnsupportedMusicXMLFeature("Performance attack/release offsets are not yet modeled")
     chord_tone = _child(note, "chord") is not None
-    is_rest = _child(note, "rest") is not None
+    raw_rest = _child(note, "rest")
+    is_rest = raw_rest is not None
+    measure_rest = is_rest and raw_rest.get("measure", "no") == "yes"
     if _child(note, "unpitched") is not None:
         raise UnsupportedMusicXMLFeature("Unpitched percussion is not yet modeled")
     duration_text = _text(note, "duration")
@@ -250,6 +252,7 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
         notated_type=note_type,
         dots=dots,
         chord_tone=chord_tone,
+        measure_rest=measure_rest,
     ), cursor if chord_tone else cursor + duration
 
 
@@ -397,6 +400,12 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                     else:
                         raise UnsupportedMusicXMLFeature(f"Unsupported beam state: {state}")
                 time_mod = _child(child, "time-modification")
+                if time_mod is not None:
+                    extra_time_mod = {_tag(item) for item in time_mod} - {"actual-notes", "normal-notes"}
+                    if extra_time_mod:
+                        raise UnsupportedMusicXMLFeature(
+                            "Unsupported tuplet display metadata: " + ", ".join(sorted(extra_time_mod))
+                        )
                 tuplet_notations = _child(child, "notations")
                 tuplet_marks = [] if tuplet_notations is None else _children(tuplet_notations, "tuplet")
                 if len(tuplet_marks) > 1:
@@ -507,9 +516,9 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                     repeat_times = times
                 endings.extend(marks)
             elif tag in {"print", "sound", "direction", "figured-bass"}:
-                if tag == "direction":
-                    # Tempo/dynamics and other expressive marks are not yet modeled.
-                    raise UnsupportedMusicXMLFeature("Directions, dynamics and tempo marks are not yet modeled")
+                if tag == "direction" or tag == "figured-bass" or tag == "sound":
+                    # Tempo/dynamics, figured bass and playback controls are not yet modeled.
+                    raise UnsupportedMusicXMLFeature(f"<{tag}> semantics are not yet modeled")
             elif tag in {"attributes", "note"}:
                 pass
             else:
@@ -706,7 +715,8 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                 if event.chord_tone:
                     ET.SubElement(note, "chord")
                 if event.is_rest:
-                    ET.SubElement(note, "rest")
+                    rest_attrs = {"measure": "yes"} if event.measure_rest else {}
+                    ET.SubElement(note, "rest", rest_attrs)
                 else:
                     pitch = ET.SubElement(note, "pitch")
                     ET.SubElement(pitch, "step").text = event.pitch.step
