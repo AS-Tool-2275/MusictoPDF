@@ -206,6 +206,31 @@ class NativeDomainModelTests(unittest.TestCase):
         self.assertEqual(hook.states, ("forward hook",))
 
 
+    def test_lyric_span_requires_one_voice_lane_and_musical_order(self):
+        from scoreflow.domain.models import LyricSpan
+        from scoreflow.domain.validation import validate_score
+        first = NoteEvent("n1", Duration(1), Pitch("C", 4), voice="1", onset=0)
+        second = NoteEvent("n2", Duration(1), Pitch("D", 4), voice="2", onset=1)
+        score = ScoreDocument(
+            "Two voices",
+            measures=(Measure("m1", "1", (first, second)),),
+            lyric_spans=(LyricSpan("ly1", "la", 1, ("n1", "n2")),),
+        )
+        report = validate_score(score)
+        self.assertEqual(report.status, "REVIEW")
+        self.assertIn("LYRIC_SPAN_CROSSES_VOICES", {issue.code for issue in report.issues})
+
+    def test_slur_order_uses_onset_not_xml_event_array_position(self):
+        from scoreflow.domain.validation import validate_score
+        start = NoteEvent("start", Duration(1), Pitch("C", 4), onset=Fraction(1, 2))
+        end = NoteEvent("end", Duration(1), Pitch("D", 4), onset=Fraction(1, 1))
+        score = ScoreDocument(
+            "Slur order",
+            measures=(Measure("m1", "1", (end, start)),),
+            slurs=(Slur("s1", "start", "end"),),
+        )
+        self.assertEqual(validate_score(score).status, "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()
