@@ -37,6 +37,7 @@ class ScoreLayoutConfig:
     measures_per_system: int = 2
     system_gap_px: float = 54.0
     note_edge_inset_px: float = 46.0
+    first_measure_inset_px: float = 270.0
     lyric_row_gap_px: float = 42.0
     lyric_first_baseline_gap_px: float = 38.0
     lyric: TextFirstLayoutConfig = TextFirstLayoutConfig()
@@ -246,6 +247,18 @@ def layout_score(
     if not staff_numbers:
         raise ScoreLayoutError("Score has no staff data")
 
+    effective_meter: dict[str, object | None] = {}
+    effective_key: dict[str, object | None] = {}
+    current_meter = None
+    current_key = None
+    for source_measure in score.measures:
+        if source_measure.time_signature is not None:
+            current_meter = source_measure.time_signature
+        if source_measure.key_signature is not None:
+            current_key = source_measure.key_signature
+        effective_meter[source_measure.measure_id] = current_meter
+        effective_key[source_measure.measure_id] = current_key
+
     groups_data = []
     for system_index, measure_ids in enumerate(groups, start=1):
         system_id = next(
@@ -316,7 +329,8 @@ def layout_score(
 
         for measure_id in measure_ids:
             measure = measure_by_id[measure_id]
-            length = measure.time_signature.quarter_units if measure.time_signature else Fraction(0)
+            inherited_time = effective_meter[measure_id]
+            length = inherited_time.quarter_units if inherited_time else Fraction(0)
             event_end = max(
                 (event.onset + event.duration.quarter_units for event in measure.events),
                 default=Fraction(0),
@@ -329,13 +343,14 @@ def layout_score(
                 x=current_x,
                 width=measure_width,
                 top_y=local_top,
-                time_signature=measure.time_signature,
-                key_signature=measure.key_signature,
+                time_signature=effective_meter[measure_id],
+                key_signature=effective_key[measure_id],
             ))
-            usable = measure_width - cfg.note_edge_inset_px * 2
+            left_inset = cfg.first_measure_inset_px if measure_id == measure_ids[0] else cfg.note_edge_inset_px
+            usable = measure_width - left_inset - cfg.note_edge_inset_px
             for event in measure.events:
                 relative = float(event.onset / length)
-                x = current_x + cfg.note_edge_inset_px + min(1.0, max(0.0, relative)) * usable
+                x = current_x + left_inset + min(1.0, max(0.0, relative)) * usable
                 reference_y = staff_tops[event.staff] + cfg.staff_space_px * 8
                 if event.is_rest:
                     y = reference_y - cfg.staff_space_px * 2
