@@ -1,14 +1,25 @@
+import json
 import unittest
 from fractions import Fraction
 
 from scoreflow.domain.models import (
+    Accidental,
+    BarlineStyle,
+    BeamGroup,
+    ChordSymbol,
+    Clef,
+    ClefSign,
     Duration,
+    KeySignature,
     LyricSyllable,
     Measure,
     NoteEvent,
     Pitch,
     ScoreDocument,
+    Slur,
     StaffSystem,
+    TimeSignature,
+    TupletGroup,
     VerseTextLine,
 )
 
@@ -25,11 +36,11 @@ class NativeDomainModelTests(unittest.TestCase):
             NoteEvent("n1", Duration(Fraction(1, 1)))
         rest = NoteEvent("r1", Duration(Fraction(1, 1)), is_rest=True)
         self.assertTrue(rest.is_rest)
+        with self.assertRaises(ValueError):
+            NoteEvent("r2", Duration(Fraction(1, 1)), is_rest=True, accidental=Accidental.SHARP)
 
     def test_lyric_verse_and_melisma_are_representable(self):
-        lyric = LyricSyllable(
-            "thương", verse_number=2, syllabic="single", extender="start"
-        )
+        lyric = LyricSyllable("thương", verse_number=2, syllabic="single", extender="start")
         self.assertEqual(lyric.verse_number, 2)
         self.assertEqual(lyric.extender, "start")
 
@@ -43,6 +54,66 @@ class NativeDomainModelTests(unittest.TestCase):
         line = VerseTextLine(verse_number=1, system_id="s1", text="Lời ca", source_order=0)
         self.assertEqual(system.measure_ids, ("m1",))
         self.assertEqual(line.system_id, system.system_id)
+
+    def test_time_signature_keeps_exact_measure_length(self):
+        self.assertEqual(TimeSignature(6, 8).quarter_units, Fraction(3, 1))
+        with self.assertRaises(ValueError):
+            TimeSignature(4, 3)
+
+    def test_key_signature_and_clef_are_explicit(self):
+        self.assertEqual(KeySignature(-3, "minor").fifths, -3)
+        self.assertEqual(Clef(ClefSign.G, 2).sign, ClefSign.G)
+        with self.assertRaises(ValueError):
+            KeySignature(8)
+
+    def test_beam_tuplet_slur_and_chord_relationships_are_validated(self):
+        events = (
+            NoteEvent("n1", Duration(Fraction(1, 2)), Pitch("C", 4)),
+            NoteEvent("n2", Duration(Fraction(1, 2)), Pitch("D", 4)),
+            NoteEvent("n3", Duration(Fraction(1, 2)), Pitch("E", 4)),
+        )
+        measure = Measure(
+            "m1", "1", events,
+            left_barline=BarlineStyle.NONE,
+            beams=(BeamGroup("b1", ("n1", "n2")),),
+            tuplets=(TupletGroup("t1", ("n1", "n2", "n3"), 3, 2),),
+            slurs=(Slur("s1", "n1", "n3"),),
+            chords=(ChordSymbol("c1", "C", "n1"),),
+        )
+        self.assertEqual(measure.beams[0].event_ids, ("n1", "n2"))
+        with self.assertRaises(ValueError):
+            Measure("m2", "2", events, beams=(BeamGroup("b2", ("n1", "missing")),))
+
+    def test_score_rejects_dangling_system_and_lyric_references(self):
+        measure = Measure("m1", "1", ())
+        with self.assertRaises(ValueError):
+            ScoreDocument("Test", measures=(measure,),
+                          systems=(StaffSystem("s1", ("missing",), 1, 0),))
+        with self.assertRaises(ValueError):
+            ScoreDocument("Test", measures=(measure,),
+                          systems=(StaffSystem("s1", ("m1",), 1, 0),),
+                          verse_lines=(VerseTextLine(1, "missing", "Lời", 0),))
+
+    def test_score_metadata_is_immutable_and_serializable(self):
+        metadata = {"source": "scan"}
+        score = ScoreDocument(
+            "Thử nghiệm", measures=(Measure("m1", "1", ()),),
+            systems=(StaffSystem("s1", ("m1",), 1, 0),),
+            metadata=metadata, source_sha256="a" * 64,
+            clefs={1: Clef(ClefSign.G, 2)},
+        )
+        metadata["source"] = "mutated"
+        self.assertEqual(score.metadata["source"], "scan")
+        with self.assertRaises(TypeError):
+            score.metadata["source"] = "changed"
+        encoded = json.dumps(score.to_dict(), ensure_ascii=False, sort_keys=True)
+        decoded = json.loads(encoded)
+        self.assertEqual(decoded["source_sha256"], "a" * 64)
+        self.assertEqual(decoded["clefs"]["1"]["sign"], "G")
+
+    def test_score_rejects_invalid_source_hash(self):
+        with self.assertRaises(ValueError):
+            ScoreDocument("Test", source_sha256="not-a-hash")
 
 
 if __name__ == "__main__":
