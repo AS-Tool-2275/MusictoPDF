@@ -1,4 +1,7 @@
 import unittest
+from io import BytesIO
+
+from PIL import Image
 
 from scoreflow.engraving.flags import FlagDirection, FlagRenderer, FlagSpec
 
@@ -33,8 +36,14 @@ class BundledBravuraTests(unittest.TestCase):
             self.assertEqual(FlagSpec(count, FlagDirection.DOWN).glyph_name, f"flag{suffix}Down")
 
     def test_flag_renderer_renders_all_eight_examples(self):
-        image = FlagRenderer().render_sheet(staff_space=21, dpi_scale=1.0)
+        renderer = FlagRenderer()
+        image = renderer.render_sheet(staff_space=21, dpi_scale=1.0)
         self.assertEqual(image.size, (900, 520))
+        png = renderer.render_png(staff_space=21, dpi_scale=1.0)
+        self.assertTrue(png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        decoded = Image.open(BytesIO(png)).convert("RGB")
+        self.assertEqual(decoded.size, (900, 520))
+        self.assertGreater(len(decoded.getcolors(maxcolors=1_000_000) or []), 2)
 
 
 if __name__ == "__main__":
