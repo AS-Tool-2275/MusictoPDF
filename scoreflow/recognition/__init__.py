@@ -1,6 +1,7 @@
 """Independent text and music recognition artifact contracts and adapters."""
 
 from .contracts import (
+    MusicMeasureCandidate,
     MusicRecognitionArtifact,
     NoteCandidate,
     RecognitionBundle,
@@ -25,11 +26,26 @@ from .evaluation import (
 )
 from .preview import render_text_overlay
 from .review import TextReviewDecision, apply_text_reviews
+from .music_agent import (
+    MusicMeasureObservation,
+    MusicPageObservations,
+    MusicRecognitionAgent,
+    MusicRecognitionAgentConfig,
+    MusicRecognitionEngine,
+    MusicSymbolObservation,
+)
 
 __all__ = [
     "AgentRunResult",
     "AgentStatus",
     "MusicRecognitionArtifact",
+    "MusicMeasureCandidate",
+    "MusicMeasureObservation",
+    "MusicPageObservations",
+    "MusicRecognitionAgent",
+    "MusicRecognitionAgentConfig",
+    "MusicRecognitionEngine",
+    "MusicSymbolObservation",
     "NoteCandidate",
     "PaddleTextOCRConfig",
     "PaddleTextRecognitionEngine",
