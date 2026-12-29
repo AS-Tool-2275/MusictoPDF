@@ -1,7 +1,7 @@
 # Nghiệm thu Giai đoạn 3 — Text Recognition Agent
 
 **Branch:** `feature/text-recognition-agent-v1`  
-**PR:** sẽ được mở sau khi CI trên HEAD cuối cùng hoàn tất.  
+**PR:** [#36 — Build Vietnamese Text Recognition Agent v1](https://github.com/AS-Tool-2275/MusictoPDF/pull/36).  
 **Phạm vi:** nhận dạng văn bản độc lập với OMR, giữ bằng chứng nguồn và đề xuất vai trò ngữ nghĩa cho người kiểm duyệt.
 
 ## 1. Pipeline được triển khai
@@ -35,7 +35,7 @@ Agent chỉ đọc `SourceAnalysis`, xuất `TextRecognitionArtifact` độc l�
 - Tắt document orientation, unwarping và textline orientation để giữ hệ tọa độ trùng với raster nguồn.
 - Dùng `predict()`; giữ text, OCR confidence và polygon.
 - Dependency runtime tách riêng khỏi `requirements.txt`; cài CPU bằng `python -m pip install -r requirements-recognition.txt`.
-- OCR runtime và model weights không được kéo vào CI cốt lõi. CI dùng fake pipeline có output xác định.
+- OCR runtime và model weights không được kéo vào CI cốt lõi. CI dùng fake pipeline có output xác định; live inference phải được đo riêng trên corpus thật.
 
 ## 3. Contract và traceability
 
