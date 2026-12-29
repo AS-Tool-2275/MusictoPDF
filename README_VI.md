@@ -35,6 +35,8 @@ Phase 3 — PR #36 (feature/text-recognition-agent-v1):
   Streamlit review table and JSON evidence export.
 - Human-reference evaluator for region detection, exact text and semantic-role
   accuracy.
+- Explicit human confirm/reject/reopen-review workflow with reviewer ID and
+  review note preserved in the immutable text artifact.
 
 Still not accepted:
 - Live PaddleOCR inference and measured performance on a representative,
@@ -87,8 +89,9 @@ confidence, source SHA-256 and page-raster SHA-256. The unified classifier then
 suggests TITLE, COMPOSER, LYRIC, VERSE_MARKER, CHORD or CREDIT from explicit
 labels and conservative page/staff geometry. OCR confidence and role
 confidence are separate. Every suggestion remains REVIEW; the agent never
-autocorrects Vietnamese spelling or confirms a role. Install the optional CPU
-runtime with `python -m pip install -r requirements-recognition.txt`.
+autocorrects Vietnamese spelling or confirms a role. A separate human review
+step records CONFIRMED, REJECTED or reopened REVIEW decisions together with
+reviewer ID and optional note. Install the optional CPU runtime with `python -m pip install -r requirements-recognition.txt`.
 Actual model inference and accuracy on a human-labelled choir-score corpus
 must still be measured; CI uses injected OCR results and does not claim a
 98–100% recognition score.
