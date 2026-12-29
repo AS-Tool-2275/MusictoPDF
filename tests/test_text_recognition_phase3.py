@@ -270,6 +270,23 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
                 reviewer_id="",
             )
 
+    def test_human_review_can_reopen_a_confirmed_span_as_review(self):
+        source = make_source()
+        span = make_span(
+            source, "confirmed", "Lời ca", 100, 260, 80, 20,
+            role=TextRole.LYRIC, status=RecognitionStatus.CONFIRMED,
+        )
+        artifact = TextRecognitionArtifact(source.source_sha256, "agent", (span,))
+        reopened = apply_text_reviews(
+            artifact,
+            (TextReviewDecision("confirmed", TextRole.UNKNOWN, RecognitionStatus.REVIEW,
+                                "Cần đối chiếu lại."),),
+            reviewer_id="reviewer-02",
+        )
+        self.assertEqual(reopened.spans[0].status, RecognitionStatus.REVIEW)
+        self.assertEqual(reopened.spans[0].review_note, "Cần đối chiếu lại.")
+        self.assertEqual(reopened.spans[0].reviewed_by, "reviewer-02")
+
     def test_human_review_rejects_unknown_or_duplicate_span_decisions(self):
         source = make_source()
         span = make_span(source, "candidate", "text", 100, 260, 60, 20)
