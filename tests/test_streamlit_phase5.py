@@ -1,0 +1,81 @@
+"""Headless Streamlit acceptance for the MusicXML-to-vector-PDF workflow."""
+from __future__ import annotations
+
+from pathlib import Path
+import unittest
+
+from streamlit.testing.v1 import AppTest
+
+
+MUSICXML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <work><work-title>Phase 5 Streamlit smoke test</work-title></work>
+  <part-list>
+    <score-part id="P1"><part-name>Voice</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><fifths>0</fifths><mode>major</mode></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef>
+      </attributes>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>1</duration><voice>1</voice><staff>1</staff><type>quarter</type>
+        <lyric number="1"><syllabic>single</syllabic><text>Lạy</text></lyric>
+      </note>
+      <note>
+        <pitch><step>D</step><octave>4</octave></pitch>
+        <duration>1</duration><voice>1</voice><staff>1</staff><type>quarter</type>
+        <lyric number="1"><syllabic>single</syllabic><text>Chúa</text></lyric>
+      </note>
+      <note>
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>1</duration><voice>1</voice><staff>1</staff><type>quarter</type>
+        <lyric number="1"><syllabic>single</syllabic><text>xin</text></lyric>
+      </note>
+      <note>
+        <pitch><step>F</step><octave>4</octave></pitch>
+        <duration>1</duration><voice>1</voice><staff>1</staff><type>quarter</type>
+        <lyric number="1"><syllabic>single</syllabic><text>nghe</text></lyric>
+      </note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+class StreamlitPhase5WorkflowTests(unittest.TestCase):
+    def test_musicxml_upload_review_gate_and_vector_pdf_download_flow(self):
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        at = AppTest.from_file(str(app_path), default_timeout=60).run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+
+        uploader = at.get_by_key("canonical_musicxml_upload")
+        uploader.set_value((
+            "phase5_smoke.musicxml",
+            MUSICXML,
+            "application/vnd.recordare.musicxml+xml",
+        ))
+        at.run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+
+        at.get_by_key("load_canonical_musicxml").click().run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+        score = at.session_state.get("canonical_score")
+        self.assertIsNotNone(score)
+        self.assertEqual(score.title, "Phase 5 Streamlit smoke test")
+
+        at.get_by_key("render_canonical_score").click().run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+        artifact = at.session_state.get("canonical_score_render")
+        self.assertIsNotNone(artifact)
+        self.assertTrue(artifact.pdf_bytes.startswith(b"%PDF-"))
+        self.assertTrue(artifact.report["release_ready"])
+        self.assertEqual(artifact.report["page_ratio"], "16:9")
+
+
+if __name__ == "__main__":
+    unittest.main()
