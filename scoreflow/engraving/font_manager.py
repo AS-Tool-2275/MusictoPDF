@@ -24,7 +24,9 @@ def load_default_font_bytes() -> bytes:
     if not _FONT_B64.is_file():
         raise FontAssetError(f"Bundled Bravura font asset is missing: {_FONT_B64}")
     try:
-        encoded = "".join(_FONT_B64.read_text(encoding="ascii").split())\n        raw = base64.b64decode(encoded, validate=True)
+        # The base64 file may be wrapped across lines in the repository.
+        encoded = "".join(_FONT_B64.read_text(encoding="ascii").split())
+        raw = base64.b64decode(encoded, validate=True)
         ImageFont.truetype(BytesIO(raw), 32)
     except (OSError, ValueError) as exc:
         raise FontAssetError("Bundled Bravura font is invalid or unreadable.") from exc
