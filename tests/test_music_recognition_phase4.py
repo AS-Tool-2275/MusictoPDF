@@ -19,6 +19,7 @@ from scoreflow.recognition.music_agent import (
     MusicRecognitionAgentConfig,
     MusicReviewDecision,
     apply_music_reviews,
+    evaluate_music_recognition,
     MusicSymbolObservation,
 )
 from scoreflow.source import analyze_source
@@ -162,6 +163,53 @@ class MusicRecognitionAgentTests(unittest.TestCase):
         self.assertEqual(reopened.candidates[0].status, RecognitionStatus.REVIEW)
         self.assertEqual(reopened.candidates[0].pitch, Pitch("E", 4))
         self.assertEqual(reopened.candidates[0].engine_pitch, Pitch("E", 4))
+
+    def test_music_evaluator_scores_detection_pitch_duration_and_rejects_unverified_reference(self):
+        source = make_source()
+        bbox = NormalizedBoundingBox(.1, .2, .05, .05)
+        ref_observation = MusicSymbolObservation(
+            0, bbox, .99, 1, 0, pitch=Pitch("C", 4),
+            duration=Duration(Fraction(1, 1)),
+        )
+        predicted_observation = MusicSymbolObservation(
+            0, bbox, .8, 1, 0, pitch=Pitch("D", 4),
+            duration=Duration(Fraction(1, 2)),
+        )
+        raw_reference = MusicRecognitionAgent(FakeMusicEngine(symbols=(ref_observation,))).recognize(source)
+        reference = apply_music_reviews(raw_reference, (
+            MusicReviewDecision(
+                "p1-event-1", RecognitionStatus.CONFIRMED, "expert",
+                pitch=Pitch("C", 4), duration=Duration(Fraction(1, 1)),
+            ),
+        ))
+        predicted = MusicRecognitionAgent(FakeMusicEngine(symbols=(predicted_observation,))).recognize(source)
+        metrics = evaluate_music_recognition(reference, predicted)
+        self.assertEqual(metrics.true_positive, 1)
+        self.assertEqual(metrics.false_positive, 0)
+        self.assertEqual(metrics.false_negative, 0)
+        self.assertEqual(metrics.precision, 1.0)
+        self.assertEqual(metrics.recall, 1.0)
+        self.assertEqual(metrics.pitch_accuracy, 0.0)
+        self.assertEqual(metrics.duration_accuracy, 0.0)
+        with self.assertRaisesRegex(ValueError, "human-confirmed"):
+            evaluate_music_recognition(raw_reference, predicted)
+
+    def test_music_evaluator_requires_same_source_and_valid_iou(self):
+        source = make_source()
+        bbox = NormalizedBoundingBox(.1, .2, .05, .05)
+        obs = MusicSymbolObservation(0, bbox, .9, 1, 0, pitch=Pitch("C", 4))
+        artifact = MusicRecognitionAgent(FakeMusicEngine(symbols=(obs,))).recognize(source)
+        confirmed = apply_music_reviews(artifact, (
+            MusicReviewDecision("p1-event-1", RecognitionStatus.CONFIRMED, "expert",
+                                pitch=Pitch("C", 4), duration=Duration(Fraction(1, 1))),
+        ))
+        with self.assertRaisesRegex(ValueError, "same source"):
+            evaluate_music_recognition(
+                confirmed,
+                type(artifact)("c" * 64, "other", ()),
+            )
+        with self.assertRaisesRegex(ValueError, "iou_threshold"):
+            evaluate_music_recognition(confirmed, artifact, iou_threshold=0)
 
     def test_agent_rejects_page_hash_mismatch(self):
         source = make_source()
