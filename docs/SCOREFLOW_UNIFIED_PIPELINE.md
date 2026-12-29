@@ -37,7 +37,7 @@ source-linked artifacts.
 - A production OMR inference engine has not been selected.
 - No candidate may silently invent missing notes, rests, pitch, or duration.
 
-The agents never mutate each other's artifacts. Their outputs can be joined
+The first review-only text classifier uses staff-relative geometry to suggest lyric/chord roles; it never confirms these roles automatically. Title, composer, and section-label classification remain open. The agents never mutate each other's artifacts. Their outputs can be joined
 only when both refer to the same source hash.
 
 ### 3. Semantic reconciliation

@@ -10,6 +10,7 @@ from .contracts import (
     TextSpan,
 )
 from .paddle_text import PaddleTextOCRConfig, PaddleTextRecognitionEngine
+from .text_semantics import classify_text_artifact
 
 __all__ = [
     "MusicRecognitionArtifact",
@@ -21,4 +22,5 @@ __all__ = [
     "TextRecognitionArtifact",
     "TextRole",
     "TextSpan",
+    "classify_text_artifact",
 ]

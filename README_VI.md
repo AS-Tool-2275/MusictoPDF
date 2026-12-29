@@ -17,7 +17,7 @@ used as a renderer, dependency, or fallback.
 
 The first layout engine is in `scoreflow/layout/text_first.py`.
 
-- Receives recognized lyric tokens grouped by verse and source system.
+- Receives recognized lyric tokens grouped by verse and source system. A conservative staff-lane classifier can suggest LYRIC/CHORD roles but leaves them REVIEW.
 - Processes all system lines for one verse in reading order before note placement.
 - Measures text using the actual font file and glyph metrics.
 - Keeps lyric text at 31 px and applies a consistent inter-token gap.
