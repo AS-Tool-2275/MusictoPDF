@@ -29,6 +29,7 @@ from .review import TextReviewDecision, apply_text_reviews
 from .music_review import MusicReviewDecision, apply_music_reviews
 from .music_evaluation import MusicRecognitionEvaluation, evaluate_music_recognition
 from .json_music_engine import JSONMusicRecognitionEngine, MusicEnginePayloadError
+from .homr_engine import HomrConfig, HomrExecutionError, HomrMusicRecognitionEngine
 from .music_agent import (
     MusicMeasureObservation,
     MusicPageObservations,
@@ -49,6 +50,9 @@ __all__ = [
     "MusicReviewDecision",
     "MusicRecognitionEvaluation",
     "JSONMusicRecognitionEngine",
+    "HomrConfig",
+    "HomrExecutionError",
+    "HomrMusicRecognitionEngine",
     "MusicEnginePayloadError",
     "MusicRecognitionAgentConfig",
     "MusicRecognitionEngine",

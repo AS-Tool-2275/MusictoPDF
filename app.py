@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import os
 from fractions import Fraction
 import json
 import re
@@ -19,6 +20,9 @@ from scoreflow.recognition import (
     apply_text_reviews,
     render_text_overlay,
     JSONMusicRecognitionEngine,
+    HomrConfig,
+    HomrExecutionError,
+    HomrMusicRecognitionEngine,
     MusicEnginePayloadError,
     MusicRecognitionAgent,
     MusicReviewDecision,
@@ -263,6 +267,26 @@ if analysis is not None:
             st.error(f"OMR JSON không hợp lệ: {exc}")
         except (ValueError, TypeError, OSError) as exc:
             st.error(f"Music Recognition Agent không thể hoàn tất: {exc}")
+
+    st.caption(
+        "Hoặc chạy HOMR CLI trong môi trường Python độc lập. "
+        "ScoreFlow chỉ gọi executable bên ngoài; không cài HOMR vào core runtime."
+    )
+    if st.button("Chạy HOMR OMR (môi trường độc lập)", key="run_homr_backend"):
+        try:
+            executable = os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "homr")
+            homr_engine = HomrMusicRecognitionEngine(HomrConfig(executable=executable))
+            with st.spinner("HOMR đang nhận diện từng trang; có thể mất vài phút..."):
+                homr_artifact = MusicRecognitionAgent(homr_engine).recognize(analysis)
+            st.session_state["music_recognition_artifact"] = homr_artifact
+            st.success(
+                f"HOMR hoàn tất: {len(homr_artifact.candidates)} ứng viên nốt/rest. "
+                "Tất cả vẫn ở REVIEW."
+            )
+        except HomrExecutionError as exc:
+            st.error(f"HOMR chưa chạy được: {exc}")
+        except (ValueError, TypeError, OSError) as exc:
+            st.error(f"Music Recognition Agent không thể hoàn tất với HOMR: {exc}")
 
     music_artifact = st.session_state.get("music_recognition_artifact")
     if music_artifact is not None:
