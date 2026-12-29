@@ -25,7 +25,7 @@ from scoreflow.recognition.music_agent import (
 from scoreflow.source.models import PageAnalysis
 
 
-_IMG_POS = re.compile(r"imgpos:\\s*(-?\\d+)\\s*,\\s*(-?\\d+)")
+_IMG_POS = re.compile(r"imgpos:\s*(-?\d+)\s*,\s*(-?\d+)")
 _ACCIDENTALS = {
     "sharp": Accidental.SHARP,
     "flat": Accidental.FLAT,
