@@ -50,7 +50,11 @@ def validate_font_assets() -> dict[str, Any]:
     """Load and cross-check the bundled font and metadata before rendering."""
     load_default_font_bytes()
     metadata = load_default_metadata()
-    required = ("flag8thUp", "flag8thDown", "flag16thUp", "flag16thDown")
+    required = tuple(
+        f"flag{suffix}{direction}"
+        for suffix in ("8th", "16th", "32nd", "64th")
+        for direction in ("Up", "Down")
+    )
     missing = [name for name in required if name not in metadata["glyphsWithAnchors"]]
     if missing:
         raise FontAssetError("Bravura metadata is missing required flag anchors: " + ", ".join(missing))
