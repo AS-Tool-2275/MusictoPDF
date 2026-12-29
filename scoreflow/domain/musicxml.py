@@ -302,8 +302,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
         events: list[NoteEvent] = []
         beams_open: dict[tuple[str, int, int], dict] = {}
         beams: list[BeamGroup] = []
-        tuplets_by_voice: dict[tuple[str, int, int, int], list[str]] = defaultdict(list)
-        tuplets_ratio: dict[tuple[str, int, int, int], tuple[int, int]] = {}
+        tuplet_groups: list[TupletGroup] = []
+        tuplets_open: dict[tuple[str, int, int], dict] = {}
         slur_markers: list[tuple[NoteEvent, ET.Element]] = []
         pending_chords: list[str] = []
         chords: list[ChordSymbol] = []
@@ -380,15 +380,47 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                     else:
                         raise UnsupportedMusicXMLFeature(f"Unsupported beam state: {state}")
                 time_mod = _child(child, "time-modification")
+                tuplet_notations = _child(child, "notations")
+                tuplet_marks = [] if tuplet_notations is None else _children(tuplet_notations, "tuplet")
+                if len(tuplet_marks) > 1:
+                    raise UnsupportedMusicXMLFeature("Nested tuplets on one note are not yet modeled")
                 if time_mod is not None:
                     actual = int(_required_text(time_mod, "actual-notes", "time modification"))
                     normal = int(_required_text(time_mod, "normal-notes", "time modification"))
-                    tuplet_markers = _child(child, "notations")
-                    marks = [] if tuplet_markers is None else _children(tuplet_markers, "tuplet")
-                    group_number = int(marks[0].get("number", "1")) if marks else 1
-                    key = (event.voice, event.staff, group_number, actual * 10000 + normal)
-                    tuplets_by_voice[key].append(event.event_id)
-                    tuplets_ratio[key] = (actual, normal)
+                    if actual < 1 or normal < 1:
+                        raise MusicXMLCodecError("Tuplet ratios must be positive")
+                    marker = tuplet_marks[0] if tuplet_marks else None
+                    group_number = int(marker.get("number", "1")) if marker is not None else 1
+                    key = (event.voice, event.staff, group_number)
+                    marker_type = None if marker is None else marker.get("type")
+                    if marker_type == "start":
+                        if key in tuplets_open:
+                            raise MusicXMLCodecError("Tuplet start encountered before previous group ended")
+                        tuplets_open[key] = {
+                            "ids": [], "actual": actual, "normal": normal, "number": group_number,
+                            "explicit": True,
+                        }
+                    elif marker_type not in {None, "stop"}:
+                        raise UnsupportedMusicXMLFeature(f"Unsupported tuplet marker: {marker_type}")
+                    if key not in tuplets_open:
+                        tuplets_open[key] = {
+                            "ids": [], "actual": actual, "normal": normal, "number": group_number,
+                            "explicit": False,
+                        }
+                    record = tuplets_open[key]
+                    if (record["actual"], record["normal"]) != (actual, normal):
+                        raise MusicXMLCodecError("Tuplet ratio changed before group ended")
+                    record["ids"].append(event.event_id)
+                    if marker_type == "stop":
+                        record = tuplets_open.pop(key)
+                        if len(record["ids"]) < 2:
+                            raise MusicXMLCodecError("A tuplet group must contain at least two notes")
+                        tuplet_groups.append(TupletGroup(
+                            f"{measure_id}-tuplet{len(tuplet_groups)+1}", tuple(record["ids"]),
+                            record["actual"], record["normal"], record["number"]
+                        ))
+                elif tuplet_marks:
+                    raise MusicXMLCodecError("Tuplet notation marker has no time-modification")
                 notations = _child(child, "notations")
                 if notations is not None:
                     for slur in _children(notations, "slur"):
@@ -487,20 +519,22 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
             elif kind != "continue":
                 raise MusicXMLCodecError(f"Invalid slur type: {kind}")
 
-        # Convert time-modification runs to explicit groups. MusicXML's visual
-        # tuplet markers can be sparse; the ratio and note membership are kept.
-        tuplets = []
-        for key, ids in tuplet_groups_for_measure(tuplets_by_voice).items():
-            actual, normal = tuplets_ratio[key]
-            if len(ids) >= 2:
-                tuplets.append(TupletGroup(
-                    f"{measure_id}-tuplet{len(tuplets)+1}", tuple(ids), actual, normal, key[2]
-                ))
+        # Close implicit time-modification runs at the measure boundary. An
+        # explicit start without a stop is malformed and must not be guessed.
+        for key, record in tuplets_open.items():
+            if record["explicit"]:
+                raise MusicXMLCodecError(f"{measure_id}: explicit tuplet start has no stop")
+            if len(record["ids"]) < 2:
+                raise MusicXMLCodecError(f"{measure_id}: isolated time-modification has no tuplet group")
+            tuplet_groups.append(TupletGroup(
+                f"{measure_id}-tuplet{len(tuplet_groups)+1}", tuple(record["ids"]),
+                record["actual"], record["normal"], record["number"]
+            ))
         measures.append(Measure(
             measure_id=measure_id, source_number=number, events=tuple(events),
             implicit=implicit, time_signature=time_signature, key_signature=key_signature,
             left_barline=left_style, right_barline=right_style, beams=tuple(beams),
-            tuplets=tuple(tuplets), chords=tuple(chords), repeat_forward=repeat_forward,
+            tuplets=tuple(tuplet_groups), chords=tuple(chords), repeat_forward=repeat_forward,
             repeat_backward=repeat_backward, repeat_times=repeat_times, endings=tuple(endings),
         ))
         systems.append(StaffSystem(
@@ -529,14 +563,6 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
         source_sha256=source_hash, measures=tuple(measures), systems=(),
         clefs=global_clefs, slurs=tuple(score_slurs), lyric_spans=lyric_spans,
     )
-
-
-def tuplet_groups_for_measure(records: dict) -> dict:
-    """Stable identity helper; currently groups each voice/staff/ratio run."""
-    result = {}
-    for key, ids in records.items():
-        result[key] = ids
-    return result
 
 
 def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
