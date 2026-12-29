@@ -95,11 +95,11 @@ try:
     with flag_col2:
         flag_scale = st.selectbox("Tỷ lệ hiển thị", [1.0, 1.25, 1.5, 2.0], index=0, key="flag_scale")
     flag_renderer = FlagRenderer()
-    flag_preview = flag_renderer.render_sheet(staff_space=flag_staff_space, dpi_scale=flag_scale)
-    st.image(flag_preview, caption="Bravura SMuFL flags — stem hướng lên và hướng xuống", use_container_width=True)
+    flag_png = flag_renderer.render_png(flag_staff_space, flag_scale)
+    st.image(flag_png, caption="Bravura SMuFL flags — stem hướng lên và hướng xuống", output_format="PNG", use_container_width=True)
     st.download_button(
         "Tải ảnh kiểm tra PNG",
-        data=flag_renderer.render_png(flag_staff_space, flag_scale),
+        data=flag_png,
         file_name="scoreflow_flag_lab.png",
         mime="image/png",
     )
