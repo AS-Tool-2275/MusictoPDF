@@ -277,6 +277,34 @@ if analysis is not None:
             "measure_candidate_count": music_summary["measure_candidate_count"],
             "warnings": music_summary["warnings"],
         })
+        if music_artifact.measure_candidates:
+            st.markdown("**Cấu trúc measure / clef / key / meter — tất cả đang REVIEW**")
+            st.dataframe(
+                [
+                    {
+                        "measure_id": item.measure_id,
+                        "measure": item.measure_number,
+                        "staff": item.staff_index,
+                        "confidence": item.confidence,
+                        "clef": (
+                            "" if item.clef is None else
+                            f"{item.clef.sign.value} line {item.clef.line}"
+                        ),
+                        "key": (
+                            "" if item.key_signature is None else
+                            f"{item.key_signature.fifths} fifths · {item.key_signature.mode}"
+                        ),
+                        "meter": (
+                            "" if item.time_signature is None else
+                            f"{item.time_signature.numerator}/{item.time_signature.denominator}"
+                        ),
+                        "page": item.evidence.page_index + 1,
+                    }
+                    for item in music_artifact.measure_candidates
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
         st.markdown("**Kiểm duyệt và hiệu chỉnh OMR**")
         st.caption(
             "Pitch nhập dạng C4, F#4 hoặc Bb3; duration là số quarter-note units dạng phân số "
