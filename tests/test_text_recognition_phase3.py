@@ -216,6 +216,24 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "page-raster hash"):
             evaluate_text_recognition(reference, predicted)
 
+    def test_source_evidence_keeps_an_immutable_normalized_polygon(self):
+        source = make_source()
+        page = source.pages[0]
+        points = [[0.10, 0.10], [0.20, 0.10], [0.20, 0.15], [0.10, 0.15]]
+        evidence = SourceEvidence(
+            source.source_sha256, page.image_sha256, 0,
+            NormalizedBoundingBox(0.10, 0.10, 0.10, 0.05),
+            "human-region", polygon=points,
+        )
+        points[0][0] = 0.99
+        self.assertEqual(evidence.polygon[0], (0.10, 0.10))
+        with self.assertRaisesRegex(ValueError, "coordinate pairs"):
+            SourceEvidence(
+                source.source_sha256, page.image_sha256, 0,
+                NormalizedBoundingBox(0.10, 0.10, 0.10, 0.05),
+                "invalid", polygon=((0.10, 0.10, 0.11), (0.20, 0.10), (0.20, 0.15)),
+            )
+
     def test_artifact_summary_reports_role_and_status_counts(self):
         source = make_source()
         spans = (
