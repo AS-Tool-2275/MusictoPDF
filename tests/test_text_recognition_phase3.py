@@ -90,6 +90,7 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
         self.assertEqual(by_id["marker"].verse_number, 1)
         self.assertEqual(by_id["lyric-a"].role, TextRole.LYRIC)
         self.assertEqual(by_id["lyric-b"].role, TextRole.LYRIC)
+        self.assertEqual(by_id["lyric-a"].verse_number, 1)
         self.assertEqual(by_id["lyric-a"].line_index, by_id["lyric-b"].line_index)
         self.assertEqual(by_id["credit"].role, TextRole.CREDIT)
         self.assertTrue(all(span.status is RecognitionStatus.REVIEW for span in result.spans))
