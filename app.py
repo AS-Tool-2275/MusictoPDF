@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import json
 
 import streamlit as st
 
 from scoreflow.source import SourceAnalysisError, analyze_source
+from scoreflow.recognition import (
+    PaddleTextOCRConfig,
+    PaddleTextRecognitionAgent,
+    TextRecognitionAgentConfig,
+    render_text_overlay,
+)
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
 from scoreflow.engraving.flags import FlagRenderer
 from scoreflow.presentation import PresentationExportError, export_source_preserving_pdf, render_pdf_preview
@@ -18,7 +25,14 @@ st.set_page_config(
 )
 
 st.title("ScoreFlow")
-st.caption("Python-native music score source analysis")
+st.caption("Python-native music score analysis and review-first text recognition")
+
+
+@st.cache_resource(show_spinner=False)
+def get_text_agent(device: str) -> PaddleTextRecognitionAgent:
+    config = TextRecognitionAgentConfig(ocr=PaddleTextOCRConfig(device=device))
+    return PaddleTextRecognitionAgent(config=config)
+
 
 st.info(
     "ScoreFlow giữ nguyên tệp nguồn và phân tích trên bản raster dẫn xuất. "
@@ -37,6 +51,7 @@ if uploaded is not None:
     uploaded_sha256 = sha256(uploaded_bytes).hexdigest()
     if st.session_state.get("selected_source_sha256") != uploaded_sha256:
         st.session_state.pop("source_analysis", None)
+        st.session_state.pop("text_recognition_artifact", None)
         st.session_state["selected_source_sha256"] = uploaded_sha256
 
     st.caption(f"Tệp đã chọn: {uploaded.name}")
@@ -75,6 +90,53 @@ if analysis is not None:
                 "Ứng viên khuông": [item.to_dict() for item in page.staff_groups],
             })
 
+    st.subheader("Nhận diện văn bản tiếng Việt — Text Recognition Agent")
+    st.caption(
+        "OCR lấy văn bản và polygon tọa độ; bộ phân loại chỉ đề xuất vai trò. "
+        "Mọi kết quả vẫn ở trạng thái REVIEW để người dùng xác nhận."
+    )
+    ocr_device = st.selectbox("Thiết bị OCR", ["cpu", "gpu:0"], index=0, key="text_ocr_device")
+    if st.button("Chạy nhận diện văn bản", type="primary", key="run_text_recognition"):
+        try:
+            with st.spinner("Đang chạy PaddleOCR PP-OCRv6 và phân loại ứng viên..."):
+                text_agent = get_text_agent(ocr_device)
+                st.session_state["text_recognition_artifact"] = text_agent.recognize(analysis)
+        except RuntimeError as exc:
+            st.warning(
+                f"{exc} Cài runtime tùy chọn bằng lệnh: "
+                "`python -m pip install -r requirements-recognition.txt`."
+            )
+        except (ValueError, OSError) as exc:
+            st.error(f"Text Recognition Agent không thể hoàn tất: {exc}")
+
+    text_artifact = st.session_state.get("text_recognition_artifact")
+    if text_artifact is not None:
+        st.success(
+            f"Đã nhận diện {len(text_artifact.spans)} vùng chữ. "
+            "Không có kết quả nào tự động được xác nhận."
+        )
+        artifact_summary = text_artifact.to_dict()
+        st.json({
+            "producer_id": artifact_summary["producer_id"],
+            "span_count": artifact_summary["span_count"],
+            "role_counts": artifact_summary["role_counts"],
+            "status_counts": artifact_summary["status_counts"],
+        })
+        st.dataframe(artifact_summary["spans"], use_container_width=True, hide_index=True)
+        for page in analysis.pages:
+            overlay = render_text_overlay(page, text_artifact)
+            st.image(
+                overlay,
+                caption=f"Trang {page.source_page_number} — vùng OCR và gợi ý semantic",
+                use_container_width=True,
+            )
+        st.download_button(
+            "Tải báo cáo Text Recognition JSON",
+            data=json.dumps(text_artifact.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name=uploaded.name.rsplit(".", 1)[0] + "_text_recognition.json",
+            mime="application/json",
+        )
+
     st.subheader("Xuất file kết quả")
     st.info(
         "Bản xuất hiện tại giữ nguyên từng trang nguồn và căn vừa vào khung 16:9. "
@@ -102,8 +164,9 @@ with st.sidebar:
     st.header("ScoreFlow")
     st.write("Kiến trúc: Python-native")
     st.write("Source Analyzer: đã triển khai")
+    st.write("Text Recognition Agent: đã có pipeline review-first")
     st.write("Music recognition: chưa phát hành")
-    st.write("Lyrics recognition: chưa phát hành")
+    st.write("Text OCR/lyrics: candidate only, cần xác nhận")
     st.write("Text-first engraving: chưa phát hành")
     st.write("PDF 16:9 bảo toàn trang nguồn: đã triển khai")
     st.write("Music engraving PDF: chưa phát hành")
