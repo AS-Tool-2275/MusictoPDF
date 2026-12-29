@@ -1,124 +1,119 @@
-# ScoreFlow — Python-native pipeline specification
+# ScoreFlow — Python-native unified pipeline
 
-This document defines the active target pipeline. The previous
-Score Reader / Verovio implementation is retained only on the Git archive branch.
+Status: Python-native foundation, Source Analyzer, independent recognition
+contracts, optional Vietnamese OCR adapter, and the first Text-First layout
+module are implemented. Actual OMR inference, full semantic reconciliation,
+native vector engraving, and end-to-end PDF release remain unimplemented.
 
-## 1. Source Analyzer
+## Governing architecture
 
+Only Python-native components are allowed in the active runtime. Verovio is
+not a renderer, fallback, or runtime dependency. Previous implementation
+artifacts remain on the Git archive branch and are not part of the active app.
+
+### 1. Source Analyzer
 - Accept PDF, PNG, JPEG, and TIFF.
-- Validate file signatures and guard against oversized uploads, excessive
-  page counts, decompression bombs, and password-protected PDFs.
-- Preserve source bytes and record SHA-256.
-- Rasterize PDF pages at a controlled DPI; raster-image input is not resized.
-- Record page order, dimensions, rotation, image hashes, and geometric
-  candidates for staff groups.
-- Do not erase lyrics, chords, title text, or notation from the authoritative
-  source. Derived analysis views must remain traceable to the source page.
-- Staff detection is evidence, not music recognition. It must not infer notes,
-  clefs, meter, key, or barlines.
+- Validate signatures and enforce upload, page/frame, and pixel limits.
+- Preserve original bytes and SHA-256.
+- Rasterize PDF pages at controlled DPI; do not resize raster-image inputs.
+- Record per-page image hashes, geometry, and conservative staff candidates.
+- Staff candidates are geometric evidence only, not recognized music.
 
-## 2. Independent recognition producers
+### 2. Independent recognition agents
 
-The Text Recognition Agent and Music Recognition Agent consume the same
-immutable source-page references independently.
+Both agents consume the same immutable source pages and produce independent,
+source-linked artifacts.
 
-### Shared evidence contract
+**Text Recognition**
+- Vietnamese OCR candidate: optional PaddleOCR 3.8.0 / PP-OCRv6 adapter.
+- Preserve exact recognized strings, confidence, polygons, page identity, and
+  source hashes.
+- Do not autocorrect Vietnamese or guess whether a span is lyric, chord, title,
+  verse marker, or composer. Unclassified output remains UNKNOWN/REVIEW.
 
-Every recognition span/event carries:
-- the original source SHA-256;
-- a zero-based source page index and derived page-image SHA-256;
-- a normalized page-relative bounding box;
-- a stable artifact-local identifier and source order;
-- confidence and an explicit CONFIRMED/REVIEW/REJECTED state.
+**Music Recognition**
+- Contract exists for note/rest candidates, pitch, exact rational duration,
+  staff, voice, confidence, and source evidence.
+- A production OMR inference engine has not been selected.
+- No candidate may silently invent missing notes, rests, pitch, or duration.
 
-A producer cannot attach evidence from another source file. The reconciler may
-combine text and music artifacts only when their source SHA-256 values match.
-An unresolved symbol is REVIEW, not a placeholder value.
+The agents never mutate each other's artifacts. Their outputs can be joined
+only when both refer to the same source hash.
 
-### Text Recognition Agent
+### 3. Semantic reconciliation
 
-- Detect title, composer, lyrics, verse labels, chord symbols, and non-lyric
-  credits in distinct source regions.
-- Preserve original text, source coordinates, page/system/verse scope,
-  confidence, and crop/page provenance.
-- Keep each verse separate; do not merge lines merely because their text looks
-  similar.
-- Do not create lyric syllables from title, copyright, links, or metadata.
+The reconciler will associate text and note candidates using source page,
+system/staff identity, source order, and measured geometry. It must preserve
+unresolved alternatives as REVIEW. Lyric syllabification, chord identity,
+measure interpretation, and note-to-syllable links must not be guessed.
 
-### Music Recognition Agent
+### 4. Text-First Layout — first core module implemented
 
-- Detect staff geometry, clefs, key/time signatures, barlines, noteheads,
-  rests, accidentals, beams, ties, slurs, voices, and staff membership.
-- Emit pitch and duration only when evidence supports them.
-- Preserve source order and exact rational durations.
-- A CONFIRMED pitched event requires pitch and exact duration. A rest requires
-  duration and must not carry pitch.
-- Mark uncertain symbols for review. Never fill an incomplete measure by
-  inserting a note or rest.
+The first layout module is in `scoreflow/layout/text_first.py`.
 
-The agents are independent producers. They must not mutate each other's
-artifacts or write concurrently to a shared MusicXML document.
+For each verse:
+1. Gather the recognized lyric tokens for every source system in reading order.
+2. Keep token identity, source order, syllabic value, and melisma extender.
+3. Measure every token using the actual font file and its glyph metrics.
+4. Place the text left-to-right at a fixed 31 px font size with a consistent
+   inter-token gap.
+5. Check each line against its available width. If it cannot fit, return a
+   layout error/REVIEW. Never shrink, overlap, wrap, or rewrite the lyric
+   silently.
+6. Place the verse separator 20 px below the lowest text extent.
+7. Only authorize note placement after every expected verse has a PASS text
+   layout.
 
-## 3. Semantic reconciliation
+This module does not yet decide lyric syllables from raw OCR phrases, infer
+source system top coordinates, or map tokens to note events. Those are explicit
+inputs from upstream recognition/reconciliation. It is a geometry engine, not
+an OCR classifier.
 
-A reconciler joins text and music artifacts through explicit source geometry
-and confidence-aware mappings. It validates ordering, staff/voice assignment,
-measure boundaries, lyric extenders, and source references.
+### 5. Note placement
 
-Ambiguity is a review state, not permission to guess. Every confirmed musical
-event must retain a stable event identifier and source provenance.
+After the complete text layout for the expected verses is PASS:
+- Place confirmed note/rest events against verified musical anchors.
+- Preserve exact pitch, rational duration, event order, ties, slurs,
+  accidentals, beams, tuplets, repeats, voice/staff assignments, and measure
+  structure.
+- Layout may move graphical objects only. It may not alter musical meaning.
+- Do not add notes/rests to fill incomplete measures.
 
-## 4. Text-First Engraving Algorithm
+### 6. Verse composition and native vector output
 
-The algorithm works at verse scope rather than one staff system at a time:
+Compose the score using the validated text rows and note geometry. Implement a
+Python-native vector renderer for staff lines, clefs, noteheads, stems, beams,
+rests, accidentals, ties/slurs, lyrics, chords, and page/system breaks. The
+renderer is not implemented yet; no PDF is labeled release-ready.
 
-1. Collect the complete lyric text for one verse across every source system.
-2. Establish line breaks, syllable order, punctuation, melisma/extender spans,
-   and verse identity.
-3. Allocate the verse's text rows and horizontal positions across the full
-   sequence of systems before placing any notes for that verse.
-4. Compose subsequent verses using the same global system geometry and
-   independently measured text bounds.
-5. Place the confirmed note/rest events below or around the text rows without
-   changing pitch, duration, event order, ties, slurs, accidentals, or rests.
-6. Place verse separators after the text composition is complete. The current
-   design target is approximately 20 px below the final text line, calibrated
-   to the final output coordinate system and font metrics.
-7. Run collision, clipping, line-wrap, and page-boundary checks.
+Target output: 16:9 widescreen projection, with legible lyrics and collision-
+free spacing.
 
-The algorithm may adjust graphical positions and spacing only. It may not add,
-remove, transpose, shorten, lengthen, or reassign musical events to make a
-layout fit.
+### 7. Independent release gate
 
-## 5. Native engraving and output
+- Confirm source-to-output event-signature equivalence.
+- Verify lyric/chord completeness and evidence mapping.
+- Check text collisions, line overflow, clipping, staff geometry, and page
+  boundaries independently of the renderer.
+- Keep uncertain symbols in REVIEW.
+- Deliver PDF, canonical semantic artifact, layout manifest, and validation
+  report only after all release gates pass.
 
-The native renderer converts the validated semantic/layout model into vector
-graphics. It must explicitly implement glyph metrics, notehead/stem/beam
-geometry, accidentals, ties/slurs, rests, staff lines, lyrics, chords, spacing,
-and page/system breaks. It must not invoke Verovio or silently fall back to
-another engraving engine.
+## Implementation state
 
-The target presentation is 16:9 widescreen for projection. Output remains
-preview-only until independent semantic and visual validation passes.
+| Component | State |
+|---|---|
+| Python-native Streamlit shell | Implemented |
+| Source validation and rasterization | Implemented; CI validated |
+| Staff-group geometry candidates | Implemented; geometry only |
+| Independent text/music artifact contracts | Implemented; CI validated |
+| Optional Vietnamese PaddleOCR adapter | Implemented; fake-pipeline CI; live model accuracy unverified |
+| Production OMR inference | Not selected / not implemented |
+| Semantic classification and reconciliation | Not implemented |
+| Text-first fixed-31px layout core | Implemented; CI validation pending |
+| Lyric-to-note allocation | Not implemented |
+| Note engraving | Not implemented |
+| Python-native vector renderer | Not implemented |
+| End-to-end PDF and musical QA | Not implemented |
 
-## 6. Independent release gate
-
-- Compare the source musical event signature with the post-layout signature.
-- Confirm pitch, duration, rest, tie, slur, accidental, repeat, and measure
-  invariants.
-- Confirm lyrics and chord symbols map to their source regions and verses.
-- Raster-check the rendered PDF independently of the renderer's own report.
-- Check staff/system counts, collisions, clipping, contrast, text size, and
-  page distribution.
-- Mark release-ready only when all required checks pass; otherwise retain a
-  preview and an explicit REVIEW report.
-
-## 7. Current milestone boundaries
-
-Implemented: Python-native app shell, canonical music domain model, source
-validation/rasterization, provenance hashes, conservative staff-group
-candidate detection, and independent recognition artifact contracts.
-
-Not implemented: text recognition, music recognition, semantic reconciliation,
-Text-First Engraving, note composition, native vector renderer, and production
-PDF release gate.
+No previous Verovio runtime or layout code is imported by this pipeline.
