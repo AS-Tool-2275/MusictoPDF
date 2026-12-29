@@ -183,7 +183,11 @@ def _note_kind(event, measure=None) -> tuple[str, int]:
 def _check_supported_score(score: ScoreDocument) -> None:
     for measure in score.measures:
         for event in measure.events:
-            _note_kind(event, measure)
+            kind, flag_count = _note_kind(event, measure)
+            if flag_count > 4:
+                raise EngravingError(
+                    f"Event {event.event_id} uses {kind}, beyond the current 8th-to-64th flag glyph profile."
+                )
             if not event.is_rest:
                 if event.pitch.alter not in {Fraction(-2), Fraction(-1), Fraction(0), Fraction(1), Fraction(2)}:
                     raise EngravingError(
@@ -196,8 +200,18 @@ def _check_supported_score(score: ScoreDocument) -> None:
                 }:
                     raise EngravingError(f"Event {event.event_id} has an unsupported accidental.")
             if event.is_rest and event.measure_rest:
-                if event.notated_type not in {None, "whole", "breve", "long", "maxima"}:
+                if kind not in {"whole", "breve", "long", "maxima"}:
                     raise EngravingError("Full-measure rest display is inconsistent with its note type.")
+            supported_articulations = {
+                "accent", "strong-accent", "staccato", "tenuto",
+                "detached-legato", "staccatissimo",
+            }
+            unknown_articulations = set(event.articulations) - supported_articulations
+            if unknown_articulations:
+                raise EngravingError(
+                    f"Event {event.event_id} has unsupported articulations: "
+                    + ", ".join(sorted(unknown_articulations))
+                )
         for beam in measure.beams:
             if beam.level > 4:
                 raise EngravingError("Beam levels above four are outside the current renderer profile.")
@@ -401,6 +415,12 @@ def _draw_note(page, font_name: str, score: ScoreDocument, measure, event, posit
         for dot in range(event.dots):
             page.draw_circle(_point(dot_x + dot * 5, dot_y), 1.3 * PX_TO_PT, color=None,
                              fill=(0.02, 0.02, 0.02))
+    if kind in {"breve", "long", "maxima"}:
+        for side in (-1, 1):
+            x_bar = position.x + side * (cfg.notehead_width_px * 0.58)
+            page.draw_line(_point(x_bar, y - staff_space * 0.55),
+                           _point(x_bar, y + staff_space * 0.55),
+                           color=(0.02, 0.02, 0.02), width=1.0)
     stem_up = y >= staff_top + staff_space * 4
     stem_x = note_rect.x1 + 1.2 if stem_up else note_rect.x2 - 1.2
     stem_end = beam_stem_override if beam_stem_override is not None else (
@@ -411,11 +431,29 @@ def _draw_note(page, font_name: str, score: ScoreDocument, measure, event, posit
         page.draw_line(_point(stem_x, y), _point(stem_x, stem_end),
                        color=(0.02, 0.02, 0.02), width=1.15)
         if flags:
-            flag_index = min(flags, 4)
-            glyph = _GLYPHS[f"flag-{(8, 16, 32, 64)[flag_index-1]}-{'up' if stem_up else 'down'}"]
+            glyph = _GLYPHS[f"flag-{(8, 16, 32, 64)[flags-1]}-{'up' if stem_up else 'down'}"]
             _draw_glyph(page, font_name, glyph, stem_x - (0 if stem_up else 2),
                         stem_end + (0 if stem_up else staff_space * 2),
                         staff_space * 3.2)
+    if event.articulations:
+        glyph_y = y - staff_space * 1.3 if stem_up else y + staff_space * 1.3
+        for articulation in event.articulations:
+            if articulation in {"staccato", "staccatissimo"}:
+                radius = 1.3 if articulation == "staccato" else 2.0
+                page.draw_circle(_point(position.x, glyph_y), radius * PX_TO_PT,
+                                 color=None, fill=(0.02, 0.02, 0.02))
+                glyph_y -= staff_space * 0.55
+            elif articulation == "tenuto" or articulation == "detached-legato":
+                page.draw_line(_point(position.x - 5, glyph_y),
+                               _point(position.x + 5, glyph_y), width=0.8)
+                glyph_y -= staff_space * 0.55
+            elif articulation in {"accent", "strong-accent"}:
+                offset = 5 if articulation == "accent" else 8
+                page.draw_line(_point(position.x - offset, glyph_y - 3),
+                               _point(position.x + offset, glyph_y), width=0.9)
+                page.draw_line(_point(position.x + offset, glyph_y),
+                               _point(position.x - offset, glyph_y + 3), width=0.9)
+                glyph_y -= staff_space * 0.65
     return stem_x, stem_end
 
 
