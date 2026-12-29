@@ -132,7 +132,7 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
             page,
             staff_groups=(
                 StaffGroupCandidate(1, (100, 110, 120, 130, 140), 40, 460, 10.0, 0.95),
-                StaffGroupCandidate(2, (150, 160, 170, 180, 190), 40, 460, 10.0, 0.95),
+                StaffGroupCandidate(2, (101, 111, 121, 131, 141), 40, 460, 10.0, 0.95),
             ),
         )
         raw = TextRecognitionArtifact(
