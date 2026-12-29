@@ -28,6 +28,7 @@ from .preview import render_text_overlay
 from .review import TextReviewDecision, apply_text_reviews
 from .music_review import MusicReviewDecision, apply_music_reviews
 from .music_evaluation import MusicRecognitionEvaluation, evaluate_music_recognition
+from .json_music_engine import JSONMusicRecognitionEngine, MusicEnginePayloadError
 from .music_agent import (
     MusicMeasureObservation,
     MusicPageObservations,
@@ -47,6 +48,8 @@ __all__ = [
     "MusicRecognitionAgent",
     "MusicReviewDecision",
     "MusicRecognitionEvaluation",
+    "JSONMusicRecognitionEngine",
+    "MusicEnginePayloadError",
     "MusicRecognitionAgentConfig",
     "MusicRecognitionEngine",
     "MusicSymbolObservation",
