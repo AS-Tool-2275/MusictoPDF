@@ -16,7 +16,10 @@ from .anchored import (
     AnchoredVerseLayout,
     layout_anchored_verse_text,
 )
-from .text_first import TextFirstLayoutConfig, TextLayoutOverflow
+from .text_first import (
+    LyricToken, TextFirstLayoutConfig, TextLayoutOverflow, TextLineInput,
+    VerseTextLayout, layout_verse_text, notes_phase_ready,
+)
 
 
 class ScoreLayoutError(ValueError):
@@ -105,6 +108,25 @@ class LyricExtenderPosition:
 
 
 @dataclass(frozen=True, slots=True)
+class StaffVerseTextLayout:
+    staff_index: int
+    verse_number: int
+    layout: VerseTextLayout
+
+
+@dataclass(frozen=True, slots=True)
+class VerseSeparatorPosition:
+    staff_index: int
+    verse_number: int
+    page_index: int
+    system_id: str
+    x_start: float
+    x_end: float
+    y: float
+    gap_px: float
+
+
+@dataclass(frozen=True, slots=True)
 class SystemLayout:
     system_id: str
     page_index: int
@@ -125,6 +147,8 @@ class ScoreLayoutPlan:
     chords: tuple[ChordPosition, ...]
     lyrics: tuple[AnchoredLyricPlacement, ...]
     lyric_layouts: tuple[AnchoredVerseLayout, ...]
+    text_first_layouts: tuple[StaffVerseTextLayout, ...]
+    verse_separators: tuple[VerseSeparatorPosition, ...]
     lyric_extenders: tuple[LyricExtenderPosition, ...]
     source_event_ids: tuple[str, ...]
     warnings: tuple[str, ...] = ()
@@ -305,11 +329,65 @@ def layout_score(
         placed_systems.append({**group, "page_index": page_index, "page_y": page_y})
         page_y += group["height"] + cfg.system_gap_px
 
+    # Text-first phase: measure every complete verse line in every system
+    # before event/note geometry is calculated. Notes are unlocked only when
+    # all system text for that staff/verse has passed the fixed-size layout.
+    text_first_layouts: list[StaffVerseTextLayout] = []
+    lane_keys = sorted({
+        (item["staff"], item["verse"])
+        for system in placed_systems for item in system["lyric_rows"]
+    })
+    for staff_index, verse_number in lane_keys:
+        text_lines: list[TextLineInput] = []
+        for system_order, system in enumerate(placed_systems):
+            row_items = [
+                item for item in system["lyric_rows"]
+                if item["staff"] == staff_index and item["verse"] == verse_number
+            ]
+            if not row_items:
+                continue
+            row_items.sort(key=lambda item: item["order"])
+            tokens = tuple(
+                LyricToken(
+                    text=item["text"],
+                    source_order=index,
+                    syllabic=item["syllabic"],
+                    extender=item.get("extender"),
+                )
+                for index, item in enumerate(row_items)
+            )
+            text_lines.append(TextLineInput(
+                verse_number=verse_number,
+                system_id=system["system_id"],
+                source_order=system_order,
+                top_y=system["page_y"] + cfg.margin_top_px,
+                available_width_px=cfg.page_width_px - cfg.margin_left_px - cfg.margin_right_px,
+                tokens=tokens,
+                left_x=cfg.margin_left_px,
+            ))
+        if text_lines:
+            try:
+                text_layout = layout_verse_text(text_lines, config=cfg.lyric)
+            except TextLayoutOverflow as exc:
+                raise ScoreLayoutError(
+                    f"Text-first phase blocked verse {verse_number}, staff {staff_index}: {exc}"
+                ) from exc
+            if not notes_phase_ready((text_layout,), verse_number=verse_number):
+                raise ScoreLayoutError(
+                    f"Verse {verse_number}, staff {staff_index} text is not complete; notes phase is blocked."
+                )
+            text_first_layouts.append(StaffVerseTextLayout(
+                staff_index=staff_index,
+                verse_number=verse_number,
+                layout=text_layout,
+            ))
+
     event_positions: list[EventPosition] = []
     measure_positions: list[MeasurePosition] = []
     chord_positions: list[ChordPosition] = []
     lyric_placements: list[AnchoredLyricPlacement] = []
     lyric_layouts: list[AnchoredVerseLayout] = []
+    verse_separators: list[VerseSeparatorPosition] = []
     extenders: list[LyricExtenderPosition] = []
     system_layouts: list[SystemLayout] = []
 
@@ -431,6 +509,18 @@ def layout_score(
                         raise ScoreLayoutError(str(exc)) from exc
                     lyric_layouts.append(layout)
                     lyric_placements.extend(layout.placements)
+                    if layout.placements:
+                        last_text_baseline = max(item.baseline_y for item in layout.placements)
+                        verse_separators.append(VerseSeparatorPosition(
+                            staff_index=staff,
+                            verse_number=verse,
+                            page_index=page_idx,
+                            system_id=system_id,
+                            x_start=cfg.margin_left_px,
+                            x_end=cfg.page_width_px - cfg.margin_right_px,
+                            y=last_text_baseline + cfg.lyric.separator_gap_px,
+                            gap_px=cfg.lyric.separator_gap_px,
+                        ))
                     for item in row_items:
                         if item.get("span_id") is not None:
                             span_ids = item["span_event_ids"]
@@ -469,6 +559,8 @@ def layout_score(
         chords=tuple(chord_positions),
         lyrics=tuple(lyric_placements),
         lyric_layouts=tuple(lyric_layouts),
+        text_first_layouts=tuple(text_first_layouts),
+        verse_separators=tuple(verse_separators),
         lyric_extenders=tuple(extenders),
         source_event_ids=event_ids,
     )
