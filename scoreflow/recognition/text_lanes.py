@@ -45,6 +45,20 @@ def _staff_candidate(span: TextSpan, page: PageAnalysis, staffs: Sequence[StaffG
     value = _text(span.text)
     found = []
     ordered = sorted(staffs, key=lambda s: s.line_y_positions[0])
+    # Duplicate/near-duplicate staff detections make the staff assignment
+    # ambiguous. Do not silently choose one merely because of tuple order.
+    for first_index, first in enumerate(ordered):
+        for second in ordered[first_index + 1:]:
+            same_vertical_region = (
+                abs(first.line_y_positions[0] - second.line_y_positions[0]) <= 2
+                and abs(first.line_y_positions[-1] - second.line_y_positions[-1]) <= 2
+            )
+            shared_text_lane = (
+                _overlap(left, right, first) >= .20
+                and _overlap(left, right, second) >= .20
+            )
+            if same_vertical_region and shared_text_lane:
+                return None
     for index, staff in enumerate(ordered):
         if staff.confidence < 0.40:
             continue
