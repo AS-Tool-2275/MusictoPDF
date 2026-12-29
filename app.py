@@ -8,6 +8,7 @@ import streamlit as st
 from scoreflow.source import SourceAnalysisError, analyze_source
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
 from scoreflow.engraving.flags import FlagRenderer
+from scoreflow.presentation import PresentationExportError, export_source_preserving_pdf
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -74,6 +75,26 @@ if analysis is not None:
                 "Ứng viên khuông": [item.to_dict() for item in page.staff_groups],
             })
 
+    st.subheader("Xuất file kết quả")
+    st.info(
+        "Bản xuất hiện tại giữ nguyên từng trang nguồn và căn vừa vào khung 16:9. "
+        "Đây là PDF trình chiếu bảo toàn hình ảnh, chưa phải bản nhạc được nhận diện "
+        "và dàn trang lại từng nốt/lời."
+    )
+    try:
+        presentation_pdf = export_source_preserving_pdf(analysis)
+        output_name = uploaded.name.rsplit(".", 1)[0] + "_ScoreFlow_16x9.pdf"
+        st.success(f"Đã tạo PDF trình chiếu: {len(analysis.pages)} trang · tỷ lệ 16:9.")
+        st.download_button(
+            "Tải PDF trình chiếu 16:9",
+            data=presentation_pdf,
+            file_name=output_name,
+            mime="application/pdf",
+            type="primary",
+        )
+    except PresentationExportError as exc:
+        st.error(f"Không thể xuất PDF: {exc}")
+
 with st.sidebar:
     st.header("ScoreFlow")
     st.write("Kiến trúc: Python-native")
@@ -81,7 +102,8 @@ with st.sidebar:
     st.write("Music recognition: chưa phát hành")
     st.write("Lyrics recognition: chưa phát hành")
     st.write("Text-first engraving: chưa phát hành")
-    st.write("PDF renderer: chưa phát hành")
+    st.write("PDF 16:9 bảo toàn trang nguồn: đã triển khai")
+st.write("Music engraving PDF: chưa phát hành")
 
 st.divider()
 st.header("Flag Lab — kiểm tra hình dáng móc")
