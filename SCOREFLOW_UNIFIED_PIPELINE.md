@@ -61,8 +61,8 @@ For each verse:
    layout error/REVIEW. Never shrink, overlap, wrap, or rewrite the lyric
    silently.
 6. Place the verse separator 20 px below the lowest text extent.
-7. Only authorize note placement after every expected verse has a PASS text
-   layout.
+7. After all system lines of the current verse have a PASS text layout,
+   authorize notes for that verse; then proceed to the next verse.
 
 This module does not yet decide lyric syllables from raw OCR phrases, infer
 source system top coordinates, or map tokens to note events. Those are explicit

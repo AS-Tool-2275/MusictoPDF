@@ -44,8 +44,8 @@ placement. Preserve token source order, syllabic value, and melisma extender.
   rewrite text automatically.
 - Place the verse separator 20 px below the lowest text extent, measured in
   the output coordinate system.
-- Do not authorize note placement until every expected verse has a complete,
-  passing text layout.
+- Authorize note placement for the current verse only after all of its system
+  lines have a complete, passing text layout; then continue with the next verse.
 
 The module accepts already-recognized lyric tokens and system top coordinates.
 It does not guess syllable boundaries or note anchors from raw OCR.

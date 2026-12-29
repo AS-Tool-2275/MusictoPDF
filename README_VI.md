@@ -24,7 +24,8 @@ The first layout engine is in `scoreflow/layout/text_first.py`.
 - Fails closed when a line cannot fit; it never silently shrinks, overlaps,
   wraps, or rewrites text.
 - Places the verse separator 20 px below the lowest text extent.
-- Blocks note placement until every expected verse has a PASS text layout.
+- Blocks note placement for a verse until all system lines of that verse have
+  a PASS text layout.
 
 This module does not yet infer syllable boundaries, lyric-to-note anchors,
 system top coordinates, or OCR roles. Those must come from evidence-backed

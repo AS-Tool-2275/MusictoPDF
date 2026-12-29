@@ -49,6 +49,7 @@ class TextLineInput:
     top_y: float
     available_width_px: float
     tokens: tuple[LyricToken, ...]
+    left_x: float = 0.0
 
     def __post_init__(self) -> None:
         if self.verse_number < 1:
@@ -59,6 +60,8 @@ class TextLineInput:
             raise ValueError("source_order must be non-negative")
         if self.top_y < 0:
             raise ValueError("top_y must be non-negative")
+        if self.left_x < 0:
+            raise ValueError("left_x must be non-negative")
         if self.available_width_px <= 0:
             raise ValueError("available_width_px must be positive")
         if not self.tokens:
@@ -160,7 +163,7 @@ def layout_verse_text(
 ) -> VerseTextLayout:
     """Lay out every source system for one verse before notes are authorized.
 
-    The caller supplies recognized lyric tokens and system-specific baselines.
+    The caller supplies recognized lyric tokens and system-specific top coordinates.
     Tokens are positioned left-to-right using actual font metrics. Font size is
     fixed at 31 px; if the line does not fit, this function raises rather than
     shrinking, overlapping, wrapping, or changing the text.
@@ -179,7 +182,7 @@ def layout_verse_text(
     layouts: list[TextLineLayout] = []
     max_bottom = 0.0
     for line in lines:
-        x = 0.0
+        x = line.left_x
         placements: list[TextPlacement] = []
         for index, token in enumerate(line.tokens):
             width, height = _measure_token(font, token.text)
@@ -197,7 +200,7 @@ def layout_verse_text(
                 syllabic=token.syllabic,
                 extender=token.extender,
             )
-            if placement.right > line.available_width_px + 1e-6:
+            if placement.right > line.left_x + line.available_width_px + 1e-6:
                 raise TextLayoutOverflow(
                     f"Verse {line.verse_number}, system {line.system_id}: "
                     f"31 px text needs {placement.right:.2f} px but only "
@@ -217,7 +220,7 @@ def layout_verse_text(
                 top_y=line.top_y,
                 available_width_px=line.available_width_px,
                 placements=tuple(placements),
-                used_width_px=x,
+                used_width_px=x - line.left_x,
             )
         )
 
@@ -237,16 +240,16 @@ def layout_verse_text(
 def notes_phase_ready(
     completed_verses: Sequence[VerseTextLayout],
     *,
-    expected_verse_numbers: Sequence[int],
+    verse_number: int,
 ) -> bool:
-    """Permit note placement only after every expected verse text layout passes."""
-    expected = tuple(expected_verse_numbers)
-    if not expected or len(expected) != len(set(expected)):
-        raise ValueError("Expected verse numbers must be non-empty and unique")
-    completed = {layout.verse_number: layout for layout in completed_verses}
-    if len(completed) != len(completed_verses):
+    """Permit note placement for one verse after all its system text is laid out.
+
+    The workflow is intentionally stanza-by-stanza: finish all text systems for
+    verse 1, place verse 1 notes, then proceed to verse 2, and so on.
+    """
+    if verse_number < 1:
+        raise ValueError("verse_number must be at least 1")
+    matches = [layout for layout in completed_verses if layout.verse_number == verse_number]
+    if len(matches) > 1:
         raise ValueError("Duplicate verse text layouts are not allowed")
-    return (
-        set(completed) == set(expected)
-        and all(completed[number].text_complete for number in expected)
-    )
+    return len(matches) == 1 and matches[0].text_complete

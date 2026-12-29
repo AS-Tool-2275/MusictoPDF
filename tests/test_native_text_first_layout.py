@@ -41,13 +41,26 @@ class TextFirstLayoutTests(unittest.TestCase):
         self.assertEqual(plan.font_size_px, 31)
         self.assertEqual([item.system_id for item in plan.lines],
                          ["system-1", "system-2", "system-3"])
-        self.assertEqual(plan.font_sha256.__len__(), 64)
+        self.assertEqual(len(plan.font_sha256), 64)
         for row in plan.lines:
             self.assertTrue(all(
                 current.x >= previous.right + plan.word_gap_px - 1e-6
                 for previous, current in zip(row.placements, row.placements[1:])
             ))
             self.assertLessEqual(row.used_width_px, row.available_width_px)
+
+    def test_respects_source_left_margin(self):
+        request = TextLineInput(
+            verse_number=1,
+            system_id="system-1",
+            source_order=0,
+            top_y=100,
+            available_width_px=400,
+            tokens=(LyricToken("Lạy", 0), LyricToken("Chúa", 1)),
+            left_x=72,
+        )
+        plan = layout_verse_text([request])
+        self.assertEqual(plan.lines[0].placements[0].x, 72)
 
     def test_overflow_is_reviewed_by_failing_closed_not_shrinking(self):
         with self.assertRaisesRegex(TextLayoutOverflow, "No shrinking or overlapping"):
@@ -67,17 +80,19 @@ class TextFirstLayoutTests(unittest.TestCase):
         )
         self.assertAlmostEqual(plan.separator_y - last_bottom, 20.0)
 
-    def test_notes_are_blocked_until_all_expected_verses_are_complete(self):
+    def test_notes_are_blocked_until_all_system_lines_of_current_verse_are_done(self):
         verse1 = layout_verse_text([
-            line(1, "system-1", 0, 100, 900, ["Lạy", "Chúa"])
+            line(1, "system-1", 0, 100, 900, ["Lạy", "Chúa"]),
+            line(1, "system-2", 1, 300, 900, ["xin", "nghe"]),
         ])
-        verse2 = layout_verse_text([
-            line(2, "system-1", 0, 150, 900, ["Con", "tin"])
-        ])
-        self.assertFalse(notes_phase_ready([verse1], expected_verse_numbers=[1, 2]))
-        self.assertTrue(notes_phase_ready(
-            [verse1, verse2], expected_verse_numbers=[1, 2]
-        ))
+        self.assertTrue(notes_phase_ready([verse1], verse_number=1))
+        self.assertFalse(notes_phase_ready([verse1], verse_number=2))
+
+    def test_each_verse_can_be_completed_before_its_own_notes_phase(self):
+        verse1 = layout_verse_text([line(1, "system-1", 0, 100, 900, ["Lạy", "Chúa"])])
+        verse2 = layout_verse_text([line(2, "system-1", 0, 300, 900, ["Con", "tin"])])
+        self.assertTrue(notes_phase_ready([verse1], verse_number=1))
+        self.assertTrue(notes_phase_ready([verse1, verse2], verse_number=2))
 
     def test_rejects_mixed_verses_in_one_layout_call(self):
         with self.assertRaisesRegex(ValueError, "exactly one verse"):
