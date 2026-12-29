@@ -96,7 +96,7 @@ FEATURED_SCORE = """<?xml version="1.0" encoding="UTF-8"?>
     </measure>
   </part>
 </score-partwise>
-"""
+""".encode("utf-8")
 
 
 class MusicXMLCodecTests(unittest.TestCase):
