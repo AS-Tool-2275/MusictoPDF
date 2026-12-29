@@ -278,6 +278,29 @@ class MusicRecognitionAgentTests(unittest.TestCase):
         self.assertIsNone(reviewed.candidates[0].pitch)
         self.assertEqual(reviewed.candidates[0].engine_pitch, Pitch("C", 4))
 
+    def test_json_bridge_rejects_non_integer_rational_components(self):
+        source = make_source()
+        payload = {
+            "schema_version": 1,
+            "engine_id": "external",
+            "source_sha256": source.source_sha256,
+            "pages": [{
+                "page_index": 0,
+                "page_image_sha256": source.pages[0].image_sha256,
+                "symbols": [{
+                    "bbox": {"x": .1, "y": .2, "width": .05, "height": .05},
+                    "confidence": .9, "staff_index": 1, "source_order": 0,
+                    "pitch": {"step": "C", "octave": 4},
+                    "duration": {"numerator": 1.5, "denominator": 2},
+                }],
+            }],
+        }
+        import json
+        with self.assertRaisesRegex(MusicEnginePayloadError, "must be integers"):
+            JSONMusicRecognitionEngine(
+                json.dumps(payload), expected_source_sha256=source.source_sha256
+            )
+
     def test_agent_rejects_page_hash_mismatch(self):
         source = make_source()
 
