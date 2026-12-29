@@ -22,8 +22,8 @@ st.caption("Python-native music score source analysis")
 
 st.info(
     "ScoreFlow giữ nguyên tệp nguồn và phân tích trên bản raster dẫn xuất. "
-    "Nhận diện nốt nhạc, nhận diện lời ca và xuất PDF sẽ chỉ được bật sau khi "
-    "các engine tương ứng vượt qua kiểm thử độc lập."
+    "Hiện đã có xuất PDF 16:9 bảo toàn hình ảnh trang nguồn. Nhận diện nốt/lời "
+    "và dàn trang lại bản nhạc vẫn đang phát triển, chưa được bật."
 )
 
 uploaded = st.file_uploader(
@@ -103,7 +103,7 @@ with st.sidebar:
     st.write("Lyrics recognition: chưa phát hành")
     st.write("Text-first engraving: chưa phát hành")
     st.write("PDF 16:9 bảo toàn trang nguồn: đã triển khai")
-st.write("Music engraving PDF: chưa phát hành")
+    st.write("Music engraving PDF: chưa phát hành")
 
 st.divider()
 st.header("Flag Lab — kiểm tra hình dáng móc")
