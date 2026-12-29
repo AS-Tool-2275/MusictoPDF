@@ -144,6 +144,8 @@ class NoteCandidate:
     measure_number: str | None = None
     reviewed_by: str | None = None
     review_note: str | None = None
+    engine_pitch: Pitch | None = None
+    engine_duration: Duration | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RecognitionStatus(self.status))
@@ -274,6 +276,13 @@ class MusicRecognitionArtifact:
                     "measure_number": item.measure_number,
                     "reviewed_by": item.reviewed_by,
                     "review_note": item.review_note,
+                    "engine_pitch": None if item.engine_pitch is None else item.engine_pitch.to_dict(),
+                    "engine_duration_quarter_units": (
+                        None if item.engine_duration is None else {
+                            "numerator": item.engine_duration.quarter_units.numerator,
+                            "denominator": item.engine_duration.quarter_units.denominator,
+                        }
+                    ),
                 }
                 for item in self.candidates
             ],
