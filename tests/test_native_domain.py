@@ -147,6 +147,31 @@ class NativeDomainModelTests(unittest.TestCase):
                               lyric_spans=(LyricSpan("ly1", "x", 1, ("r1",)),))
         self.assertEqual(validate_score(score).status, "REVIEW")
 
+    def test_score_round_trip_preserves_semantics(self):
+        from scoreflow.domain.models import LyricSpan
+        from scoreflow.domain.serialization import score_from_dict
+        original = ScoreDocument(
+            "Round trip", composer="Composer",
+            measures=(
+                Measure("m1", "1", (
+                    NoteEvent("n1", Duration(Fraction(1, 3)), Pitch("F", 4, Fraction(-1, 2)),
+                              tie_start=True, lyrics=(LyricSyllable("a", 1),)),
+                ), time_signature=TimeSignature(3, 8), key_signature=KeySignature(-2, "minor"),
+                  beams=(), chords=(ChordSymbol("c1", "Dm", "n1"),)),
+                Measure("m2", "2", (
+                    NoteEvent("n2", Duration(Fraction(1, 3)), Pitch("F", 4, Fraction(-1, 2)),
+                              tie_stop=True),
+                )),
+            ),
+            systems=(StaffSystem("s1", ("m1", "m2"), 1, 0, 1),),
+            clefs={1: Clef(ClefSign.G, 2)},
+            lyric_spans=(LyricSpan("ly1", "a", 1, ("n1", "n2")),),
+            slurs=(Slur("sl1", "n1", "n2"),),
+            source_sha256="b" * 64,
+        )
+        restored = score_from_dict(original.to_dict())
+        self.assertEqual(restored.to_dict(), original.to_dict())
+
 
 if __name__ == "__main__":
     unittest.main()
