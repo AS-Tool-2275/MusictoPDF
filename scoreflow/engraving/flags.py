@@ -1,17 +1,13 @@
-"""SMuFL flag preview renderer backed by a user-supplied Bravura font.
-
-The renderer draws the SMuFL flag glyph from the font; it does not recreate
-flag contours with hand-authored paths. Staff-space is the layout unit.
-"""
+"""SMuFL flag preview renderer using bundled Bravura outlines and anchors."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
 from io import BytesIO
-from pathlib import Path
-from typing import BinaryIO
 
 from PIL import Image, ImageDraw, ImageFont
+
+from .font_manager import load_default_metadata, load_default_font_bytes
 
 
 class FlagDirection(str, Enum):
@@ -19,7 +15,6 @@ class FlagDirection(str, Enum):
     DOWN = "down"
 
 
-# SMuFL Private Use Area code points (SMuFL 1.4 flag table).
 FLAG_GLYPHS: dict[tuple[int, FlagDirection], str] = {
     (1, FlagDirection.UP): "\\uE240",
     (1, FlagDirection.DOWN): "\\uE241",
@@ -45,14 +40,21 @@ class FlagSpec:
     def glyph(self) -> str:
         return FLAG_GLYPHS[(self.beams_or_flags, self.direction)]
 
+    @property
+    def glyph_name(self) -> str:
+        return f"flag{8 * (2 ** (self.beams_or_flags - 1))}{'th'}{'Up' if self.direction is FlagDirection.UP else 'Down'}"
+
 
 class FlagRenderer:
-    """Render isolated flagged notes using an uploaded SMuFL-compatible font."""
+    """Render isolated flagged notes with Bravura's font-specific SMuFL anchors."""
 
-    def __init__(self, font_bytes: bytes):
-        if not font_bytes:
-            raise ValueError("A Bravura or other SMuFL font file is required.")
-        self._font_bytes = font_bytes
+    def __init__(self, font_bytes: bytes | None = None, metadata: dict | None = None):
+        self._font_bytes = font_bytes if font_bytes is not None else load_default_font_bytes()
+        self._metadata = metadata if metadata is not None else load_default_metadata()
+        if not self._font_bytes:
+            raise ValueError("Bravura font data is empty.")
+        if self._metadata.get("fontName") != "Bravura":
+            raise ValueError("FlagRenderer requires Bravura SMuFL metadata.")
 
     def render_sheet(self, staff_space: int = 14, dpi_scale: float = 1.0) -> Image.Image:
         if staff_space < 6:
@@ -71,19 +73,13 @@ class FlagRenderer:
             y = staff_top + i * line_gap
             draw.line((staff_left, y, staff_right, y), fill="#333333", width=max(1, round(scale)))
 
-        # SMuFL glyph size is tied to staff-space. A four-space em is a practical
-        # preview scale; the font's own outlines determine the flag contour.
         font_size = max(8, round(4 * ss))
         try:
             font = ImageFont.truetype(BytesIO(self._font_bytes), font_size)
         except OSError as exc:
-            raise ValueError("Cannot read this font. Please upload Bravura.otf or a valid SMuFL font.") from exc
+            raise ValueError("Cannot read bundled Bravura OpenType font.") from exc
 
-        labels_font = ImageFont.load_default()
-        entries = [(1, FlagDirection.UP), (2, FlagDirection.UP),
-                   (3, FlagDirection.UP), (4, FlagDirection.UP),
-                   (1, FlagDirection.DOWN), (2, FlagDirection.DOWN),
-                   (3, FlagDirection.DOWN), (4, FlagDirection.DOWN)]
+        entries = [(n, d) for d in (FlagDirection.UP, FlagDirection.DOWN) for n in (1, 2, 3, 4)]
         col_x = [round(x * scale) for x in (95, 295, 495, 695)]
         row_y = [round(170 * scale), round(355 * scale)]
         for idx, (count, direction) in enumerate(entries):
@@ -95,16 +91,28 @@ class FlagRenderer:
             stem_x = x + round(12 * scale) if stem_up else x - round(12 * scale)
             stem_tip = note_y - round(3.5 * ss) if stem_up else note_y + round(3.5 * ss)
             draw.line((stem_x, note_y, stem_x, stem_tip), fill="#111111", width=max(2, round(1.1 * scale)))
-            glyph = FLAG_GLYPHS[(count, direction)]
-            # Place the SMuFL flag glyph at the stem tip. This is a visual lab;
-            # production engraving will additionally consume font anchor metadata.
-            draw.text((stem_x, stem_tip), glyph, font=font, fill="#111111", anchor="ls")
-            label = f"{count} flag{'s' if count > 1 else ''} / {direction.value}"
-            draw.text((x-round(35*scale), note_y+round(55*scale)), label, fill="#333333", font=labels_font)
 
-        title_font = ImageFont.load_default()
-        draw.text((round(35*scale), round(25*scale)), "ScoreFlow — SMuFL Flag Lab (isolated notes)", fill="#111111", font=title_font)
-        draw.text((round(35*scale), height-round(25*scale)), "Preview scale: 3.5 staff spaces per stem; glyph outline comes from uploaded font.", fill="#555555", font=title_font)
+            glyph_name = f"flag{8 * (2 ** (count - 1))}th{'Up' if stem_up else 'Down'}"
+            anchor_name = "stemUpNW" if stem_up else "stemDownSW"
+            anchor = self._metadata.get("glyphsWithAnchors", {}).get(glyph_name, {}).get(anchor_name)
+            if not anchor or len(anchor) != 2:
+                raise ValueError(f"Missing Bravura anchor {anchor_name} for {glyph_name}.")
+            # SMuFL anchor coordinates are expressed in staff spaces; Pillow's
+            # 'ls' anchor is the glyph's left-baseline origin.
+            baseline_x = stem_x - anchor[0] * ss
+            baseline_y = stem_tip + anchor[1] * ss
+            draw.text((round(baseline_x), round(baseline_y)), FLAG_GLYPHS[(count, direction)],
+                      font=font, fill="#111111", anchor="ls")
+            draw.text((x-round(35*scale), note_y+round(55*scale)),
+                      f"{count} flag{'s' if count > 1 else ''} / {direction.value}",
+                      fill="#333333", font=ImageFont.load_default())
+
+        draw.text((round(35*scale), round(25*scale)),
+                  f"ScoreFlow — Bravura {self._metadata.get('fontVersion', '')} Flag Lab",
+                  fill="#111111", font=ImageFont.load_default())
+        draw.text((round(35*scale), height-round(25*scale)),
+                  "Glyph outlines and stem anchors from bundled Bravura SMuFL assets.",
+                  fill="#555555", font=ImageFont.load_default())
         return image
 
     def render_png(self, staff_space: int = 14, dpi_scale: float = 1.0) -> bytes:
