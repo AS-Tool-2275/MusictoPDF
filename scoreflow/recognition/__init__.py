@@ -27,6 +27,7 @@ from .evaluation import (
 from .preview import render_text_overlay
 from .review import TextReviewDecision, apply_text_reviews
 from .music_review import MusicReviewDecision, apply_music_reviews
+from .music_evaluation import MusicRecognitionEvaluation, evaluate_music_recognition
 from .music_agent import (
     MusicMeasureObservation,
     MusicPageObservations,
@@ -45,6 +46,7 @@ __all__ = [
     "MusicPageObservations",
     "MusicRecognitionAgent",
     "MusicReviewDecision",
+    "MusicRecognitionEvaluation",
     "MusicRecognitionAgentConfig",
     "MusicRecognitionEngine",
     "MusicSymbolObservation",
@@ -68,5 +70,6 @@ __all__ = [
     "render_text_overlay",
     "apply_text_reviews",
     "apply_music_reviews",
+    "evaluate_music_recognition",
     "run_recognition_agents",
 ]
