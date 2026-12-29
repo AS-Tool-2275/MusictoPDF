@@ -7,7 +7,7 @@ import unittest
 from streamlit.testing.v1 import AppTest
 
 
-MUSICXML = b"""<?xml version="1.0" encoding="UTF-8"?>
+MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
   <work><work-title>Phase 5 Streamlit smoke test</work-title></work>
   <part-list>
@@ -44,7 +44,7 @@ MUSICXML = b"""<?xml version="1.0" encoding="UTF-8"?>
     </measure>
   </part>
 </score-partwise>
-"""
+""".encode("utf-8")
 
 
 class StreamlitPhase5WorkflowTests(unittest.TestCase):
