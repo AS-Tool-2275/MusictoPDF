@@ -5,7 +5,7 @@ from io import BytesIO
 import unittest
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from scoreflow.recognition.contracts import RecognitionStatus, TextRole
 from scoreflow.recognition.paddle_text import PaddleTextRecognitionEngine
@@ -14,8 +14,6 @@ from scoreflow.source import analyze_source
 
 def make_source():
     image = Image.new("RGB", (400, 500), "white")
-    draw = ImageDraw.Draw(image)
-    draw.text((30, 40), "Lúa và cỏ lùng", fill="black")
     buffer = BytesIO()
     image.save(buffer, format="PNG")
     return analyze_source(buffer.getvalue(), "lyric-page.png")

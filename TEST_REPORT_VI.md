@@ -1,36 +1,43 @@
 # ScoreFlow Python-native — Test Report
 
-## Last verified baseline
+## Latest verified run
 
-The Python-native foundation passed GitHub Actions on commit
-`79697b48ae75e5636d7380006b63d37fc227d228`:
-
+- Commit: `466d232f920f85a3c53757b1b2bef05e367719af`
+- GitHub Actions: https://github.com/AS-Tool-2275/MusictoPDF/actions/runs/52488648658
+- Workflow result: **SUCCESS**
 - Dependency installation: PASS.
-- Python compile of `app.py` and `scoreflow`: PASS.
-- Native domain-model tests: PASS.
+- Python compile: PASS.
+- Native unit tests: **28/28 PASS**.
 
-Run: https://github.com/AS-Tool-2275/MusictoPDF/actions/runs/52486260406
+## Test breakdown
 
-## Source Analyzer acceptance suite
+| Test group | Tests | Result |
+|---|---:|---|
+| Canonical musical domain model | 5 | PASS |
+| Source Analyzer | 9 | PASS |
+| Independent recognition contracts | 9 | PASS |
+| PaddleOCR adapter contract (fake pipeline) | 5 | PASS |
+| **Total** | **28** | **PASS** |
 
-The next validation run covers:
+The suite validates exact rational durations, source/evidence SHA-256 agreement,
+normalized bounding boxes, file signature/size/page/pixel limits, PDF
+rasterization, TIFF frame inventory, conservative five-line staff detection,
+review-state preservation, OCR result polygon handling, and reading-order
+normalization.
 
-1. PNG signature detection and source SHA-256 preservation.
-2. Conservative five-line staff candidate detection.
-3. No invented fifth line when the source contains only four horizontal lines.
-4. PDF page rasterization at configured DPI.
-5. PDF page-count and upload-size limits.
-6. Rejection of unsupported/corrupt data.
-7. Blank-page ingestion with staff detection marked REVIEW.
-8. Multi-frame TIFF page inventory.
+## Important validation boundaries
 
-**Status: pending CI for the Source Analyzer implementation commit.**
-No PASS claim is made until GitHub Actions reports the latest commit as successful.
+- PaddleOCR 3.8.0 is an optional dependency and was **not installed** in the
+  core CI job.
+- PaddleOCR adapter tests use a deterministic fake pipeline. They validate
+  contract mapping and provenance, not live model inference accuracy.
+- Vietnamese OCR accuracy on representative score pages has not yet passed
+  corpus acceptance.
+- No production OMR engine has been selected or integrated.
+- No end-to-end pitch/duration equivalence, Text-First Engraving, or native
+  vector PDF release test has been run.
+- Streamlit Community Cloud deployment has not been verified.
 
-## Not yet tested end-to-end
-
-- Recognition accuracy for notes, rests, lyrics, or chords.
-- Semantic equivalence against source notation.
-- Text-first lyric composition and engraving.
-- Native SVG/PDF generation.
-- Streamlit Community Cloud deployment.
+A PASS here means the tested code paths satisfy the current unit-test suite.
+It does not mean ScoreFlow is ready to release or that a musical score has
+been recognized correctly.
