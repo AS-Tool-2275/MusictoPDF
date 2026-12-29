@@ -210,7 +210,7 @@ class NoteEvent:
             raise ValueError("onset must be non-negative")
         object.__setattr__(self, "onset", onset)
         if self.notated_type is not None and self.notated_type not in {
-            "maxima", "long", " breve", "whole", "half", "quarter", "eighth",
+            "maxima", "long", "breve", "whole", "half", "quarter", "eighth",
             "16th", "32nd", "64th", "128th", "256th", "512th", "1024th",
         }:
             raise ValueError("Unsupported notated note type")
@@ -230,8 +230,8 @@ class BeamGroup:
 
     def __post_init__(self) -> None:
         _nonempty(self.group_id, "group_id")
-        if len(self.event_ids) < 2 or len(set(self.event_ids)) != len(self.event_ids):
-            raise ValueError("A beam group needs at least two unique event IDs")
+        if len(self.event_ids) < 1 or len(set(self.event_ids)) != len(self.event_ids):
+            raise ValueError("A beam group needs unique event IDs")
         if self.level < 1:
             raise ValueError("Beam level must be at least 1")
         if self.states and (len(self.states) != len(self.event_ids) or any(
