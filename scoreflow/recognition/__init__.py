@@ -24,6 +24,7 @@ from .evaluation import (
     evaluate_text_recognition,
 )
 from .preview import render_text_overlay
+from .review import TextReviewDecision, apply_text_reviews
 
 __all__ = [
     "AgentRunResult",
@@ -36,6 +37,7 @@ __all__ = [
     "TextRecognitionAgentConfig",
     "TextRecognitionEvaluation",
     "TextRecognitionMatch",
+    "TextReviewDecision",
     "RecognitionBundle",
     "RecognitionExecutionReport",
     "RecognitionStatus",
@@ -46,5 +48,6 @@ __all__ = [
     "classify_text_spans",
     "evaluate_text_recognition",
     "render_text_overlay",
+    "apply_text_reviews",
     "run_recognition_agents",
 ]
