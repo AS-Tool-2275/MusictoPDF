@@ -122,6 +122,9 @@ def _parse_fraction(text: Optional[str], context: str) -> Fraction:
 
 
 def _parse_clef(element: ET.Element) -> Clef:
+    extra = {_tag(item) for item in element} - {"sign", "line", "clef-octave-change"}
+    if extra:
+        raise UnsupportedMusicXMLFeature("Unsupported clef data: " + ", ".join(sorted(extra)))
     sign_text = _required_text(element, "sign", "clef")
     try:
         sign = ClefSign(sign_text)
@@ -146,6 +149,11 @@ def _parse_time(element: ET.Element) -> TimeSignature:
 
 
 def _parse_barline(element: ET.Element, location: str):
+    if location not in {"left", "right"}:
+        raise UnsupportedMusicXMLFeature(f"Unsupported barline location: {location}")
+    extra = {_tag(item) for item in element} - {"bar-style", "repeat", "ending"}
+    if extra:
+        raise UnsupportedMusicXMLFeature("Unsupported barline data: " + ", ".join(sorted(extra)))
     bar_style = _text(element, "bar-style", "regular") or "regular"
     try:
         style = _BAR_IN[bar_style]
@@ -204,6 +212,8 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
         )
     if _child(note, "instrument") is not None or _child(note, "play") is not None or _child(note, "listen") is not None:
         raise UnsupportedMusicXMLFeature("Per-note instrument/playback data is not yet modeled")
+    if any(_child(note, name) is not None for name in {"footnote", "level", "stem", "notehead", "notehead-text"}):
+        raise UnsupportedMusicXMLFeature("Note engraving/editorial overrides are not yet modeled")
     if not is_rest:
         raw_pitch = _child(note, "pitch")
         if raw_pitch is None:
@@ -248,6 +258,10 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
             )
     lyrics = []
     for lyric in _children(note, "lyric"):
+        if set(lyric.attrib) - {"number"}:
+            raise UnsupportedMusicXMLFeature("Lyric naming/placement attributes are not yet modeled")
+        if {_tag(item) for item in lyric} - {"syllabic", "text", "extend"}:
+            raise UnsupportedMusicXMLFeature("Elision, humming/laughing and advanced lyric forms are not yet modeled")
         verse = int(lyric.get("number", "1"))
         lyric_text = _text(lyric, "text")
         syllabic = _text(lyric, "syllabic", "single") or "single"
@@ -292,6 +306,13 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
         raise MusicXMLCodecError(f"Invalid MusicXML: {exc}") from exc
     if _tag(root) != "score-partwise":
         raise UnsupportedMusicXMLFeature("Only score-partwise MusicXML is currently supported")
+    root_children = {_tag(item) for item in root}
+    allowed_root_children = {"work", "movement-title", "identification", "part-list", "part"}
+    unsupported_root = root_children - allowed_root_children
+    if unsupported_root:
+        raise UnsupportedMusicXMLFeature(
+            "Unsupported score-level MusicXML elements: " + ", ".join(sorted(unsupported_root))
+        )
     parts = _children(root, "part")
     if len(parts) != 1:
         raise UnsupportedMusicXMLFeature("Current canonical interchange supports exactly one MusicXML part")
@@ -300,7 +321,12 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     part_name = None
     part_list = _child(root, "part-list")
     if part_list is not None:
-        score_part = next((p for p in _children(part_list, "score-part") if p.get("id") == part_id), None)
+        score_parts = _children(part_list, "score-part")
+        if len(score_parts) != 1 or any(_tag(item) != "score-part" for item in part_list):
+            raise UnsupportedMusicXMLFeature("Current canonical interchange requires one score-part entry")
+        score_part = next((p for p in score_parts if p.get("id") == part_id), None)
+        if score_part is not None and any(_tag(item) != "part-name" for item in score_part):
+            raise UnsupportedMusicXMLFeature("Part abbreviations/instruments are not yet modeled")
         if score_part is not None:
             part_name = _text(score_part, "part-name")
     title = _text(_child(root, "work") or root, "work-title") or _text(root, "movement-title", "") or ""
@@ -360,6 +386,12 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
         for child in raw_measure:
             tag = _tag(child)
             if tag == "attributes":
+                allowed_attributes = {"divisions", "key", "time", "clef", "transpose", "measure-style"}
+                unsupported_attributes = {_tag(item) for item in child} - allowed_attributes
+                if unsupported_attributes:
+                    raise UnsupportedMusicXMLFeature(
+                        "Unsupported MusicXML attributes: " + ", ".join(sorted(unsupported_attributes))
+                    )
                 if _child(child, "measure-style") is not None:
                     raise UnsupportedMusicXMLFeature("Measure repeats and multiple-rest styles are not yet modeled")
                 raw_divisions = _text(child, "divisions")
@@ -550,15 +582,11 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                     repeat_times = times
                 endings.extend(marks)
             elif tag in {"print", "sound", "direction", "figured-bass"}:
-                if tag == "direction" or tag == "figured-bass" or tag == "sound":
-                    # Tempo/dynamics, figured bass and playback controls are not yet modeled.
-                    raise UnsupportedMusicXMLFeature(f"<{tag}> semantics are not yet modeled")
-            elif tag in {"attributes", "note"}:
-                pass
+                # System/page layout, tempo, dynamics, figured bass and playback
+                # are outside this semantic domain profile. Never drop them silently.
+                raise UnsupportedMusicXMLFeature(f"<{tag}> semantics are not yet modeled")
             else:
-                # Identification/layout metadata at score level is handled separately.
-                if tag not in {"bookmark", "link"}:
-                    raise UnsupportedMusicXMLFeature(f"Unsupported measure element: <{tag}>")
+                raise UnsupportedMusicXMLFeature(f"Unsupported measure element: <{tag}>")
 
         if beams_open:
             raise MusicXMLCodecError(f"{measure_id}: beam group has no end marker")
