@@ -306,6 +306,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
         raise MusicXMLCodecError(f"Invalid MusicXML: {exc}") from exc
     if _tag(root) != "score-partwise":
         raise UnsupportedMusicXMLFeature("Only score-partwise MusicXML is currently supported")
+    if root.get("version") != "4.0":
+        raise UnsupportedMusicXMLFeature("Only MusicXML 4.0 input is supported by this codec profile")
     root_children = {_tag(item) for item in root}
     allowed_root_children = {"work", "movement-title", "identification", "part-list", "part"}
     unsupported_root = root_children - allowed_root_children
@@ -320,27 +322,42 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     part_id = part.get("id", "P1")
     part_name = None
     part_list = _child(root, "part-list")
-    if part_list is not None:
-        score_parts = _children(part_list, "score-part")
-        if len(score_parts) != 1 or any(_tag(item) != "score-part" for item in part_list):
-            raise UnsupportedMusicXMLFeature("Current canonical interchange requires one score-part entry")
-        score_part = next((p for p in score_parts if p.get("id") == part_id), None)
-        if score_part is not None and any(_tag(item) != "part-name" for item in score_part):
-            raise UnsupportedMusicXMLFeature("Part abbreviations/instruments are not yet modeled")
-        if score_part is not None:
-            part_name = _text(score_part, "part-name")
-    title = _text(_child(root, "work") or root, "work-title") or _text(root, "movement-title", "") or ""
+    if part_list is None:
+        raise MusicXMLCodecError("MusicXML score-partwise input requires a part-list")
+    score_parts = _children(part_list, "score-part")
+    if len(score_parts) != 1 or any(_tag(item) != "score-part" for item in part_list):
+        raise UnsupportedMusicXMLFeature("Current canonical interchange requires one score-part entry")
+    score_part = next((p for p in score_parts if p.get("id") == part_id), None)
+    if score_part is None:
+        raise MusicXMLCodecError("Part ID does not match the single score-part declaration")
+    if any(_tag(item) != "part-name" for item in score_part):
+        raise UnsupportedMusicXMLFeature("Part abbreviations/instruments are not yet modeled")
+    part_name = _text(score_part, "part-name")
+    work_node = _child(root, "work")
+    if work_node is not None and any(_tag(item) != "work-title" for item in work_node):
+        raise UnsupportedMusicXMLFeature("Work number/opus metadata is not yet modeled")
+    title = _text(work_node or root, "work-title") or _text(root, "movement-title", "") or ""
     identification = _child(root, "identification")
     composer = None
     source_hash = None
     source_uri = None
     score_metadata: dict[str, str] = {}
     if identification is not None:
+        allowed_identification = {"creator", "miscellaneous"}
+        unsupported_identification = {_tag(item) for item in identification} - allowed_identification
+        if unsupported_identification:
+            raise UnsupportedMusicXMLFeature(
+                "Unsupported identification data: " + ", ".join(sorted(unsupported_identification))
+            )
         for creator in _children(identification, "creator"):
-            if creator.get("type") == "composer" and creator.text:
+            if creator.get("type") != "composer":
+                raise UnsupportedMusicXMLFeature("Only composer creator metadata is currently modeled")
+            if creator.text:
                 composer = creator.text.strip()
         miscellaneous = _child(identification, "miscellaneous")
         if miscellaneous is not None:
+            if any(_tag(item) != "miscellaneous-field" for item in miscellaneous):
+                raise UnsupportedMusicXMLFeature("Unsupported miscellaneous identification content")
             for field in _children(miscellaneous, "miscellaneous-field"):
                 name = field.get("name", "")
                 value = (field.text or "").strip()
@@ -348,8 +365,10 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                     source_hash = value or None
                 elif name == "source-uri":
                     source_uri = value or None
-                elif name.startswith("metadata:"):
+                elif name.startswith("metadata:") and name.removeprefix("metadata:"):
                     score_metadata[name.removeprefix("metadata:")] = value
+                else:
+                    raise UnsupportedMusicXMLFeature(f"Unsupported miscellaneous field: {name or '<unnamed>'}")
 
     divisions = 1
     global_clefs: dict[int, Clef] = {}
