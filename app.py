@@ -11,6 +11,10 @@ from scoreflow.recognition import (
     PaddleTextOCRConfig,
     PaddleTextRecognitionAgent,
     TextRecognitionAgentConfig,
+    RecognitionStatus,
+    TextRole,
+    TextReviewDecision,
+    apply_text_reviews,
     render_text_overlay,
 )
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
@@ -112,23 +116,98 @@ if analysis is not None:
 
     text_artifact = st.session_state.get("text_recognition_artifact")
     if text_artifact is not None:
-        st.success(
-            f"Đã nhận diện {len(text_artifact.spans)} vùng chữ. "
-            "Không có kết quả nào tự động được xác nhận."
-        )
         artifact_summary = text_artifact.to_dict()
+        st.success(f"Đã nhận diện {len(text_artifact.spans)} vùng chữ.")
         st.json({
             "producer_id": artifact_summary["producer_id"],
             "span_count": artifact_summary["span_count"],
             "role_counts": artifact_summary["role_counts"],
             "status_counts": artifact_summary["status_counts"],
         })
-        st.dataframe(artifact_summary["spans"], use_container_width=True, hide_index=True)
+
+        st.markdown("**Kiểm duyệt kết quả OCR**")
+        st.caption(
+            "Chọn vai trò đúng và quyết định CONFIRMED hoặc REJECTED cho từng span. "
+            "Văn bản OCR gốc và bằng chứng nguồn không bị chỉnh sửa."
+        )
+        reviewer_id = st.text_input(
+            "Mã người kiểm duyệt",
+            key="text_reviewer_id",
+            placeholder="Ví dụ: choir-review-01",
+        )
+        review_rows = [
+            {
+                "span_id": span.span_id,
+                "text": span.text,
+                "ocr_confidence": span.confidence,
+                "role_confidence": span.role_confidence,
+                "review_role": span.role.value,
+                "decision": span.status.value,
+                "page": span.evidence.page_index + 1,
+                "bbox": span.to_dict()["bbox"],
+                "review_note": span.review_note or "",
+            }
+            for span in text_artifact.spans
+        ]
+        review_key = sha256(
+            json.dumps(artifact_summary, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:12]
+        edited_reviews = st.data_editor(
+            review_rows,
+            key=f"text_review_editor_{review_key}",
+            use_container_width=True,
+            hide_index=True,
+            num_rows="fixed",
+            column_config={
+                "span_id": st.column_config.TextColumn("Span ID", disabled=True),
+                "text": st.column_config.TextColumn("OCR nguyên bản", disabled=True, width="large"),
+                "ocr_confidence": st.column_config.NumberColumn("OCR confidence", disabled=True, format="%.3f"),
+                "role_confidence": st.column_config.NumberColumn("Role confidence", disabled=True, format="%.3f"),
+                "review_role": st.column_config.SelectboxColumn(
+                    "Vai trò xác nhận", options=[role.value for role in TextRole], required=True
+                ),
+                "decision": st.column_config.SelectboxColumn(
+                    "Quyết định", options=[status.value for status in RecognitionStatus], required=True
+                ),
+                "page": st.column_config.NumberColumn("Trang", disabled=True),
+                "bbox": st.column_config.JsonColumn("Bounding box", disabled=True),
+                "review_note": st.column_config.TextColumn("Ghi chú kiểm duyệt"),
+            },
+            disabled=["span_id", "text", "ocr_confidence", "role_confidence", "page", "bbox"],
+        )
+        if st.button("Lưu quyết định kiểm duyệt", key="save_text_review"):
+            try:
+                decisions = [
+                    TextReviewDecision(
+                        span_id=str(row["span_id"]),
+                        role=TextRole(str(row["review_role"])),
+                        status=RecognitionStatus(str(row["decision"])),
+                        note=str(row.get("review_note", "")).strip() or None,
+                    )
+                    for row in edited_reviews.to_dict(orient="records")
+                    if str(row["decision"]) in {
+                        RecognitionStatus.CONFIRMED.value,
+                        RecognitionStatus.REJECTED.value,
+                    }
+                ]
+                if not decisions:
+                    st.warning("Chưa có span nào được xác nhận hoặc từ chối.")
+                else:
+                    reviewed = apply_text_reviews(
+                        text_artifact, decisions, reviewer_id=reviewer_id
+                    )
+                    st.session_state["text_recognition_artifact"] = reviewed
+                    st.success(f"Đã lưu {len(decisions)} quyết định kiểm duyệt.")
+                    st.rerun()
+            except (ValueError, KeyError) as exc:
+                st.error(f"Không thể lưu kiểm duyệt: {exc}")
+
+        st.markdown("**Xem bằng chứng trên trang nguồn**")
         for page in analysis.pages:
             overlay = render_text_overlay(page, text_artifact)
             st.image(
                 overlay,
-                caption=f"Trang {page.source_page_number} — vùng OCR và gợi ý semantic",
+                caption=f"Trang {page.source_page_number} — polygon OCR và vai trò",
                 use_container_width=True,
             )
         st.download_button(
