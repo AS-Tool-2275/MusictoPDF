@@ -145,6 +145,33 @@ class LyricSyllable:
             raise ValueError("source_confidence must be between 0 and 1")
 
 
+
+@dataclass(frozen=True, slots=True)
+class LyricSpan:
+    """One lyric syllable explicitly anchored across one or more note events."""
+    span_id: str
+    text: str
+    verse_number: int
+    event_ids: tuple[str, ...]
+    syllabic: str = "single"
+    extender: Optional[str] = None
+    source_confidence: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        _nonempty(self.span_id, "span_id")
+        _nonempty(self.text, "lyric span text")
+        if self.verse_number < 1:
+            raise ValueError("verse_number must be at least 1")
+        if not self.event_ids or len(self.event_ids) != len(set(self.event_ids)):
+            raise ValueError("A lyric span needs unique event IDs")
+        if self.syllabic not in {"single", "begin", "middle", "end"}:
+            raise ValueError("Unsupported syllabic value")
+        if self.extender not in {None, "start", "continue", "stop"}:
+            raise ValueError("Unsupported lyric extender")
+        if self.source_confidence is not None and not 0 <= self.source_confidence <= 1:
+            raise ValueError("source_confidence must be between 0 and 1")
+
+
 @dataclass(frozen=True, slots=True)
 class NoteEvent:
     event_id: str
@@ -309,6 +336,8 @@ class ScoreDocument:
     composer: Optional[str] = None
     source_sha256: Optional[str] = None
     clefs: Mapping[int, Clef] = field(default_factory=dict)
+    lyric_spans: tuple[LyricSpan, ...] = ()
+    slurs: tuple[Slur, ...] = ()
 
     def __post_init__(self) -> None:
         if self.title:
@@ -324,6 +353,13 @@ class ScoreDocument:
             if not set(system.measure_ids).issubset(known_measures):
                 raise ValueError("Staff system references an unknown measure")
         known_systems = set(system_ids)
+        event_ids = {event.event_id for measure in self.measures for event in measure.events}
+        for span in self.lyric_spans:
+            if not set(span.event_ids).issubset(event_ids):
+                raise ValueError("Lyric span references an unknown event")
+        for slur in self.slurs:
+            if slur.start_event_id not in event_ids or slur.end_event_id not in event_ids:
+                raise ValueError("Score slur references an unknown event")
         if any(line.system_id not in known_systems for line in self.verse_lines):
             raise ValueError("Verse line references an unknown staff system")
         if any(staff < 1 for staff in self.clefs):
@@ -406,6 +442,18 @@ class ScoreDocument:
                 {"system_id": s.system_id, "measure_ids": list(s.measure_ids),
                  "source_page": s.source_page, "source_order": s.source_order,
                  "staff_count": s.staff_count} for s in self.systems
+            ],
+            "lyric_spans": [
+                {"span_id": span.span_id, "text": span.text,
+                 "verse_number": span.verse_number, "event_ids": list(span.event_ids),
+                 "syllabic": span.syllabic, "extender": span.extender,
+                 "source_confidence": span.source_confidence}
+                for span in self.lyric_spans
+            ],
+            "score_slurs": [
+                {"slur_id": slur.slur_id, "start_event_id": slur.start_event_id,
+                 "end_event_id": slur.end_event_id, "number": slur.number}
+                for slur in self.slurs
             ],
             "verse_lines": [
                 {"verse_number": line.verse_number, "system_id": line.system_id,
