@@ -289,9 +289,9 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     measures: list[Measure] = []
     systems: list[StaffSystem] = []
     lyric_open: dict[int, dict] = {}
+    pending_lyric_spans: list[tuple[int, dict]] = []
     slur_open: dict[tuple[int, int, str], str] = {}
     score_slurs: list[Slur] = []
-    pending_lyric_spans: list[tuple[int, dict]] = []
 
     for measure_index, raw_measure in enumerate(_children(part, "measure")):
         measure_id = f"m{measure_index + 1}"
@@ -383,7 +383,6 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                 if time_mod is not None:
                     actual = int(_required_text(time_mod, "actual-notes", "time modification"))
                     normal = int(_required_text(time_mod, "normal-notes", "time modification"))
-                    number = int(_text(time_mod, "normal-type", "1") or "1") if False else 1
                     tuplet_markers = _child(child, "notations")
                     marks = [] if tuplet_markers is None else _children(tuplet_markers, "tuplet")
                     group_number = int(marks[0].get("number", "1")) if marks else 1
