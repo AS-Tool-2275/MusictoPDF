@@ -64,14 +64,14 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
 
         at.button(key="load_canonical_musicxml").click().run()
         self.assertFalse(at.exception, msg=str(at.exception))
-        score = at.session_state.get("canonical_score")
-        self.assertIsNotNone(score)
+        self.assertIn("canonical_score", at.session_state)
+        score = at.session_state["canonical_score"]
         self.assertEqual(score.title, "Phase 5 Streamlit smoke test")
 
         at.button(key="render_canonical_score").click().run()
         self.assertFalse(at.exception, msg=str(at.exception))
-        artifact = at.session_state.get("canonical_score_render")
-        self.assertIsNotNone(artifact)
+        self.assertIn("canonical_score_render", at.session_state)
+        artifact = at.session_state["canonical_score_render"]
         self.assertTrue(artifact.pdf_bytes.startswith(b"%PDF-"))
         self.assertTrue(artifact.report["release_ready"])
         self.assertEqual(artifact.report["page_ratio"], "16:9")
