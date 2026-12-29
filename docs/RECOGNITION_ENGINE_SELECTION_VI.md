@@ -62,7 +62,7 @@ It is useful as a comparison candidate, not a release dependency.
 
 ## 3. OMR backend integration decision
 
-**Current Phase 4 decision: keep the strict external-engine JSON boundary and provide an opt-in isolated HOMR CLI adapter; do not bundle HOMR or Audiveris in the core application.**
+**Current Phase 4 decision: retain the strict external-engine JSON boundary and the opt-in isolated HOMR CLI adapter. HOMR is not bundled in the core application. Audiveris is excluded from the project scope by decision; no further evaluation or integration is planned.**
 
 HOMR 1.0.0 is the strongest near-term Python backend candidate found in this review:
 - It provides CPU and CUDA extras and exports MusicXML from image/PDF input.
@@ -72,7 +72,7 @@ HOMR 1.0.0 is the strongest near-term Python backend candidate found in this rev
 
 Therefore, if HOMR is selected after the benchmark, run it in an isolated environment/process and write ScoreFlow Music OMR JSON v1. Do not install it into the ScoreFlow core environment. Its approximate image positions must be retained as approximate evidence, not described as pixel-exact. ScoreFlow now includes `HomrMusicRecognitionEngine`, an isolated subprocess adapter that invokes an externally installed HOMR CLI, parses supported MusicXML note/rest events and maps approximate `imgpos` comments to explicitly approximate page evidence. The adapter is opt-in in Streamlit via `SCOREFLOW_HOMR_EXECUTABLE`; HOMR itself and its model weights are not installed or bundled by ScoreFlow. See `docs/HOMR_ISOLATED_BACKEND_VI.md`. The adapter is an integration candidate, not production acceptance.
 
-Audiveris remains a second candidate: mature OMR/editor workflow, MusicXML 4.0 subset export and manual correction, but Java runtime, AGPL-3.0 and source-coordinate integration require separate assessment.
+No second OMR engine is being evaluated in this phase. The implementation remains HOMR as an optional isolated adapter plus the vendor-neutral JSON bridge; live inference accuracy and production selection remain unaccepted.
 
 ## 4. OMR selection gate
 
@@ -107,7 +107,5 @@ events remain REVIEW.
   https://pypi.org/project/homr/
 - HOMR current command usage and approximate imgpos comments:
   https://github.com/liebharc/homr/blob/main/README.md
-- Audiveris handbook and known recognition limitations:
-  https://audiveris.github.io/audiveris/_pages/handbook/
 - Oemer repository and license:
   https://github.com/BreezeWhite/oemer
