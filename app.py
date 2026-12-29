@@ -518,6 +518,8 @@ if score_xml_upload is not None:
     if st.session_state.get("canonical_musicxml_sha256") != score_xml_hash:
         st.session_state.pop("canonical_score", None)
         st.session_state.pop("canonical_score_render", None)
+        st.session_state.pop("canonical_musicxml_review_attested", None)
+        st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state["canonical_musicxml_sha256"] = score_xml_hash
 
     if st.button("Đọc và kiểm tra MusicXML", key="load_canonical_musicxml"):
@@ -577,14 +579,38 @@ if canonical_score is not None:
     else:
         st.error("Semantic QA FAIL. Không cho phép render hoặc tải PDF.")
 
+    reviewer_id = st.text_input(
+        "Mã người kiểm duyệt bản nhạc",
+        key="canonical_musicxml_reviewer",
+        placeholder="Ví dụ: reviewer-01",
+        help="Ghi nhận người chịu trách nhiệm đối chiếu nốt, nhịp, lời ca và ký hiệu với bản nguồn.",
+    )
+    review_attested = st.checkbox(
+        "Tôi đã đối chiếu MusicXML với bản nguồn và xác nhận nội dung âm nhạc",
+        key="canonical_musicxml_review_attested",
+        help="Đây là xác nhận của người dùng, không phải kết quả tự động của OMR hoặc Semantic QA.",
+    )
     if validation.status != "FAIL" and st.button(
         "Dàn trang và tạo PDF vector 16:9",
         type="primary",
         key="render_canonical_score",
+        disabled=not (review_attested and reviewer_id.strip()),
     ):
         try:
             with st.spinner("Đang đo font, bố trí lyrics theo note anchors và render vector PDF..."):
-                st.session_state["canonical_score_render"] = render_score_pdf(canonical_score)
+                rendered_artifact = render_score_pdf(canonical_score)
+                rendered_artifact.report["human_review_attestation"] = {
+                    "confirmed": True,
+                    "reviewer_id": reviewer_id.strip(),
+                    "musicxml_sha256": score_xml_hash,
+                }
+                rendered_artifact.report["release_ready"] = (
+                    rendered_artifact.report["status"] == "PASS"
+                    and review_attested
+                    and bool(reviewer_id.strip())
+                )
+                rendered_artifact.report["preview_only"] = not rendered_artifact.report["release_ready"]
+                st.session_state["canonical_score_render"] = rendered_artifact
         except EngravingError as exc:
             st.session_state.pop("canonical_score_render", None)
             st.error(f"Không thể tái khắc an toàn: {exc}")
