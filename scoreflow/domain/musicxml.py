@@ -96,7 +96,16 @@ def _fraction_text(value: Fraction) -> str:
         )
     # Decimal conversion is exact for denominators containing only 2 and 5.
     from decimal import Decimal, localcontext
-    digits = max(10, len(str(abs(value.numerator))) + len(str(value.denominator)) + 4)
+    remaining = value.denominator
+    twos = fives = 0
+    while remaining % 2 == 0:
+        twos += 1
+        remaining //= 2
+    while remaining % 5 == 0:
+        fives += 1
+        remaining //= 5
+    scale = max(twos, fives)
+    digits = max(10, len(str(abs(value.numerator))) + scale + 4)
     with localcontext() as ctx:
         ctx.prec = digits
         out = Decimal(value.numerator) / Decimal(value.denominator)
@@ -580,6 +589,8 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
         raise MusicXMLCodecError("Cannot export a score with no measures")
     if score.verse_lines:
         raise UnsupportedMusicXMLFeature("Unanchored layout verse lines must be aligned to notes before MusicXML export")
+    if any(lyric.extender is not None for measure in score.measures for event in measure.events for lyric in event.lyrics):
+        raise UnsupportedMusicXMLFeature("Use ScoreDocument.lyric_spans for multi-note lyric extenders before MusicXML export")
     events_all = [event for measure in score.measures for event in measure.events]
     if not events_all:
         raise MusicXMLCodecError("Cannot export a score with no note or rest events")
