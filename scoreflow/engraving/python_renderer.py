@@ -194,6 +194,17 @@ def _check_supported_score(score: ScoreDocument) -> None:
                         f"Event {event.event_id}: microtonal pitch alteration {event.pitch.alter} "
                         "is not supported by this Bravura renderer profile."
                     )
+                expected_alter = {
+                    Accidental.DOUBLE_FLAT: Fraction(-2),
+                    Accidental.FLAT: Fraction(-1),
+                    Accidental.NATURAL: Fraction(0),
+                    Accidental.SHARP: Fraction(1),
+                    Accidental.DOUBLE_SHARP: Fraction(2),
+                }
+                if event.accidental is not None and event.pitch.alter != expected_alter[event.accidental]:
+                    raise EngravingError(
+                        f"Event {event.event_id}: printed accidental and pitch alteration disagree."
+                    )
                 if event.accidental not in {
                     None, Accidental.DOUBLE_FLAT, Accidental.FLAT, Accidental.NATURAL,
                     Accidental.SHARP, Accidental.DOUBLE_SHARP,
@@ -239,8 +250,12 @@ def _staff_reference_y(score: ScoreDocument, staff: int, top_px: float,
         raise EngravingError(f"Staff {staff} has no clef; note pitch cannot be positioned safely.")
     bottom = top_px + staff_space * 8
     if clef.sign is ClefSign.G:
+        if clef.line != 2:
+            raise EngravingError("Only the standard treble clef on line 2 is currently supported.")
         reference_line_from_bottom = 1
     elif clef.sign is ClefSign.F:
+        if clef.line != 4:
+            raise EngravingError("Only the standard bass clef on line 4 is currently supported.")
         reference_line_from_bottom = 3
     elif clef.sign is ClefSign.C:
         reference_line_from_bottom = clef.line - 1
@@ -283,17 +298,10 @@ def _draw_ledger_lines(page, x_px: float, y_px: float, top_px: float,
 
 def _draw_accidental(page, font_name: str, accidental: Accidental | None,
                      pitch_alter: Fraction, x_px: float, y_px: float, staff_space: float) -> float:
+    # A pitch alteration is sounding semantics and may come from a key
+    # signature. Only the explicit accidental field represents a printed glyph.
     actual = accidental
     if actual is None:
-        if pitch_alter == 1:
-            actual = Accidental.SHARP
-        elif pitch_alter == -1:
-            actual = Accidental.FLAT
-        elif pitch_alter == 2:
-            actual = Accidental.DOUBLE_SHARP
-        elif pitch_alter == -2:
-            actual = Accidental.DOUBLE_FLAT
-    if actual is None or (actual is Accidental.NATURAL and pitch_alter == 0):
         return x_px
     glyph = {
         Accidental.SHARP: _GLYPHS["sharp"],
@@ -544,9 +552,7 @@ def _draw_system(page, score: ScoreDocument, plan: ScoreLayoutPlan, system,
         for staff, top in staff_tops.items():
             right_x = measure_position.x + measure_position.width
             _draw_barline(page, measure.right_barline, right_x, top, staff_space)
-            if measure_index == 0 and (
-                measure.left_barline is not BarlineStyle.REGULAR or measure.repeat_forward
-            ):
+            if measure.left_barline is not BarlineStyle.REGULAR or measure.repeat_forward:
                 _draw_barline(page, measure.left_barline, measure_position.x, top, staff_space)
             if measure.repeat_forward:
                 for dot_y in (top + staff_space * 3, top + staff_space * 5):
