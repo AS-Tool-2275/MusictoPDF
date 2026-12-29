@@ -119,3 +119,17 @@ PR #38 bổ sung adapter gọi HOMR CLI trong môi trường độc lập (`docs
 - giữ toàn bộ output ở REVIEW.
 
 Đây là bước hoàn thiện đường tích hợp backend, không phải production acceptance. Cần cài/chạy HOMR thực tế trong môi trường được phê duyệt, rà soát license, và đánh giá trên corpus có ground truth trước khi đóng Giai đoạn 4.
+
+
+## 10. Hardening adapter và benchmark runner
+
+PR #38 được bổ sung các kiểm tra fail-closed cho adapter HOMR:
+
+- MusicXML \`backup\`/\`forward\` dùng một musical cursor chung trong từng measure; cursor được giữ dưới dạng \`Fraction\` theo quarter-note units.
+- \`divisions\` được kế thừa qua các measure trong cùng part và được cập nhật tại đúng vị trí khi MusicXML thay đổi giá trị.
+- File có nhiều part bị từ chối vì contract \`MusicSymbolObservation\` hiện tại chưa giữ part identity; không gộp các part có cùng staff/voice number.
+- Backup vượt qua đầu measure, duration/divisions không hợp lệ, staff không hợp lệ và orphan chord note đều không được âm thầm chuẩn hóa.
+- Bổ sung test cho shared cursor, voice thứ hai, divisions inheritance/change, multi-part rejection, backup underflow, subprocess success/missing executable/timeout/non-zero exit.
+- Thêm \`scripts/benchmark_homr_pdf.py\` để chạy trực tiếp từ PDF/ảnh cục bộ, xuất artifact JSON và ghi rõ accuracy chưa đo nếu thiếu human ground truth. Runner không upload hoặc sửa source.
+
+Những kiểm thử này tăng độ tin cậy của adapter và đường benchmark; chúng vẫn không thay thế inference HOMR thực tế trên score corpus. Không đưa ra production accuracy claim từ deterministic fixtures.
