@@ -16,6 +16,14 @@ class FlagDirection(str, Enum):
 
 
 # Unicode code points from the SMuFL standard, not textual backslash-u strings.
+FLAG_SUFFIXES = {1: "8th", 2: "16th", 3: "32nd", 4: "64th"}
+
+
+def _flag_glyph_name(count: int, direction: FlagDirection) -> str:
+    suffix = "Up" if direction is FlagDirection.UP else "Down"
+    return f"flag{FLAG_SUFFIXES[count]}{suffix}"
+
+
 FLAG_GLYPHS: dict[tuple[int, FlagDirection], str] = {
     (1, FlagDirection.UP): "\uE240",
     (1, FlagDirection.DOWN): "\uE241",
@@ -43,7 +51,7 @@ class FlagSpec:
 
     @property
     def glyph_name(self) -> str:
-        return f"flag{8 * (2 ** (self.beams_or_flags - 1))}th{'Up' if self.direction is FlagDirection.UP else 'Down'}"
+        return _flag_glyph_name(self.beams_or_flags, self.direction)
 
 
 class FlagRenderer:
@@ -93,7 +101,7 @@ class FlagRenderer:
             stem_tip = note_y - round(3.5 * ss) if stem_up else note_y + round(3.5 * ss)
             draw.line((stem_x, note_y, stem_x, stem_tip), fill="#111111", width=max(2, round(1.1 * scale)))
 
-            glyph_name = f"flag{8 * (2 ** (count - 1))}th{'Up' if stem_up else 'Down'}"
+            glyph_name = _flag_glyph_name(count, direction)
             anchor_name = "stemUpNW" if stem_up else "stemDownSW"
             anchor = self._metadata.get("glyphsWithAnchors", {}).get(glyph_name, {}).get(anchor_name)
             if not anchor or len(anchor) != 2:
