@@ -14,7 +14,7 @@ from scoreflow.recognition.contracts import (
     RecognitionStatus, TextRecognitionArtifact, TextRole, TextSpan,
 )
 from scoreflow.recognition.evaluation import evaluate_text_recognition
-from scoreflow.recognition.paddle_text import PaddleTextRecognitionEngine
+from scoreflow.recognition.paddle_text import PaddleTextOCRConfig, PaddleTextRecognitionEngine
 from scoreflow.recognition.preview import render_text_overlay
 from scoreflow.recognition.text_agent import (
     PaddleTextRecognitionAgent, TextRecognitionAgentConfig,
@@ -192,6 +192,29 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
         other = TextRecognitionArtifact("f" * 64, "predicted", ())
         with self.assertRaisesRegex(ValueError, "same source hash"):
             evaluate_text_recognition(reference, other)
+
+    def test_paddle_config_validates_language_device_and_model(self):
+        self.assertEqual(PaddleTextOCRConfig().language, "vi")
+        self.assertEqual(PaddleTextOCRConfig().device, "cpu")
+        self.assertEqual(PaddleTextOCRConfig(device="gpu:3").device, "gpu:3")
+        with self.assertRaises(ValueError):
+            PaddleTextOCRConfig(device="cuda")
+        with self.assertRaises(ValueError):
+            TextRecognitionAgentConfig(minimum_ocr_confidence=1.1)
+
+    def test_evaluator_rejects_different_page_raster_even_with_same_source(self):
+        source = make_source()
+        gold = make_span(source, "gold", "Lời ca", 100, 260, 80, 20,
+                         role=TextRole.LYRIC, status=RecognitionStatus.CONFIRMED)
+        wrong_page_evidence = replace(gold.evidence, page_image_sha256="f" * 64)
+        pred = replace(
+            gold, span_id="pred", status=RecognitionStatus.REVIEW,
+            evidence=wrong_page_evidence,
+        )
+        reference = TextRecognitionArtifact(source.source_sha256, "gold", (gold,))
+        predicted = TextRecognitionArtifact(source.source_sha256, "pred", (pred,))
+        with self.assertRaisesRegex(ValueError, "page-raster hash"):
+            evaluate_text_recognition(reference, predicted)
 
     def test_artifact_summary_reports_role_and_status_counts(self):
         source = make_source()
