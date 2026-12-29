@@ -235,6 +235,9 @@ class MusicRecognitionArtifact:
             raise ValueError("Music evidence must reference the artifact source")
         if any(item.evidence.source_sha256 != self.source_sha256 for item in self.measure_candidates):
             raise ValueError("Measure evidence must reference the artifact source")
+        measure_ids = [item.measure_id for item in self.measure_candidates]
+        if len(measure_ids) != len(set(measure_ids)):
+            raise ValueError("Music measure candidate identifiers must be unique")
 
     def to_dict(self) -> dict[str, object]:
         return {
