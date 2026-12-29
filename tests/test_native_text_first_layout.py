@@ -101,6 +101,17 @@ class TextFirstLayoutTests(unittest.TestCase):
                 line(2, "system-2", 1, 300, 900, ["Chúa"]),
             ])
 
+    def test_vietnamese_lyric_tokenizer_preserves_syllables_and_punctuation(self):
+        from scoreflow.layout.text_first import tokenize_vietnamese_lyric
+        tokens = tokenize_vietnamese_lyric("  Lạy   Chúa, con đến! ", source_order_start=5)
+        self.assertEqual([token.text for token in tokens], ["Lạy", "Chúa,", "con", "đến!"])
+        self.assertEqual([token.source_order for token in tokens], [5, 6, 7, 8])
+
+    def test_vietnamese_lyric_tokenizer_rejects_empty_input(self):
+        from scoreflow.layout.text_first import tokenize_vietnamese_lyric
+        with self.assertRaisesRegex(ValueError, "at least one syllable"):
+            tokenize_vietnamese_lyric("   ")
+
     def test_fixed_font_size_cannot_be_silently_changed(self):
         with self.assertRaisesRegex(ValueError, "fixes lyric text at 31 px"):
             TextFirstLayoutConfig(font_size_px=28)

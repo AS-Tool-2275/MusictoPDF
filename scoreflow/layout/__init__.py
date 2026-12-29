@@ -10,6 +10,7 @@ from .text_first import (
     VerseTextLayout,
     layout_verse_text,
     notes_phase_ready,
+    tokenize_vietnamese_lyric,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "VerseTextLayout",
     "layout_verse_text",
     "notes_phase_ready",
+    "tokenize_vietnamese_lyric",
 ]

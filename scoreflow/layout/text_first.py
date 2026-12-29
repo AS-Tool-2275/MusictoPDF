@@ -139,6 +139,28 @@ class TextFirstLayoutConfig:
             raise ValueError("font_path must not be empty")
 
 
+def tokenize_vietnamese_lyric(
+    text: str,
+    *,
+    source_order_start: int = 0,
+) -> tuple[LyricToken, ...]:
+    """Split a recognized Vietnamese lyric line into whitespace-delimited syllables.
+
+    Vietnamese orthographic spaces separate syllable units. Punctuation stays
+    attached to its source syllable. This does not infer melisma, syllabic
+    begin/middle/end values, or note anchors.
+    """
+    if source_order_start < 0:
+        raise ValueError("source_order_start must be non-negative")
+    syllables = text.split()
+    if not syllables:
+        raise ValueError("Lyric text must contain at least one syllable")
+    return tuple(
+        LyricToken(text=value, source_order=source_order_start + index)
+        for index, value in enumerate(syllables)
+    )
+
+
 def _load_font(config: TextFirstLayoutConfig) -> tuple[ImageFont.FreeTypeFont, str, str]:
     path = Path(config.font_path)
     font = ImageFont.truetype(str(path), config.font_size_px)
