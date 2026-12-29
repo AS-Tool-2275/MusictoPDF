@@ -15,15 +15,16 @@ class FlagDirection(str, Enum):
     DOWN = "down"
 
 
+# Unicode code points from the SMuFL standard, not textual backslash-u strings.
 FLAG_GLYPHS: dict[tuple[int, FlagDirection], str] = {
-    (1, FlagDirection.UP): "\\uE240",
-    (1, FlagDirection.DOWN): "\\uE241",
-    (2, FlagDirection.UP): "\\uE242",
-    (2, FlagDirection.DOWN): "\\uE243",
-    (3, FlagDirection.UP): "\\uE244",
-    (3, FlagDirection.DOWN): "\\uE245",
-    (4, FlagDirection.UP): "\\uE246",
-    (4, FlagDirection.DOWN): "\\uE247",
+    (1, FlagDirection.UP): "\uE240",
+    (1, FlagDirection.DOWN): "\uE241",
+    (2, FlagDirection.UP): "\uE242",
+    (2, FlagDirection.DOWN): "\uE243",
+    (3, FlagDirection.UP): "\uE244",
+    (3, FlagDirection.DOWN): "\uE245",
+    (4, FlagDirection.UP): "\uE246",
+    (4, FlagDirection.DOWN): "\uE247",
 }
 
 
@@ -42,7 +43,7 @@ class FlagSpec:
 
     @property
     def glyph_name(self) -> str:
-        return f"flag{8 * (2 ** (self.beams_or_flags - 1))}{'th'}{'Up' if self.direction is FlagDirection.UP else 'Down'}"
+        return f"flag{8 * (2 ** (self.beams_or_flags - 1))}th{'Up' if self.direction is FlagDirection.UP else 'Down'}"
 
 
 class FlagRenderer:
@@ -97,8 +98,6 @@ class FlagRenderer:
             anchor = self._metadata.get("glyphsWithAnchors", {}).get(glyph_name, {}).get(anchor_name)
             if not anchor or len(anchor) != 2:
                 raise ValueError(f"Missing Bravura anchor {anchor_name} for {glyph_name}.")
-            # SMuFL anchor coordinates are expressed in staff spaces; Pillow's
-            # 'ls' anchor is the glyph's left-baseline origin.
             baseline_x = stem_x - anchor[0] * ss
             baseline_y = stem_tip + anchor[1] * ss
             draw.text((round(baseline_x), round(baseline_y)), FLAG_GLYPHS[(count, direction)],
