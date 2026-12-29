@@ -1,135 +1,69 @@
 # Nghiệm thu Giai đoạn 4 — Music Recognition Agent
 
-**Branch:** `feature/music-recognition-agent-v1`  
-**Phạm vi:** Python Music Recognition Agent, OMR engine contract/JSON bridge, source evidence, human review/correction, evaluation harness và Streamlit integration.
+**Trạng thái:** CODE ACCEPTED / MERGED TO MAIN  
+**Pull Request:** #38 — https://github.com/AS-Tool-2275/MusictoPDF/pull/38  
+**Merge commit:** 8759aa9f0a658d9c26b4558d22524bf7e362ef96  
+**CI:** https://github.com/AS-Tool-2275/MusictoPDF/actions/runs/52553415936  
+**Kết quả CI:** Python 3.11 compile PASS; 143 tests PASS.
 
-## 1. Kiến trúc
+Giai đoạn 4 được chốt ở mức hoàn thành code/integration và review workflow theo quyết định dự án. Không dùng kết quả CI để tuyên bố live OMR accuracy.
 
-```text
-SourceAnalysis (immutable page rasters + hashes)
-          |
-External OMR engine
-          |  ScoreFlow Music OMR JSON v1
-          v
-JSONMusicRecognitionEngine (strict input validation)
-          |
-MusicRecognitionAgent (Python)
-          |  NoteCandidate + MusicMeasureCandidate
-          |  pitch/duration/onset as exact rational values
-          |  page/staff/voice/source order + bbox/polygon
-          v
-MusicRecognitionArtifact (all model hypotheses = REVIEW)
-          |
-Streamlit human review/correction
-          |  CONFIRMED / REJECTED / REVIEW
-          |  reviewer ID + note + raw engine hypothesis retained
-          v
-Reviewed MusicRecognitionArtifact
-          |
-Human-reference evaluation
-```
+## 1. Phạm vi đã hoàn thành
 
-Music Recognition Agent là Python. OMR engine được tách sau protocol để không khóa ScoreFlow vào một vendor/model hoặc license cụ thể. JSON bridge là adapter vận chuyển có kiểm tra; nó không tự nhận dạng hình ảnh và không giả vờ là model OMR.
+- Python MusicRecognitionAgent với engine protocol độc lập.
+- Strict ScoreFlow Music OMR JSON v1 bridge.
+- Source SHA-256 và page-raster SHA-256 provenance.
+- Exact rational pitch alteration, duration và onset.
+- NoteCandidate / MusicMeasureCandidate immutable artifacts.
+- Candidate từ engine luôn bắt đầu ở REVIEW.
+- Streamlit import, review, correction và JSON export.
+- Human-reference evaluator cho detection precision/recall/F1, pitch, duration và rest accuracy.
+- HOMR isolated CLI adapter, không thêm dependency HOMR/NumPy 2.x vào core runtime.
+- Local PDF/image benchmark runner: scripts/benchmark_homr_pdf.py.
 
-## 2. Contract và source provenance
+## 2. HOMR adapter
 
-### MusicSymbolObservation
-- page index và page raster SHA-256 phải khớp chính xác với `SourceAnalysis`.
-- normalized bbox và polygon (nếu engine cung cấp).
-- staff index, voice, source order, measure number.
-- pitch step/octave/alteration; duration và onset dạng rational numerator/denominator.
-- rest, accidental, note type, dots, tie start/stop, beam group.
-- confidence trong [0,1].
+HOMR chỉ được gọi khi người triển khai tự cài nó trong môi trường Python độc lập và cấu hình SCOREFLOW_HOMR_EXECUTABLE.
 
-### MusicMeasureObservation
-- measure number, staff, source order và geometry.
-- time signature, key signature, clef nếu engine có nhận dạng.
-- measure candidate cũng ở REVIEW.
+Adapter:
+- chạy executable bên ngoài qua subprocess, không dùng shell;
+- tạo workspace tạm riêng theo từng trang, có timeout;
+- đọc MusicXML score-partwise one-part subset;
+- giữ pitch, duration, onset ở dạng Fraction;
+- xử lý backup/forward bằng một musical cursor chung;
+- kế thừa divisions qua measure và cập nhật khi divisions thay đổi;
+- từ chối multi-part vì contract hiện tại chưa bảo toàn part identity;
+- dùng imgpos chỉ như attention point ước lượng, không coi là notehead bounding box;
+- dùng confidence=0.0 làm sentinel không có confidence đã hiệu chuẩn;
+- bỏ qua event thiếu imgpos kèm warning, từ chối tọa độ nằm ngoài trang;
+- giữ mọi output ở REVIEW.
 
-### Invariants
-- Agent không sửa source bytes/raster, TextRecognitionArtifact hoặc canonical Score.
-- Tất cả kết quả do model tạo ra bắt đầu ở REVIEW, không phụ thuộc confidence.
-- Hash trang sai, page index sai, duplicate source order hoặc schema sai → reject toàn bộ trang/payload liên quan, không ghép nhầm.
-- Pitch, duration và onset giữ Fraction; không làm tròn.
-- Không tự điền pitch/duration còn thiếu; candidate thiếu thông tin vẫn REVIEW.
-- Không tự hoàn tất measure, thêm/xóa nốt/rest, hoặc suy luận tie/slur/beam khi engine không cung cấp.
+Không chọn hoặc tích hợp Audiveris trong Phase 4.
 
-## 3. Human review
+## 3. Kiểm thử
 
-Streamlit cho phép:
-- nạp OMR JSON đã gắn với đúng source SHA-256;
-- xem pitch, duration, rest, confidence, staff, measure và bbox;
-- sửa pitch (ví dụ C4, F#4, Bb3), duration (quarter-note units dạng phân số), rest flag;
-- CONFIRMED / REJECTED / REVIEW;
-- ghi reviewer ID và note;
-- xuất artifact JSON.
+143 test Python 3.11 trên HEAD cuối PR đã PASS, gồm:
+- schema/provenance và source hash checks;
+- exact rational music fields;
+- human review invariants;
+- evaluator reference restrictions;
+- HOMR MusicXML parser và imgpos handling;
+- shared measure cursor, backup/forward và divisions inheritance;
+- multi-part rejection và backup underflow;
+- isolated subprocess success/missing executable/timeout/non-zero exit;
+- benchmark report safety/accuracy claims.
 
-CONFIRMED bắt buộc duration chính xác; pitched event cần pitch; rest không được mang pitch. Artifact gốc trước review không bị mutate. Sau hiệu chỉnh, `engine_pitch` và `engine_duration` vẫn giữ giả thuyết gốc để đối chiếu.
+## 4. Giới hạn còn được công khai
 
-## 4. Evaluation harness
+- HOMR và model weights không được đóng gói/cài sẵn.
+- PR/CI dùng deterministic fixtures; không chạy live inference model.
+- Chưa có bộ human-labelled Vietnamese choir-score corpus để đo real-world pitch/duration/measure accuracy.
+- PDF “Lúa và cỏ lùng” chưa có MusicXML ground truth được người kiểm duyệt xác nhận khớp chính xác.
+- HOMR imgpos không phải tọa độ notehead pixel-exact; adapter không ánh xạ đầy đủ measure geometry, multi-staff/part, lyrics/chords, repeats/endings, tuplets và mọi ký hiệu mở rộng.
+- Benchmark không có human ground truth phải ghi NOT_MEASURED_NO_HUMAN_GROUND_TRUTH. Không tuyên bố 98–100% accuracy hoặc semantic equivalence.
 
-`evaluate_music_recognition(reference, predicted)`:
-- reference bắt buộc là candidate đã human-confirmed;
-- cùng source SHA-256;
-- matching one-to-one theo page, staff và bbox IoU;
-- đo event precision/recall/F1, pitch accuracy, duration accuracy và rest accuracy;
-- báo event bị miss và prediction dư.
+## 5. Quy tắc tiếp tục
 
-Đây là metric cấp symbol trên các candidate đã match. Muốn nghiệm thu toàn bản nhạc cần bổ sung corpus có nhãn chuẩn cho measure structure, voice, accidentals, ties, beams, tuplets, barlines, repeats và musical equivalence.
+Phase 4 code/integration được đóng và đã merge vào main. Nếu sau này bật live HOMR trong môi trường triển khai, phải cài isolated runtime được phê duyệt, rà soát license/model weights, chạy PDF thật và kiểm duyệt event trước khi xác nhận MusicXML.
 
-## 5. JSON bridge
-
-Schema version 1 được mô tả tại `docs/MUSIC_RECOGNITION_JSON_V1_VI.md`. External OMR engine phải xuất page-relative bbox/polygon và exact source/page hashes. Bridge kiểm tra source hash ngay khi nạp, agent kiểm tra page raster hash khi chạy.
-
-## 6. Điều kiện code acceptance
-
-| Gate | Điều kiện |
-|---|---|
-| Python agent | Engine protocol, deterministic orchestration, source-bound artifacts |
-| Musical data | Exact pitch alteration, duration/onset, rest, staff, voice and measure metadata |
-| Provenance | Source/page SHA-256, normalized bbox/polygon |
-| Safety | Model candidates remain REVIEW; no automatic repairs |
-| Human review | Confirm/reject/reopen, corrections, reviewer provenance |
-| Evaluation | Human-reference event detection and symbolic metrics |
-| UI | JSON import, candidate review, correction and export |
-| Regression | Compile + full repository tests green on final PR HEAD |
-
-## 7. Giới hạn không được che giấu
-
-- Repository hiện có adapter `HomrMusicRecognitionEngine` để gọi HOMR CLI được cài độc lập và chuyển một subset MusicXML note/rest vào Python Agent. HOMR và model weights **không được đóng gói/cài sẵn**, chưa được chọn làm production backend; adapter chỉ dùng `imgpos` ước lượng, không tạo measure geometry và không ánh xạ đầy đủ mọi semantics. Giai đoạn này cũng giữ strict JSON bridge cho các backend khác.
-- CI dùng fake engine và fixture MusicXML tổng hợp; không chạy model HOMR và không chứng minh khả năng đọc nốt từ PDF/ảnh thật. HOMR adapter tests chỉ xác nhận subprocess boundary/parser/provenance trên fixture.
-- Chưa có human-labelled Vietnamese choir-score corpus để đo pitch/duration/measure accuracy. PDF “Lúa và cỏ lùng” có trong thư viện, nhưng chưa có MusicXML ground truth được con người xác nhận cho đúng bản đó.
-- Chưa thể tuyên bố độ chính xác 98–100%, production OMR hoặc semantic equivalence.
-- Audiveris là một lựa chọn backend khả thi cho printed common Western notation nhưng tài liệu upstream xác nhận engine không hoàn hảo, hỗ trợ ký hiệu phổ thông và yêu cầu người dùng kiểm tra/sửa kết quả. Không được coi output MusicXML của nó là ground truth.
-- Strict MusicXML codec của ScoreFlow hiện giới hạn một part/profile; mọi feature ngoài profile phải tiếp tục fail-closed.
-
-## 8. Release rule
-
-Chỉ đánh dấu Phase 4 là code-complete khi CI xanh trên HEAD cuối PR. Chỉ đánh dấu accepted in main sau merge. Production acceptance cần chọn/đóng gói backend, đánh giá corpus thật và xác nhận thủ công các trường hợp mơ hồ.
-
-
-## 9. Cập nhật tích hợp HOMR
-
-PR #38 bổ sung adapter gọi HOMR CLI trong môi trường độc lập (`docs/HOMR_ISOLATED_BACKEND_VI.md`). Adapter:
-- không cài HOMR vào core runtime;
-- parse subset MusicXML score-partwise gồm pitched notes/rests, pitch alteration, duration, onset, staff/voice, accidental, dots và tie flags;
-- dùng `imgpos` làm attention point ước lượng; event thiếu vị trí bị bỏ qua kèm warning;
-- đánh dấu confidence 0.0 là sentinel “không có confidence”, không diễn giải thành xác suất;
-- không suy ra beam grouping, measure bounding boxes, lyrics/chords, tuplets hoặc repeat semantics;
-- giữ toàn bộ output ở REVIEW.
-
-Đây là bước hoàn thiện đường tích hợp backend, không phải production acceptance. Cần cài/chạy HOMR thực tế trong môi trường được phê duyệt, rà soát license, và đánh giá trên corpus có ground truth trước khi đóng Giai đoạn 4.
-
-
-## 10. Hardening adapter và benchmark runner
-
-PR #38 được bổ sung các kiểm tra fail-closed cho adapter HOMR:
-
-- MusicXML \`backup\`/\`forward\` dùng một musical cursor chung trong từng measure; cursor được giữ dưới dạng \`Fraction\` theo quarter-note units.
-- \`divisions\` được kế thừa qua các measure trong cùng part và được cập nhật tại đúng vị trí khi MusicXML thay đổi giá trị.
-- File có nhiều part bị từ chối vì contract \`MusicSymbolObservation\` hiện tại chưa giữ part identity; không gộp các part có cùng staff/voice number.
-- Backup vượt qua đầu measure, duration/divisions không hợp lệ, staff không hợp lệ và orphan chord note đều không được âm thầm chuẩn hóa.
-- Bổ sung test cho shared cursor, voice thứ hai, divisions inheritance/change, multi-part rejection, backup underflow, subprocess success/missing executable/timeout/non-zero exit.
-- Thêm \`scripts/benchmark_homr_pdf.py\` để chạy trực tiếp từ PDF/ảnh cục bộ, xuất artifact JSON và ghi rõ accuracy chưa đo nếu thiếu human ground truth. Runner không upload hoặc sửa source.
-
-Những kiểm thử này tăng độ tin cậy của adapter và đường benchmark; chúng vẫn không thay thế inference HOMR thực tế trên score corpus. Không đưa ra production accuracy claim từ deterministic fixtures.
+Phase 5 tiêu thụ canonical MusicXML đã kiểm duyệt; không được tự nâng trạng thái REVIEW của OMR thành CONFIRMED.
