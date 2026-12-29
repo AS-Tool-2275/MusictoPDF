@@ -100,6 +100,7 @@ class TextSpan:
             "page_image_sha256": self.evidence.page_image_sha256,
             "page_index": self.evidence.page_index,
             "bbox": {"x": box.x, "y": box.y, "width": box.width, "height": box.height},
+            "polygon": [list(point) for point in self.evidence.polygon],
             "region_label": self.evidence.region_label,
             "staff_index": self.staff_index,
             "line_index": self.line_index,
