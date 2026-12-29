@@ -1,5 +1,7 @@
 import unittest
 
+from scoreflow.engraving.flags import FlagDirection, FlagRenderer, FlagSpec
+
 from scoreflow.engraving.font_manager import (
     load_default_font_bytes,
     load_default_metadata,
@@ -23,6 +25,16 @@ class BundledBravuraTests(unittest.TestCase):
 
     def test_assets_validate_together(self):
         self.assertEqual(validate_font_assets()["fontName"], "Bravura")
+
+    def test_flag_specs_use_canonical_smufl_names(self):
+        expected = ("8th", "16th", "32nd", "64th")
+        for count, suffix in enumerate(expected, start=1):
+            self.assertEqual(FlagSpec(count, FlagDirection.UP).glyph_name, f"flag{suffix}Up")
+            self.assertEqual(FlagSpec(count, FlagDirection.DOWN).glyph_name, f"flag{suffix}Down")
+
+    def test_flag_renderer_renders_all_eight_examples(self):
+        image = FlagRenderer().render_sheet(staff_space=21, dpi_scale=1.0)
+        self.assertEqual(image.size, (900, 520))
 
 
 if __name__ == "__main__":
