@@ -7,8 +7,8 @@ the Git archive branch for reference and recovery; it is not the active runtime.
 ## Current implementation status
 
 **Milestone 1 — foundation: CI PASS.**  
-**Milestone 2 — Source Analyzer and system grouping: implemented; CI validation pending.**  
-**Milestone 3 — OCR adapter, recognition contracts, text-lane candidates, and parallel agent orchestration: implemented; CI validation pending.**
+**Milestone 2 — Canonical Music Domain Model v2: merged to main; CI PASS (96 tests on PR head).**  
+**Milestone 3 — Text Recognition Agent: implemented on feature branch; CI validation pending.**
 
 Implemented on main:
 - A direct Streamlit entry point in app.py.
@@ -21,16 +21,22 @@ Implemented on main:
   based on horizontal overlap, staff spacing, and inter-staff distance.
 - Independent Text Recognition and Music Recognition artifact contracts.
 - A PaddleOCR 3.8.0 adapter configured for Vietnamese PP-OCRv6. It retains
-  polygon evidence and confidence and leaves semantic role as UNKNOWN/REVIEW.
-- A conservative geometry-based classifier for chord-lane, lyric-lane, and
-  verse-marker candidates. Every auto-tagged span remains REVIEW.
+  polygon evidence, OCR confidence and exact source/page hashes.
+- A single semantic classifier for title, composer, lyric, verse marker, chord,
+  and credit suggestions. OCR confidence and semantic-role confidence remain
+  separate, and every suggestion stays REVIEW.
+- A complete PaddleTextRecognitionAgent pipeline, source-aligned OCR overlay,
+  Streamlit review table, and JSON evidence export.
+- A human-reference evaluation harness for text-region detection, exact text
+  accuracy and semantic-role accuracy.
 - A parallel recognition orchestrator that isolates agent failures and creates
   a RecognitionBundle only when both agents succeed against the same source hash.
 - Optional OCR dependencies separated from the core Streamlit requirements.
 
 Not yet implemented:
-- Live PaddleOCR inference and acceptance against a representative Vietnamese score corpus.
-- Fully verified title/composer/credit classification.
+- Live PaddleOCR model inference in the CI environment and measured performance
+  against a representative human-verified Vietnamese score corpus.
+- Corpus-level verification of title/composer/credit heuristics.
 - The production OMR engine for note/rest/pitch/duration recovery.
 - Cross-agent semantic reconciliation and conflict resolution.
 - Universal Text-First Engraving Algorithm.
@@ -72,11 +78,16 @@ Install PaddlePaddle 3.2.0 from the official CPU wheel index first, then install
 requirements-recognition.txt. The base Streamlit app does not install this
 large inference runtime automatically.
 
-The adapter emits raw text spans with geometry and confidence. Their role
-remains UNKNOWN and their status REVIEW until classification. The geometry
-classifier may tag likely chord, lyric, or verse-marker lanes, but it never
-upgrades them to CONFIRMED. Actual OCR model inference and song-corpus accuracy
-remain unverified.
+The adapter emits raw text spans with polygon-derived page coordinates,
+OCR confidence, source SHA-256 and page-raster SHA-256. The Text Recognition
+Agent then suggests TITLE, COMPOSER, LYRIC, VERSE_MARKER, CHORD or CREDIT from
+explicit labels and conservative page/staff geometry. OCR confidence and role
+confidence are separate fields. Every suggestion remains REVIEW; the agent
+never autocorrects Vietnamese spelling or confirms a role. Install the optional
+CPU runtime with `python -m pip install -r requirements-recognition.txt`.
+Actual model inference and accuracy on a human-labelled choir-score corpus
+must still be measured; CI uses injected OCR results and does not claim a
+98–100% recognition score.
 
 ## Parallel recognition orchestration
 
