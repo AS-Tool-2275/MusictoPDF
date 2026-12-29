@@ -131,12 +131,12 @@ class TextRecognitionPhase3Tests(unittest.TestCase):
             page,
             staff_groups=(
                 StaffGroupCandidate(1, (100, 110, 120, 130, 140), 40, 460, 10.0, 0.95),
-                StaffGroupCandidate(2, (165, 175, 185, 195, 205), 40, 460, 10.0, 0.95),
+                StaffGroupCandidate(2, (150, 160, 170, 180, 190), 40, 460, 10.0, 0.95),
             ),
         )
         raw = TextRecognitionArtifact(
             source.source_sha256, "fake",
-            (make_span(source, "ambiguous", "Alleluia", 100, 150, 100, 10),),
+            (make_span(source, "ambiguous", "Alleluia", 100, 142, 100, 6),),
         )
         from scoreflow.recognition.text_lanes import classify_text_spans
         result = classify_text_spans(raw, (ambiguous_page,))
