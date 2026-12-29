@@ -51,13 +51,19 @@ class SourceEvidence:
         if self.polygon:
             if len(self.polygon) < 3:
                 raise ValueError("A source polygon needs at least three points")
-            left, top = self.bbox.x, self.bbox.y
-            right, bottom = left + self.bbox.width, top + self.bbox.height
+            normalized_points = []
             for point in self.polygon:
-                if len(point) != 2 or not all(math.isfinite(value) for value in point):
+                if not isinstance(point, (tuple, list)) or len(point) != 2:
+                    raise ValueError("Polygon points must be coordinate pairs")
+                x, y = float(point[0]), float(point[1])
+                if not math.isfinite(x) or not math.isfinite(y):
                     raise ValueError("Polygon points must contain two finite coordinates")
-                x, y = point
                 if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
                     raise ValueError("Polygon points must stay inside the normalized page")
+                normalized_points.append((x, y))
+            object.__setattr__(self, "polygon", tuple(normalized_points))
+            left, top = self.bbox.x, self.bbox.y
+            right, bottom = left + self.bbox.width, top + self.bbox.height
+            for x, y in normalized_points:
                 if x < left - 1e-6 or x > right + 1e-6 or y < top - 1e-6 or y > bottom + 1e-6:
                     raise ValueError("Bounding box must enclose every polygon point")
