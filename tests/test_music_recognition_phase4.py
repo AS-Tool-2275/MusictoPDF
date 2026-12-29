@@ -17,6 +17,8 @@ from scoreflow.recognition.music_agent import (
     MusicPageObservations,
     MusicRecognitionAgent,
     MusicRecognitionAgentConfig,
+    MusicReviewDecision,
+    apply_music_reviews,
     MusicSymbolObservation,
 )
 from scoreflow.source import analyze_source
@@ -106,6 +108,60 @@ class MusicRecognitionAgentTests(unittest.TestCase):
         self.assertEqual(candidate.time_signature, TimeSignature(3, 4))
         self.assertEqual(candidate.key_signature, KeySignature(2, "major"))
         self.assertEqual(candidate.clef, Clef(ClefSign.G, 2))
+
+    def test_human_review_confirms_corrected_pitch_and_duration_without_mutating_raw_artifact(self):
+        source = make_source()
+        observation = MusicSymbolObservation(
+            0, NormalizedBoundingBox(.1, .2, .05, .05), .91, 1, 0,
+            pitch=Pitch("C", 4), duration=Duration(Fraction(1, 1)),
+        )
+        artifact = MusicRecognitionAgent(FakeMusicEngine(symbols=(observation,))).recognize(source)
+        reviewed = apply_music_reviews(artifact, (
+            MusicReviewDecision(
+                event_id="p1-event-1",
+                status=RecognitionStatus.CONFIRMED,
+                reviewer_id="choir-review-01",
+                note="Đối chiếu ảnh nguồn: nốt D4, trường độ móc đơn.",
+                pitch=Pitch("D", 4),
+                duration=Duration(Fraction(1, 2)),
+            ),
+        ))
+        self.assertEqual(artifact.candidates[0].pitch, Pitch("C", 4))
+        self.assertEqual(artifact.candidates[0].status, RecognitionStatus.REVIEW)
+        candidate = reviewed.candidates[0]
+        self.assertEqual(candidate.pitch, Pitch("D", 4))
+        self.assertEqual(candidate.duration.quarter_units, Fraction(1, 2))
+        self.assertEqual(candidate.engine_pitch, Pitch("C", 4))
+        self.assertEqual(candidate.engine_duration.quarter_units, Fraction(1, 1))
+        self.assertEqual(candidate.reviewed_by, "choir-review-01")
+        self.assertEqual(candidate.status, RecognitionStatus.CONFIRMED)
+
+    def test_human_review_requires_complete_confirmed_music_event(self):
+        with self.assertRaisesRegex(ValueError, "exact duration"):
+            MusicReviewDecision("event", RecognitionStatus.CONFIRMED, "reviewer")
+        with self.assertRaisesRegex(ValueError, "requires a pitch"):
+            MusicReviewDecision(
+                "event", RecognitionStatus.CONFIRMED, "reviewer",
+                duration=Duration(Fraction(1, 1)),
+            )
+
+    def test_human_review_can_reject_or_reopen_without_losing_engine_hypothesis(self):
+        source = make_source()
+        observation = MusicSymbolObservation(
+            0, NormalizedBoundingBox(.1, .2, .05, .05), .91, 1, 0,
+            pitch=Pitch("E", 4), duration=Duration(Fraction(1, 1)),
+        )
+        artifact = MusicRecognitionAgent(FakeMusicEngine(symbols=(observation,))).recognize(source)
+        rejected = apply_music_reviews(artifact, (
+            MusicReviewDecision("p1-event-1", RecognitionStatus.REJECTED, "reviewer", "Không phải nốt."),
+        ))
+        reopened = apply_music_reviews(rejected, (
+            MusicReviewDecision("p1-event-1", RecognitionStatus.REVIEW, "reviewer-2", "Cần xem lại."),
+        ))
+        self.assertEqual(rejected.candidates[0].status, RecognitionStatus.REJECTED)
+        self.assertEqual(reopened.candidates[0].status, RecognitionStatus.REVIEW)
+        self.assertEqual(reopened.candidates[0].pitch, Pitch("E", 4))
+        self.assertEqual(reopened.candidates[0].engine_pitch, Pitch("E", 4))
 
     def test_agent_rejects_page_hash_mismatch(self):
         source = make_source()
