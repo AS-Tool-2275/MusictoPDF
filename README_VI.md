@@ -8,7 +8,7 @@ the Git archive branch for reference and recovery; it is not the active runtime.
 
 **Milestone 1 — foundation: CI PASS.**  
 **Milestone 2 — Source Analyzer: CI PASS.**  
-**Milestone 3 — independent recognition contracts: implemented; CI validation pending.**
+**Milestone 3 — recognition contracts and PaddleOCR adapter: implemented; CI validation pending.**
 
 Implemented on `main`:
 - A direct Streamlit entry point in `app.py`.
@@ -24,11 +24,14 @@ Implemented on `main`:
   stable identifiers, and explicit CONFIRMED/REVIEW/REJECTED states.
 - A guard that prevents text/music artifacts or evidence from different source
   files from being combined.
-- Python-native CI for compilation and native acceptance tests.
+- A PaddleOCR 3.8.0 adapter configured for Vietnamese PP-OCRv6. It retains
+  polygon evidence and confidence and leaves semantic role as UNKNOWN/REVIEW.
+- Optional OCR dependencies separated from the core Streamlit requirements.
 
 Not yet implemented:
-- The actual Vietnamese lyric/chord OCR engine.
-- The actual music-note recognition engine.
+- Semantic classification of raw OCR spans into lyrics, verses, chords, title,
+  composer, and credits.
+- The production OMR engine for note/rest/pitch/duration recovery.
 - Cross-agent semantic reconciliation and conflict resolution.
 - Universal Text-First Engraving Algorithm.
 - Note placement, verse composition, and separators.
@@ -61,6 +64,21 @@ A detected staff group means only that five approximately equally spaced,
 long horizontal lines were found. It does not confirm clef, notes, pitches,
 durations, bars, lyrics, or musical correctness.
 
+## Text OCR adapter
+
+The optional PaddleOCR adapter runs PP-OCRv6 with Vietnamese language support.
+Install PaddlePaddle 3.2.0 from the official CPU wheel index first, then install
+`requirements-recognition.txt`. The base Streamlit app does not install this
+large inference runtime automatically.
+
+The adapter currently emits raw text spans with geometry and confidence.
+Their role remains UNKNOWN and their status REVIEW until a separate
+classification step identifies whether a span is lyric, chord, title, or other
+metadata. Actual model inference and song-corpus accuracy remain unverified.
+
+See `docs/RECOGNITION_ENGINE_SELECTION_VI.md` for OMR candidate assessment
+and license considerations.
+
 ## Recognition artifact contracts
 
 The Text Recognition and Music Recognition producers return separate immutable
@@ -73,7 +91,7 @@ An uncertain candidate remains REVIEW with partial fields where appropriate.
 A CONFIRMED pitched event requires both a pitch and exact rational duration.
 A CONFIRMED rest requires an exact duration and cannot carry a pitch.
 
-These contracts do not perform OCR or OMR by themselves.
+These contracts do not perform OMR or semantic text classification by themselves.
 
 ## Architecture direction
 
@@ -110,4 +128,4 @@ streamlit run app.py
 ```
 
 The Streamlit app currently exposes source analysis only. Recognition and PDF
-generation are not represented as completed functionality.
+generation are not represented as completed user-facing functionality.

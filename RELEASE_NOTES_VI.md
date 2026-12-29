@@ -1,5 +1,17 @@
 # ScoreFlow Python-native — Release Notes
 
+## 0.4.0 — Optional Vietnamese text OCR adapter
+
+- Add a PaddleOCR 3.8.0 / PP-OCRv6 adapter configured for Vietnamese.
+- Keep the OCR inference runtime separate from core dependencies.
+- Convert detected text polygons into normalized, source-linked evidence boxes.
+- Preserve OCR confidence and reading order.
+- Leave every raw OCR result as UNKNOWN/REVIEW until a semantic classifier
+  determines whether the text is lyric, chord, title, verse marker, or credit.
+- Add adapter tests with an injected deterministic fake pipeline; these tests do
+  not download the model or claim live-model accuracy.
+- Record OMR candidate and license assessment in the engine-selection decision record.
+
 ## 0.3.0 — Independent recognition contracts
 
 - Add normalized bounding boxes and source-page evidence references.
@@ -29,7 +41,7 @@
 ## Deliberately not released yet
 
 - Actual music-note recognition and pitch/duration recovery.
-- Actual Vietnamese lyrics/chord OCR and verse alignment.
+- Semantic classification of Vietnamese lyric/chord OCR results.
 - Semantic reconciliation and conflict resolution between the independent agents.
 - Text-First Engraving and note allocation.
 - Native vector engraving and PDF generation.
