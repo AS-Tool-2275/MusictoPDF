@@ -131,7 +131,7 @@ if analysis is not None:
             "Văn bản OCR gốc và bằng chứng nguồn không bị chỉnh sửa."
         )
         reviewer_id = st.text_input(
-            "Mã người kiểm duyệt",
+            "Mã người kiểm duyệt (bắt buộc khi lưu)",
             key="text_reviewer_id",
             placeholder="Ví dụ: choir-review-01",
         )
@@ -144,7 +144,10 @@ if analysis is not None:
                 "review_role": span.role.value,
                 "decision": span.status.value,
                 "page": span.evidence.page_index + 1,
-                "bbox": span.to_dict()["bbox"],
+                "bbox": (
+                    f"x={span.evidence.bbox.x:.4f}, y={span.evidence.bbox.y:.4f}, "
+                    f"w={span.evidence.bbox.width:.4f}, h={span.evidence.bbox.height:.4f}"
+                ),
                 "review_note": span.review_note or "",
             }
             for span in text_artifact.spans
@@ -170,7 +173,7 @@ if analysis is not None:
                     "Quyết định", options=[status.value for status in RecognitionStatus], required=True
                 ),
                 "page": st.column_config.NumberColumn("Trang", disabled=True),
-                "bbox": st.column_config.JsonColumn("Bounding box", disabled=True),
+                "bbox": st.column_config.TextColumn("Bounding box", disabled=True),
                 "review_note": st.column_config.TextColumn("Ghi chú kiểm duyệt"),
             },
             disabled=["span_id", "text", "ocr_confidence", "role_confidence", "page", "bbox"],
