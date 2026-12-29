@@ -8,7 +8,7 @@ import streamlit as st
 from scoreflow.source import SourceAnalysisError, analyze_source
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
 from scoreflow.engraving.flags import FlagRenderer
-from scoreflow.presentation import PresentationExportError, export_source_preserving_pdf
+from scoreflow.presentation import PresentationExportError, export_source_preserving_pdf, render_pdf_preview
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -85,6 +85,9 @@ if analysis is not None:
         presentation_pdf = export_source_preserving_pdf(analysis)
         output_name = uploaded.name.rsplit(".", 1)[0] + "_ScoreFlow_16x9.pdf"
         st.success(f"Đã tạo PDF trình chiếu: {len(analysis.pages)} trang · tỷ lệ 16:9.")
+        st.caption("Xem trước trang đầu của file PDF kết quả:")
+        preview_png = render_pdf_preview(presentation_pdf)
+        st.image(preview_png, caption="PDF đầu ra · trang 1 · 16:9", output_format="PNG", use_container_width=True)
         st.download_button(
             "Tải PDF trình chiếu 16:9",
             data=presentation_pdf,
