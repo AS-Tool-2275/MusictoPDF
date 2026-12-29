@@ -489,6 +489,12 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                         ))
                     pending_chords.clear()
             elif tag == "harmony":
+                if _child(child, "offset") is not None:
+                    raise UnsupportedMusicXMLFeature("Offset harmony placement is not yet modeled")
+                allowed_harmony_children = {"root", "kind"}
+                unsupported_harmony = {_tag(item) for item in child} - allowed_harmony_children
+                if unsupported_harmony:
+                    raise UnsupportedMusicXMLFeature("Unsupported harmony data: " + ", ".join(sorted(unsupported_harmony)))
                 kind = _child(child, "kind")
                 chord_text = None if kind is None else kind.get("text")
                 if not chord_text:
@@ -649,7 +655,8 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
             ET.SubElement(key_node, "fifths").text = str(measure.key_signature.fifths)
             ET.SubElement(key_node, "mode").text = measure.key_signature.mode
         if measure.time_signature is not None:
-            time_node = ET.SubElement(attributes, "time")
+            time_attrs = {} if measure.time_signature.symbol is None else {"symbol": str(measure.time_signature.symbol)}
+            time_node = ET.SubElement(attributes, "time", time_attrs)
             ET.SubElement(time_node, "beats").text = str(measure.time_signature.numerator)
             ET.SubElement(time_node, "beat-type").text = str(measure.time_signature.denominator)
         if measure_index == 0:
@@ -805,7 +812,10 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
             for ending in left_markers:
                 ET.SubElement(barline, "ending", {"number": ending.number, "type": ending.type.value})
             if measure.repeat_forward:
-                ET.SubElement(barline, "repeat", {"direction": "forward"})
+                forward_attrs = {"direction": "forward"}
+                if measure.repeat_times is not None:
+                    forward_attrs["times"] = str(measure.repeat_times)
+                ET.SubElement(barline, "repeat", forward_attrs)
         if measure.right_barline != BarlineStyle.REGULAR or measure.repeat_backward or right_markers:
             barline = ET.SubElement(measure_node, "barline", {"location": "right"})
             ET.SubElement(barline, "bar-style").text = _BAR_OUT[measure.right_barline]
@@ -817,6 +827,10 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                     attrs["times"] = str(measure.repeat_times)
                 ET.SubElement(barline, "repeat", attrs)
 
+    # XML attributes are strings by definition. Normalize at the serialization
+    # boundary so a typed number supplied by a caller cannot break XML output.
+    for element in root.iter():
+        element.attrib = {str(key): str(value) for key, value in element.attrib.items()}
     if pretty:
         ET.indent(root, space="  ")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
