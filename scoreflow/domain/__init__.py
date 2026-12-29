@@ -28,3 +28,8 @@ __all__ = [
     "NoteEvent", "Pitch", "ScoreDocument", "Slur", "StaffSystem",
     "TimeSignature", "TupletGroup", "VerseTextLine",
 ]
+
+from .serialization import score_from_dict
+from .validation import ScoreValidationReport, ValidationIssue, validate_score
+
+__all__ += ["score_from_dict", "ScoreValidationReport", "ValidationIssue", "validate_score"]
