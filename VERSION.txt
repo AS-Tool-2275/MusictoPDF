@@ -1,12 +1,14 @@
-ScoreFlow Python-native 0.5.1
-Source Analyzer: implemented; CI validated
-Recognition contracts: implemented; CI validated
-Vietnamese PaddleOCR adapter: implemented; live model accuracy unverified
-Staff-relative lyric/chord suggestions: implemented; review-only
-Vietnamese lyric syllable tokenization: implemented; CI validated
-Text-first 31px layout core: implemented; CI validated
-Production OMR: not selected
-Semantic reconciliation: not implemented
-Lyric-to-note mapping: not implemented
-Python vector renderer: not implemented
-End-to-end PDF release validation: not implemented
+ScoreFlow Python-native 0.6.0
+Milestone 1: Python-native foundation
+Milestone 2: Source Analyzer and geometric system candidates
+Milestone 3: Recognition contracts, optional Vietnamese OCR adapter, text-lane tagging and parallel orchestration
+Runtime: Python 3.11
+Source formats: PDF, PNG, JPEG, TIFF
+Upload limit: 50 MB
+Page/frame limit: 20
+PDF rasterization default: 200 DPI
+PaddleOCR: optional adapter; live inference and corpus accuracy pending
+Recognition orchestration: implemented; CI validation pending
+OMR: no production engine selected
+Text-first engraving: not implemented
+PDF renderer: not implemented

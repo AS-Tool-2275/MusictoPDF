@@ -1,74 +1,118 @@
 # ScoreFlow — Python-native rebuild
 
-ScoreFlow is being rebuilt as a Python-only music score recognition and
-engraving application. The previous implementation is retained in the Git
-archive branch for reference; it is not the active runtime. Verovio is not
-used as a renderer, dependency, or fallback.
+ScoreFlow is a Python-native application for analyzing and reconstructing music
+scores from PDF and raster sources. The prior implementation is retained in
+the Git archive branch for reference and recovery; it is not the active runtime.
 
 ## Current implementation status
 
-- Python-native Streamlit shell and Source Analyzer: implemented; CI validated.
-- Independent Text Recognition / Music Recognition contracts: implemented; CI validated.
-- Optional PaddleOCR 3.8.0 / PP-OCRv6 Vietnamese adapter: implemented; fake-pipeline CI validated; live OCR accuracy not yet validated.
-- Staff-relative lyric/chord suggestions: implemented, REVIEW-only; CI validated.\n- Vietnamese whitespace-based lyric syllable tokenizer: implemented; CI validated.\n- Text-First fixed-31px layout core: implemented; CI validated.
-- Production OMR engine, semantic reconciliation, note allocation, Python vector renderer, and end-to-end PDF QA: not implemented.
+**Milestone 1 — foundation: CI PASS.**  
+**Milestone 2 — Source Analyzer and system grouping: implemented; CI validation pending.**  
+**Milestone 3 — OCR adapter, recognition contracts, text-lane candidates, and parallel agent orchestration: implemented; CI validation pending.**
 
-## Text-First layout
+Implemented on main:
+- A direct Streamlit entry point in app.py.
+- A canonical music domain model using exact rational note durations.
+- Source ingestion for PDF, PNG, JPEG, and multi-frame TIFF.
+- File signature validation, upload/page/pixel limits, and password-protected PDF rejection.
+- PDF rasterization at configurable DPI; raster image inputs are not resized.
+- Source and derived-page SHA-256 hashes for traceability.
+- Conservative five-line staff-group detection and geometric staff-system grouping
+  based on horizontal overlap, staff spacing, and inter-staff distance.
+- Independent Text Recognition and Music Recognition artifact contracts.
+- A PaddleOCR 3.8.0 adapter configured for Vietnamese PP-OCRv6. It retains
+  polygon evidence and confidence and leaves semantic role as UNKNOWN/REVIEW.
+- A conservative geometry-based classifier for chord-lane, lyric-lane, and
+  verse-marker candidates. Every auto-tagged span remains REVIEW.
+- A parallel recognition orchestrator that isolates agent failures and creates
+  a RecognitionBundle only when both agents succeed against the same source hash.
+- Optional OCR dependencies separated from the core Streamlit requirements.
 
-The first layout engine is in `scoreflow/layout/text_first.py`.
-
-- Receives recognized lyric tokens grouped by verse and source system. A conservative staff-lane classifier can suggest LYRIC/CHORD roles but leaves them REVIEW.
-- Processes all system lines for one verse in reading order before note placement.
-- Measures text using the actual font file and glyph metrics.
-- Keeps lyric text at 31 px and applies a consistent inter-token gap.
-- Fails closed when a line cannot fit; it never silently shrinks, overlaps,
-  wraps, or rewrites text.
-- Places the verse separator 20 px below the lowest text extent.
-- Blocks note placement for a verse until all system lines of that verse have
-  a PASS text layout.
-
-This module does not yet infer syllable boundaries, lyric-to-note anchors,
-system top coordinates, or OCR roles. Those must come from evidence-backed
-upstream recognition/reconciliation.
+Not yet implemented:
+- Live PaddleOCR inference and acceptance against a representative Vietnamese score corpus.
+- Fully verified title/composer/credit classification.
+- The production OMR engine for note/rest/pitch/duration recovery.
+- Cross-agent semantic reconciliation and conflict resolution.
+- Universal Text-First Engraving Algorithm.
+- Note placement, verse composition, and separators.
+- Native SVG/PDF renderer.
+- End-to-end musical equivalence and production deployment.
 
 ## Source Analyzer
 
-Accepts PDF, PNG, JPEG, and multi-frame TIFF. It validates file signatures,
-enforces upload/page/pixel limits, preserves original source bytes, rasterizes
-PDF pages, and records source/page SHA-256 hashes. Five-line staff candidates
-are geometry evidence only; they do not confirm notes, clefs, pitch, duration,
-lyrics, or musical semantics.
+Use the API directly:
 
-## Recognition engines
+~~~python
+from scoreflow.source import analyze_source
 
-- Text: optional PaddleOCR 3.8.0 / PP-OCRv6 adapter configured for Vietnamese.
-  Install PaddlePaddle 3.2.0 from its official CPU/GPU installation instructions
-  first, then install `requirements-recognition.txt`.
-- Music: recognition artifact contract exists, but no production OMR engine is
-  selected. HOMR remains a benchmark candidate pending license review and
-  representative corpus tests.
+with open("score.pdf", "rb") as source_file:
+    result = analyze_source(source_file.read(), "score.pdf")
 
-See `docs/RECOGNITION_ENGINE_SELECTION_VI.md`.
+print(result.to_dict())
+for page in result.pages:
+    print(page.source_page_number, len(page.staff_groups),
+          len(page.staff_system_candidates))
+~~~
 
-## Non-negotiable musical invariants
+Default guardrails: 50 MB per upload, 20 pages/frames, 40 million pixels
+per page, and 200 DPI for PDF rasterization. The original input bytes are
+never rewritten. PDF pages are rasterized into derived PNG data; raster-image
+inputs are decoded and normalized to RGB without resizing. EXIF orientation is
+applied to the derived raster page. A blank page is valid but receives a
+staff-detection REVIEW.
 
-- Preserve confirmed pitch, exact rational duration, rests, ties, accidentals,
-  repeats, beams, tuplets, voice/staff assignment, and measure structure.
+A staff-system candidate is only a geometric grouping of detected staves based
+on alignment and vertical distance. It does not prove the musical brace,
+instrument relationship, voice assignment, or measure grouping.
+
+## Text OCR and lane classification
+
+The optional PaddleOCR adapter runs PP-OCRv6 with Vietnamese language support.
+Install PaddlePaddle 3.2.0 from the official CPU wheel index first, then install
+requirements-recognition.txt. The base Streamlit app does not install this
+large inference runtime automatically.
+
+The adapter emits raw text spans with geometry and confidence. Their role
+remains UNKNOWN and their status REVIEW until classification. The geometry
+classifier may tag likely chord, lyric, or verse-marker lanes, but it never
+upgrades them to CONFIRMED. Actual OCR model inference and song-corpus accuracy
+remain unverified.
+
+## Parallel recognition orchestration
+
+Text and music agents are independent producers and can run concurrently.
+Each agent returns its own typed artifact. If one agent fails, the other
+agent's successful result is preserved. The orchestrator creates a bundle
+only if both agents succeed and both artifacts use the exact same source
+SHA-256. A partial run is not passed to semantic reconciliation as complete.
+
+## OMR engine decision
+
+No production OMR engine is selected yet. Candidate and licensing notes are
+recorded in docs/RECOGNITION_ENGINE_SELECTION_VI.md. A generic MusicXML output
+is not sufficient for acceptance: pitch, exact duration, rests, voice/staff,
+accidentals, ties, slurs, tuplets, pickup measures, repeats and source order
+must be checked against a human-verified reference.
+
+## Non-negotiable invariants
+
+- Preserve confirmed pitch, duration, rests, ties, accidentals, repeats, and measure structure.
 - Never add notes or rests to complete a measure.
-- Layout may reposition visual objects but must not change musical semantics.
-- Lyrics may span multiple notes; preserve melisma/extenders.
-- Uncertain notation remains REVIEW; never silently guess.
-- Keep source evidence and original source bytes immutable.
-- Target 16:9 widescreen output for choir projection.
+- Layout may reposition notation but must not change musical semantics.
+- Lyrics may span multiple notes; melismas and extenders must be represented.
+- Complete the text for all systems of one verse before placing that verse's notes.
+- Keep source files immutable and retain provenance for recognized content.
+- Do not use Verovio as a renderer, fallback, dependency, or runtime component.
+- Target a 16:9 projection layout with readable lyric text and independently
+  validated page/system geometry.
 
 ## Run locally
 
-```bash
+~~~bash
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -p "test_native_*.py" -v
 streamlit run app.py
-```
+~~~
 
-The current Streamlit interface exposes source analysis. OCR inference, OMR,
-text-first composition UI, and PDF rendering are not yet wired as a complete
-user workflow.
+The Streamlit app currently exposes source analysis only. OCR inference, music
+recognition, and PDF generation are not yet accepted production functions.
