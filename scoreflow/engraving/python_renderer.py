@@ -670,26 +670,95 @@ def _draw_system(page, score: ScoreDocument, plan: ScoreLayoutPlan, system,
                 color=(0.02, 0.02, 0.02), width=0.6,
             )
 
-    slurs = list(score.slurs)
-    for measure in score.measures:
-        if measure.measure_id in system.measure_ids:
-            slurs.extend(measure.slurs)
-    for slur in slurs:
-        start, end = positions.get(slur.start_event_id), positions.get(slur.end_event_id)
-        if start is not None and end is not None:
-            _draw_tie_or_slur(page, start, end, below=True)
 
-    pending_ties: dict[tuple[int, str], EventPosition] = {}
-    for position in sorted(
-        (item for item in plan.events if item.system_id == system.system_id),
-        key=lambda item: (item.staff, item.onset, item.x),
-    ):
-        event = events_by_id[position.event_id]
-        key = (event.staff, event.voice)
-        if event.tie_stop and key in pending_ties:
-            _draw_tie_or_slur(page, pending_ties.pop(key), position, below=True)
+
+
+def _draw_curve_segment(page, x1_px: float, y1_px: float, x2_px: float, y2_px: float,
+                        *, below: bool) -> None:
+    if x2_px - x1_px < 8:
+        return
+    direction = 1 if below else -1
+    span = x2_px - x1_px
+    lift = min(16.0, max(5.0, span * 0.07))
+    p1 = _point(x1_px, y1_px)
+    p2 = _point(x1_px + span * 0.3, y1_px + direction * lift)
+    p3 = _point(x1_px + span * 0.7, y2_px + direction * lift)
+    p4 = _point(x2_px, y2_px)
+    page.draw_bezier(p1, p2, p3, p4, color=(0.03, 0.03, 0.03), width=0.9)
+
+
+def _route_curve(
+    start: EventPosition,
+    end: EventPosition,
+    *,
+    plan: ScoreLayoutPlan,
+    pages: dict[int, object],
+    below: bool,
+) -> None:
+    systems = {item.system_id: item for item in plan.systems}
+    start_system = systems[start.system_id]
+    end_system = systems[end.system_id]
+    if start.system_id == end.system_id:
+        if start.page_index != end.page_index:
+            raise EngravingError("A system cannot span PDF pages.")
+        _draw_tie_or_slur(pages[start.page_index], start, end, below=below)
+        return
+
+    start_measures = [item for item in plan.measures if item.system_id == start.system_id]
+    end_measures = [item for item in plan.measures if item.system_id == end.system_id]
+    if not start_measures or not end_measures:
+        raise EngravingError("Cross-system tie/slur has no measure boundary geometry.")
+    right_edge = max(item.x + item.width for item in start_measures) - 8
+    left_edge = min(item.x for item in end_measures) + 8
+    if right_edge <= start.x or end.x <= left_edge:
+        raise EngravingError("Cross-system tie/slur endpoint geometry is invalid.")
+    _draw_curve_segment(
+        pages[start.page_index], start.x + 6, start.y + (8 if below else -8),
+        right_edge, start.y + (8 if below else -8), below=below,
+    )
+    _draw_curve_segment(
+        pages[end.page_index], left_edge, end.y + (8 if below else -8),
+        end.x - 6, end.y + (8 if below else -8), below=below,
+    )
+
+
+def _draw_all_slurs_and_ties(
+    score: ScoreDocument,
+    plan: ScoreLayoutPlan,
+    pages: dict[int, object],
+) -> None:
+    positions = {item.event_id: item for item in plan.events}
+    all_slurs = list(score.slurs)
+    for measure in score.measures:
+        all_slurs.extend(measure.slurs)
+    for slur in all_slurs:
+        start = positions.get(slur.start_event_id)
+        end = positions.get(slur.end_event_id)
+        if start is None or end is None:
+            raise EngravingError(f"Slur {slur.slur_id} has no layout endpoint.")
+        _route_curve(start, end, plan=plan, pages=pages, below=True)
+
+    ordered = []
+    for measure_index, measure in enumerate(score.measures):
+        for event_index, event in enumerate(measure.events):
+            ordered.append((measure_index, event.onset, event_index, event))
+    ordered.sort(key=lambda item: (item[0], item[1], item[2]))
+    pending: dict[tuple[int, str, object], list[str]] = {}
+    for _measure_index, _onset, _event_index, event in ordered:
+        key = (event.staff, event.voice, event.pitch)
+        if event.tie_stop:
+            starts = pending.get(key, [])
+            if starts:
+                start_id = starts.pop(0)
+                if not starts:
+                    pending.pop(key, None)
+                start = positions.get(start_id)
+                end = positions.get(event.event_id)
+                if start is None or end is None:
+                    raise EngravingError("Tie has no layout endpoint.")
+                _route_curve(start, end, plan=plan, pages=pages, below=True)
         if event.tie_start:
-            pending_ties[key] = position
+            pending.setdefault(key, []).append(event.event_id)
 
 
 def render_score_pdf(
@@ -727,13 +796,17 @@ def render_score_pdf(
 
     document = pymupdf.open()
     try:
+        page_by_index = {}
         for page_index in range(plan.page_count):
             page = document.new_page(width=PAGE_WIDTH_PT, height=PAGE_HEIGHT_PT)
             page.insert_font(fontname="BravuraScore", fontbuffer=bravura_bytes)
             page.insert_font(fontname=lyric_name, fontbuffer=lyric_font_bytes)
+            page_by_index[page_index] = page
             for system in (item for item in plan.systems if item.page_index == page_index):
                 _draw_system(page, score, plan, system, cfg, "BravuraScore", lyric_name)
-            if validation.status == "REVIEW" and cfg.show_review_watermark:
+        _draw_all_slurs_and_ties(score, plan, page_by_index)
+        if validation.status == "REVIEW" and cfg.show_review_watermark:
+            for page in page_by_index.values():
                 page.insert_text(
                     pymupdf.Point(20, PAGE_HEIGHT_PT - 18),
                     "REVIEW PREVIEW — NOT RELEASE READY",
