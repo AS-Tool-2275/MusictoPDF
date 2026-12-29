@@ -1,0 +1,3 @@
+# Runtime fonts used by text-first lyric layout and projection engraving.
+fonts-dejavu-core
+fontconfig
