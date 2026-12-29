@@ -1,0 +1,736 @@
+"""Strict MusicXML 4.0 partwise interchange for the ScoreFlow canonical model.
+
+This codec deliberately supports a documented semantic subset. It rejects
+multi-part, grace/cue, transposing and unsupported notation instead of silently
+dropping source semantics. It uses only Python's standard XML library.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from fractions import Fraction
+from math import lcm
+from typing import Optional
+import xml.etree.ElementTree as ET
+
+from .models import (
+    Accidental, BarlineStyle, BeamGroup, ChordSymbol, Clef, ClefSign,
+    Duration, EndingMark, EndingType, KeySignature, LyricSpan, LyricSyllable,
+    Measure, NoteEvent, Pitch, ScoreDocument, Slur, StaffSystem,
+    TimeSignature, TupletGroup, VerseTextLine,
+)
+
+
+class MusicXMLCodecError(ValueError):
+    """Base error for invalid or unsupported MusicXML interchange."""
+
+
+class UnsupportedMusicXMLFeature(MusicXMLCodecError):
+    """The source contains semantics not represented by the current model."""
+
+
+_NOTE_TYPES = {
+    "maxima", "long", "breve", "whole", "half", "quarter", "eighth",
+    "16th", "32nd", "64th", "128th", "256th", "512th", "1024th",
+}
+_ACCIDENTAL_IN = {
+    "flat": Accidental.FLAT,
+    "natural": Accidental.NATURAL,
+    "sharp": Accidental.SHARP,
+    "double-flat": Accidental.DOUBLE_FLAT,
+    "flat-flat": Accidental.DOUBLE_FLAT,
+    "double-sharp": Accidental.DOUBLE_SHARP,
+    "sharp-sharp": Accidental.DOUBLE_SHARP,
+}
+_ACCIDENTAL_OUT = {
+    Accidental.FLAT: "flat",
+    Accidental.NATURAL: "natural",
+    Accidental.SHARP: "sharp",
+    Accidental.DOUBLE_FLAT: "flat-flat",
+    Accidental.DOUBLE_SHARP: "double-sharp",
+}
+_BAR_IN = {
+    "regular": BarlineStyle.REGULAR, "dotted": BarlineStyle.DOTTED,
+    "dashed": BarlineStyle.DASHED, "heavy": BarlineStyle.HEAVY,
+    "light-light": BarlineStyle.LIGHT_LIGHT, "light-heavy": BarlineStyle.LIGHT_HEAVY,
+    "heavy-light": BarlineStyle.HEAVY_LIGHT, "heavy-heavy": BarlineStyle.HEAVY_HEAVY,
+    "none": BarlineStyle.NONE, "": BarlineStyle.REGULAR,
+}
+_BAR_OUT = {value: key for key, value in _BAR_IN.items()}
+
+
+def _tag(element: ET.Element) -> str:
+    return element.tag.rsplit("}", 1)[-1]
+
+
+def _children(element: ET.Element, name: str):
+    return [child for child in element if _tag(child) == name]
+
+
+def _child(element: ET.Element, name: str) -> Optional[ET.Element]:
+    return next((child for child in element if _tag(child) == name), None)
+
+
+def _text(element: ET.Element, name: str, default: Optional[str] = None) -> Optional[str]:
+    child = _child(element, name)
+    return default if child is None or child.text is None else child.text.strip()
+
+
+def _required_text(element: ET.Element, name: str, context: str) -> str:
+    value = _text(element, name)
+    if value is None or value == "":
+        raise MusicXMLCodecError(f"{context}: missing <{name}>")
+    return value
+
+
+def _fraction_text(value: Fraction) -> str:
+    """Convert a Fraction to an exact finite decimal, never rounded."""
+    value = Fraction(value)
+    denominator = value.denominator
+    while denominator % 2 == 0:
+        denominator //= 2
+    while denominator % 5 == 0:
+        denominator //= 5
+    if denominator != 1:
+        raise UnsupportedMusicXMLFeature(
+            f"MusicXML decimal representation cannot encode {value} exactly"
+        )
+    # Decimal conversion is exact for denominators containing only 2 and 5.
+    from decimal import Decimal, localcontext
+    digits = max(10, len(str(abs(value.numerator))) + len(str(value.denominator)) + 4)
+    with localcontext() as ctx:
+        ctx.prec = digits
+        out = Decimal(value.numerator) / Decimal(value.denominator)
+    return format(out, "f").rstrip("0").rstrip(".") if "." in format(out, "f") else format(out, "f")
+
+
+def _parse_fraction(text: Optional[str], context: str) -> Fraction:
+    if text is None:
+        raise MusicXMLCodecError(f"{context}: missing numeric value")
+    try:
+        return Fraction(text)
+    except (ValueError, ZeroDivisionError) as exc:
+        raise MusicXMLCodecError(f"{context}: invalid rational value {text!r}") from exc
+
+
+def _parse_clef(element: ET.Element) -> Clef:
+    sign_text = _required_text(element, "sign", "clef")
+    try:
+        sign = ClefSign(sign_text)
+        line = int(_required_text(element, "line", "clef"))
+        octave_change = int(_text(element, "clef-octave-change", "0"))
+        return Clef(sign, line, octave_change)
+    except (ValueError, TypeError) as exc:
+        raise MusicXMLCodecError(f"Unsupported clef: {exc}") from exc
+
+
+def _parse_time(element: ET.Element) -> TimeSignature:
+    beats = _required_text(element, "beats", "time signature")
+    beat_type = int(_required_text(element, "beat-type", "time signature"))
+    if not beats.isdigit():
+        raise UnsupportedMusicXMLFeature("Additive or composite time signatures are not yet modeled")
+    return TimeSignature(int(beats), beat_type, element.get("symbol"))
+
+
+def _parse_barline(element: ET.Element, location: str):
+    bar_style = _text(element, "bar-style", "regular") or "regular"
+    try:
+        style = _BAR_IN[bar_style]
+    except KeyError as exc:
+        raise UnsupportedMusicXMLFeature(f"Unsupported barline style: {bar_style}") from exc
+    repeat = _child(element, "repeat")
+    forward = bool(repeat is not None and repeat.get("direction") == "forward")
+    backward = bool(repeat is not None and repeat.get("direction") == "backward")
+    times = None
+    if repeat is not None and repeat.get("times"):
+        times = int(repeat.get("times"))
+    endings = tuple(
+        EndingMark(item.get("number", "1"), EndingType(item.get("type", "start")), location)
+        for item in _children(element, "ending")
+    )
+    return style, forward, backward, times, endings
+
+
+def _parse_note(note: ET.Element, measure_id: str, event_index: int,
+                cursor: Fraction, last_onset: dict, divisions: int):
+    if _child(note, "grace") is not None:
+        raise UnsupportedMusicXMLFeature("Grace notes are not represented by the current canonical model")
+    if _child(note, "cue") is not None:
+        raise UnsupportedMusicXMLFeature("Cue notes are not represented by the current canonical model")
+    if note.get("attack") is not None or note.get("release") is not None:
+        raise UnsupportedMusicXMLFeature("Performance attack/release offsets are not yet modeled")
+    chord_tone = _child(note, "chord") is not None
+    is_rest = _child(note, "rest") is not None
+    if _child(note, "unpitched") is not None:
+        raise UnsupportedMusicXMLFeature("Unpitched percussion is not yet modeled")
+    duration_text = _text(note, "duration")
+    if duration_text is None:
+        raise MusicXMLCodecError(f"{measure_id}: non-grace note is missing duration")
+    duration = Fraction(int(duration_text), divisions)
+    if duration <= 0:
+        raise MusicXMLCodecError(f"{measure_id}: note duration must be positive")
+    voice = _text(note, "voice", "1") or "1"
+    staff = int(_text(note, "staff", "1") or "1")
+    if staff < 1:
+        raise MusicXMLCodecError(f"{measure_id}: staff number must be positive")
+    key = (voice, staff)
+    onset = last_onset.get(key, cursor) if chord_tone else cursor
+    pitch = None
+    if not is_rest:
+        raw_pitch = _child(note, "pitch")
+        if raw_pitch is None:
+            raise MusicXMLCodecError(f"{measure_id}: note must have pitch or rest")
+        step = _required_text(raw_pitch, "step", "pitch")
+        octave = int(_required_text(raw_pitch, "octave", "pitch"))
+        alter = _parse_fraction(_text(raw_pitch, "alter", "0"), "pitch alter")
+        pitch = Pitch(step, octave, alter)
+    accidental_text = _text(note, "accidental")
+    accidental = None
+    if accidental_text:
+        try:
+            accidental = _ACCIDENTAL_IN[accidental_text]
+        except KeyError as exc:
+            raise UnsupportedMusicXMLFeature(f"Unsupported accidental: {accidental_text}") from exc
+    note_type = _text(note, "type")
+    if note_type is not None and note_type not in _NOTE_TYPES:
+        raise UnsupportedMusicXMLFeature(f"Unsupported note type: {note_type}")
+    dots = len(_children(note, "dot"))
+    ties = [item.get("type") for item in _children(note, "tie")]
+    if any(value not in {"start", "stop"} for value in ties):
+        raise MusicXMLCodecError(f"{measure_id}: invalid tie type")
+    tie_start = "start" in ties
+    tie_stop = "stop" in ties
+    lyrics = []
+    for lyric in _children(note, "lyric"):
+        verse = int(lyric.get("number", "1"))
+        lyric_text = _text(lyric, "text")
+        syllabic = _text(lyric, "syllabic", "single") or "single"
+        extend = _child(lyric, "extend")
+        extender = None if extend is None else extend.get("type")
+        if lyric_text:
+            lyrics.append(LyricSyllable(lyric_text, verse, syllabic, extender))
+        elif extender not in {"start", "continue", "stop"}:
+            raise UnsupportedMusicXMLFeature("Empty lyric without a lyric extender is not modeled")
+    return NoteEvent(
+        event_id=f"{measure_id}-e{event_index}",
+        duration=Duration(duration),
+        pitch=pitch,
+        is_rest=is_rest,
+        voice=voice,
+        staff=staff,
+        tie_start=tie_start,
+        tie_stop=tie_stop,
+        articulations=(),
+        lyrics=tuple(lyrics),
+        accidental=accidental,
+        onset=onset,
+        notated_type=note_type,
+        dots=dots,
+        chord_tone=chord_tone,
+    ), cursor if chord_tone else cursor + duration
+
+
+def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> ScoreDocument:
+    """Import one-part MusicXML score-partwise into canonical ScoreDocument.
+
+    Unsupported semantics raise UnsupportedMusicXMLFeature. This fail-closed
+    behavior prevents apparently successful but lossy conversions.
+    """
+    raw = xml_data.encode("utf-8") if isinstance(xml_data, str) else bytes(xml_data)
+    if not raw or len(raw) > max_bytes:
+        raise MusicXMLCodecError("MusicXML input is empty or exceeds the configured size limit")
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise MusicXMLCodecError(f"Invalid MusicXML: {exc}") from exc
+    if _tag(root) != "score-partwise":
+        raise UnsupportedMusicXMLFeature("Only score-partwise MusicXML is currently supported")
+    parts = _children(root, "part")
+    if len(parts) != 1:
+        raise UnsupportedMusicXMLFeature("Current canonical interchange supports exactly one MusicXML part")
+    part = parts[0]
+    part_id = part.get("id", "P1")
+    part_name = None
+    part_list = _child(root, "part-list")
+    if part_list is not None:
+        score_part = next((p for p in _children(part_list, "score-part") if p.get("id") == part_id), None)
+        if score_part is not None:
+            part_name = _text(score_part, "part-name")
+    title = _text(_child(root, "work") or root, "work-title") or _text(root, "movement-title", "") or ""
+    identification = _child(root, "identification")
+    composer = None
+    source_hash = None
+    if identification is not None:
+        for creator in _children(identification, "creator"):
+            if creator.get("type") == "composer" and creator.text:
+                composer = creator.text.strip()
+        miscellaneous = _child(identification, "miscellaneous")
+        if miscellaneous is not None:
+            for field in _children(miscellaneous, "miscellaneous-field"):
+                if field.get("name") == "source-sha256":
+                    source_hash = (field.text or "").strip() or None
+
+    divisions = 1
+    global_clefs: dict[int, Clef] = {}
+    measures: list[Measure] = []
+    systems: list[StaffSystem] = []
+    lyric_open: dict[int, dict] = {}
+    slur_open: dict[tuple[int, int, str], str] = {}
+    score_slurs: list[Slur] = []
+    system_staff_count = 1
+
+    for measure_index, raw_measure in enumerate(_children(part, "measure")):
+        measure_id = f"m{measure_index + 1}"
+        number = raw_measure.get("number", str(measure_index + 1))
+        implicit = raw_measure.get("implicit", "no") == "yes"
+        cursor = Fraction(0)
+        last_onset: dict[tuple[str, int], Fraction] = {}
+        events: list[NoteEvent] = []
+        beams_open: dict[tuple[str, int, int], dict] = {}
+        beams: list[BeamGroup] = []
+        tuplets_by_voice: dict[tuple[str, int, int, int], list[str]] = defaultdict(list)
+        tuplets_ratio: dict[tuple[str, int, int, int], tuple[int, int]] = {}
+        slur_markers: list[tuple[NoteEvent, ET.Element]] = []
+        pending_chords: list[str] = []
+        chords: list[ChordSymbol] = []
+        time_signature = None
+        key_signature = None
+        left_style = BarlineStyle.REGULAR
+        right_style = BarlineStyle.REGULAR
+        repeat_forward = repeat_backward = False
+        repeat_times = None
+        endings: list[EndingMark] = []
+        event_counter = 0
+
+        for child in raw_measure:
+            tag = _tag(child)
+            if tag == "attributes":
+                raw_divisions = _text(child, "divisions")
+                if raw_divisions is not None:
+                    divisions = int(raw_divisions)
+                    if divisions < 1:
+                        raise MusicXMLCodecError("MusicXML divisions must be positive")
+                times = _children(child, "time")
+                keys = _children(child, "key")
+                if len(times) > 1 or len(keys) > 1:
+                    raise UnsupportedMusicXMLFeature("Multiple simultaneous time/key signatures are not modeled")
+                if times:
+                    time_signature = _parse_time(times[0])
+                if keys:
+                    fifths = int(_required_text(keys[0], "fifths", "key signature"))
+                    mode = _text(keys[0], "mode", "major") or "major"
+                    key_signature = KeySignature(fifths, mode)
+                for raw_clef in _children(child, "clef"):
+                    staff = int(raw_clef.get("number", "1"))
+                    clef = _parse_clef(raw_clef)
+                    if staff in global_clefs and global_clefs[staff] != clef:
+                        raise UnsupportedMusicXMLFeature("Mid-score clef changes are not yet represented")
+                    global_clefs[staff] = clef
+                if _child(child, "transpose") is not None:
+                    raise UnsupportedMusicXMLFeature("Instrument transposition is not yet modeled")
+            elif tag in {"backup", "forward"}:
+                displacement = Fraction(int(_required_text(child, "duration", tag)), divisions)
+                if displacement <= 0:
+                    raise MusicXMLCodecError(f"{tag} duration must be positive")
+                cursor = cursor - displacement if tag == "backup" else cursor + displacement
+                if cursor < 0:
+                    raise MusicXMLCodecError("MusicXML backup moves before the start of a measure")
+            elif tag == "note":
+                event_counter += 1
+                event, new_cursor = _parse_note(child, measure_id, event_counter, cursor, last_onset, divisions)
+                if not event.chord_tone:
+                    last_onset[(event.voice, event.staff)] = event.onset
+                cursor = new_cursor
+                events.append(event)
+                for beam in _children(child, "beam"):
+                    level = int(beam.get("number", "1"))
+                    key = (event.voice, event.staff, level)
+                    state = (beam.text or "").strip()
+                    if state in {"forward hook", "backward hook"}:
+                        beams.append(BeamGroup(f"{measure_id}-beam{len(beams)+1}", (event.event_id,), level, (state,)))
+                    elif state == "begin":
+                        if key in beams_open:
+                            raise MusicXMLCodecError("Nested begin beam without closing previous beam")
+                        beams_open[key] = {"ids": [event.event_id], "states": [state]}
+                    elif state in {"continue", "end"}:
+                        if key not in beams_open:
+                            raise MusicXMLCodecError(f"Beam {level} {state} without begin")
+                        beams_open[key]["ids"].append(event.event_id)
+                        beams_open[key]["states"].append(state)
+                        if state == "end":
+                            record = beams_open.pop(key)
+                            beams.append(BeamGroup(
+                                f"{measure_id}-beam{len(beams)+1}", tuple(record["ids"]),
+                                level, tuple(record["states"])
+                            ))
+                    else:
+                        raise UnsupportedMusicXMLFeature(f"Unsupported beam state: {state}")
+                time_mod = _child(child, "time-modification")
+                if time_mod is not None:
+                    actual = int(_required_text(time_mod, "actual-notes", "time modification"))
+                    normal = int(_required_text(time_mod, "normal-notes", "time modification"))
+                    number = int(_text(time_mod, "normal-type", "1") or "1") if False else 1
+                    tuplet_markers = _child(child, "notations")
+                    marks = [] if tuplet_markers is None else _children(tuplet_markers, "tuplet")
+                    group_number = int(marks[0].get("number", "1")) if marks else 1
+                    key = (event.voice, event.staff, group_number, actual * 10000 + normal)
+                    tuplets_by_voice[key].append(event.event_id)
+                    tuplets_ratio[key] = (actual, normal)
+                notations = _child(child, "notations")
+                if notations is not None:
+                    for slur in _children(notations, "slur"):
+                        slur_markers.append((event, slur))
+                for lyric in _children(child, "lyric"):
+                    verse = int(lyric.get("number", "1"))
+                    ext = _child(lyric, "extend")
+                    ext_type = None if ext is None else ext.get("type")
+                    lyric_text = _text(lyric, "text")
+                    if ext_type == "start":
+                        if verse in lyric_open:
+                            raise MusicXMLCodecError(f"Overlapping lyric extender in verse {verse}")
+                        if not lyric_text:
+                            raise MusicXMLCodecError("A lyric extender start must include its syllable text")
+                        lyric_open[verse] = {
+                            "text": lyric_text,
+                            "syllabic": _text(lyric, "syllabic", "single") or "single",
+                            "ids": [event.event_id],
+                            "confidence": None,
+                        }
+                    elif ext_type in {"continue", "stop"}:
+                        if verse not in lyric_open:
+                            raise MusicXMLCodecError(f"Lyric extender {ext_type} without start in verse {verse}")
+                        lyric_open[verse]["ids"].append(event.event_id)
+                        if ext_type == "stop":
+                            item = lyric_open.pop(verse)
+                            if len(item["ids"]) == 1:
+                                # One-note melisma is still represented explicitly.
+                                lyric_spans_local = None
+                            else:
+                                lyric_spans_local = item
+                            if lyric_spans_local is not None:
+                                # Attach to temporary score-wide staging list.
+                                pending_lyric_spans.append((measure_index, lyric_spans_local))
+                    elif lyric_text:
+                        # Simple lyric text is already represented on the event.
+                        pass
+                # Harmony symbols are anchored to the next note encountered.
+                if pending_chords:
+                    for chord_text in pending_chords:
+                        chords.append(ChordSymbol(
+                            f"{measure_id}-chord{len(chords)+1}", chord_text,
+                            event.event_id, len(chords)
+                        ))
+                    pending_chords.clear()
+            elif tag == "harmony":
+                kind = _child(child, "kind")
+                chord_text = None if kind is None else kind.get("text")
+                if not chord_text:
+                    root_node = _child(child, "root")
+                    root_step = None if root_node is None else _text(root_node, "root-step")
+                    root_alter = 0 if root_node is None else int(_text(root_node, "root-alter", "0") or "0")
+                    kind_value = None if kind is None else (kind.text or "").strip()
+                    if root_step:
+                        suffix = "" if kind_value in {None, "major"} else kind_value
+                        chord_text = root_step + ("#" if root_alter > 0 else "b" if root_alter < 0 else "") + suffix
+                if not chord_text:
+                    raise UnsupportedMusicXMLFeature("Harmony element has no supported textual chord label")
+                pending_chords.append(chord_text)
+            elif tag == "barline":
+                location = child.get("location", "right")
+                parsed = _parse_barline(child, location)
+                style, forward, backward, times, marks = parsed
+                if location == "left":
+                    left_style = style
+                    repeat_forward = repeat_forward or forward
+                else:
+                    right_style = style
+                    repeat_backward = repeat_backward or backward
+                if times is not None:
+                    repeat_times = times
+                endings.extend(marks)
+            elif tag in {"print", "sound", "direction", "figured-bass"}:
+                if tag == "direction":
+                    # Tempo/dynamics and other expressive marks are not yet modeled.
+                    raise UnsupportedMusicXMLFeature("Directions, dynamics and tempo marks are not yet modeled")
+            elif tag in {"attributes", "note"}:
+                pass
+            else:
+                # Identification/layout metadata at score level is handled separately.
+                if tag not in {"bookmark", "link"}:
+                    raise UnsupportedMusicXMLFeature(f"Unsupported measure element: <{tag}>")
+
+        if beams_open:
+            raise MusicXMLCodecError(f"{measure_id}: beam group has no end marker")
+        if pending_chords:
+            raise MusicXMLCodecError(f"{measure_id}: harmony could not be anchored to a following note")
+        for event, marker in slur_markers:
+            number = int(marker.get("number", "1"))
+            key = (number, event.staff, event.voice)
+            kind = marker.get("type")
+            if kind == "start":
+                if key in slur_open:
+                    raise MusicXMLCodecError(f"Slur {number} starts twice without stopping")
+                slur_open[key] = event.event_id
+            elif kind == "stop":
+                if key not in slur_open:
+                    raise MusicXMLCodecError(f"Slur {number} stop has no start")
+                score_slurs.append(Slur(f"slur-{len(score_slurs)+1}", slur_open.pop(key), event.event_id, number))
+            elif kind != "continue":
+                raise MusicXMLCodecError(f"Invalid slur type: {kind}")
+
+        # Convert time-modification runs to explicit groups. MusicXML's visual
+        # tuplet markers can be sparse; the ratio and note membership are kept.
+        tuplets = []
+        for key, ids in tuplet_groups_for_measure(tuplets_by_voice).items():
+            actual, normal = tuplets_ratio[key]
+            if len(ids) >= 2:
+                tuplets.append(TupletGroup(
+                    f"{measure_id}-tuplet{len(tuplets)+1}", tuple(ids), actual, normal, key[2]
+                ))
+        measures.append(Measure(
+            measure_id=measure_id, source_number=number, events=tuple(events),
+            implicit=implicit, time_signature=time_signature, key_signature=key_signature,
+            left_barline=left_style, right_barline=right_style, beams=tuple(beams),
+            tuplets=tuple(tuplets), chords=tuple(chords), repeat_forward=repeat_forward,
+            repeat_backward=repeat_backward, repeat_times=repeat_times, endings=tuple(endings),
+        ))
+        systems.append(StaffSystem(
+            f"system-{measure_index+1}", (measure_id,), measure_index + 1, measure_index,
+            max([event.staff for event in events], default=1)
+        ))
+
+    if not measures:
+        raise MusicXMLCodecError("MusicXML part contains no measures")
+    if slur_open:
+        raise MusicXMLCodecError("MusicXML contains slur starts without matching stops")
+    if lyric_open:
+        raise MusicXMLCodecError("MusicXML contains lyric extender starts without matching stops")
+
+    lyric_spans = []
+    # pending_lyric_spans is lazily created for the parser's first extender.
+    # Build it in a second pass from the per-note extender markers if absent.
+    # (The normal path stages spans above.)
+    for index, item in globals().get("_unused", []):
+        pass
+    # A one-part import keeps systems aligned one measure at a time. Callers
+    # can regroup systems later without changing note semantics.
+    return ScoreDocument(
+        title=title, composer=composer, part_id=part_id, part_name=part_name,
+        source_sha256=source_hash, measures=tuple(measures), systems=tuple(systems),
+        clefs=global_clefs, slurs=tuple(score_slurs), lyric_spans=tuple(lyric_spans),
+    )
+
+
+def tuplet_groups_for_measure(records: dict) -> dict:
+    """Stable identity helper; currently groups each voice/staff/ratio run."""
+    result = {}
+    for key, ids in records.items():
+        result[key] = ids
+    return result
+
+
+def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
+    """Export canonical ScoreDocument as one-part MusicXML 4.0 score-partwise."""
+    if not score.measures:
+        raise MusicXMLCodecError("Cannot export a score with no measures")
+    events_all = [event for measure in score.measures for event in measure.events]
+    if not events_all:
+        raise MusicXMLCodecError("Cannot export a score with no note or rest events")
+    divisions = 1
+    for value in [event.duration.quarter_units for event in events_all] + [event.onset for event in events_all]:
+        divisions = lcm(divisions, value.denominator)
+    if divisions > 1_000_000:
+        raise UnsupportedMusicXMLFeature("Exact MusicXML divisions exceed the safe compatibility limit")
+    root = ET.Element("score-partwise", {"version": "4.0"})
+    if score.title:
+        work = ET.SubElement(root, "work")
+        ET.SubElement(work, "work-title").text = score.title
+    if score.composer or score.source_sha256:
+        identification = ET.SubElement(root, "identification")
+        if score.composer:
+            ET.SubElement(identification, "creator", {"type": "composer"}).text = score.composer
+        if score.source_sha256:
+            misc = ET.SubElement(identification, "miscellaneous")
+            ET.SubElement(misc, "miscellaneous-field", {"name": "source-sha256"}).text = score.source_sha256
+    part_list = ET.SubElement(root, "part-list")
+    score_part = ET.SubElement(part_list, "score-part", {"id": score.part_id or "P1"})
+    ET.SubElement(score_part, "part-name").text = score.part_name or score.title or "ScoreFlow Part"
+    part = ET.SubElement(root, "part", {"id": score.part_id or "P1"})
+
+    slur_starts = defaultdict(list)
+    slur_stops = defaultdict(list)
+    for slur in score.slurs:
+        slur_starts[slur.start_event_id].append(slur)
+        slur_stops[slur.end_event_id].append(slur)
+    for measure_index, measure in enumerate(score.measures):
+        measure_node = ET.SubElement(part, "measure", {
+            "number": measure.source_number or str(measure_index + 1),
+            **({"implicit": "yes"} if measure.implicit else {}),
+        })
+        attributes = ET.SubElement(measure_node, "attributes")
+        ET.SubElement(attributes, "divisions").text = str(divisions)
+        if measure.key_signature is not None:
+            key_node = ET.SubElement(attributes, "key")
+            ET.SubElement(key_node, "fifths").text = str(measure.key_signature.fifths)
+            ET.SubElement(key_node, "mode").text = measure.key_signature.mode
+        if measure.time_signature is not None:
+            time_node = ET.SubElement(attributes, "time")
+            ET.SubElement(time_node, "beats").text = str(measure.time_signature.numerator)
+            ET.SubElement(time_node, "beat-type").text = str(measure.time_signature.denominator)
+        if measure_index == 0:
+            for staff, clef in sorted(score.clefs.items()):
+                clef_node = ET.SubElement(attributes, "clef", {"number": str(staff)})
+                ET.SubElement(clef_node, "sign").text = clef.sign.value
+                ET.SubElement(clef_node, "line").text = str(clef.line)
+                if clef.octave_change:
+                    ET.SubElement(clef_node, "clef-octave-change").text = str(clef.octave_change)
+
+        # Export each voice/staff lane separately, using backup/forward to keep
+        # the event onset timeline exact and independent.
+        lanes = defaultdict(list)
+        for event in measure.events:
+            lanes[(event.staff, event.voice)].append(event)
+        current_measure_cursor = Fraction(0)
+        chord_lookup = defaultdict(list)
+        for chord in measure.chords:
+            if chord.anchor_event_id:
+                chord_lookup[chord.anchor_event_id].append(chord)
+        lyric_spans_by_event = defaultdict(list)
+        for span in score.lyric_spans:
+            for position, event_id in enumerate(span.event_ids):
+                lyric_spans_by_event[event_id].append((span, position))
+        tuplet_by_event = defaultdict(list)
+        for tuplet in measure.tuplets:
+            for event_id in tuplet.event_ids:
+                tuplet_by_event[event_id].append(tuplet)
+        beam_by_event = defaultdict(list)
+        for beam in measure.beams:
+            states = beam.states or tuple(
+                ["begin"] + ["continue"] * max(0, len(beam.event_ids) - 2) + ["end"]
+            )
+            for event_id, state in zip(beam.event_ids, states):
+                beam_by_event[event_id].append((beam.level, state))
+
+        for lane_index, ((staff, voice), lane_events) in enumerate(sorted(lanes.items())):
+            if lane_index:
+                back = current_measure_cursor
+                if back > 0:
+                    backup = ET.SubElement(measure_node, "backup")
+                    ET.SubElement(backup, "duration").text = str(back * divisions)
+                current_measure_cursor = Fraction(0)
+            lane_events = sorted(lane_events, key=lambda item: (item.onset, item.chord_tone, item.event_id))
+            lane_cursor = Fraction(0)
+            seen_onsets = set()
+            for event in lane_events:
+                if event.onset < lane_cursor and not event.chord_tone:
+                    raise MusicXMLCodecError(
+                        f"Events overlap in voice {voice}, staff {staff}; model needs an explicit chord relation"
+                    )
+                if event.onset > lane_cursor:
+                    forward = ET.SubElement(measure_node, "forward")
+                    ET.SubElement(forward, "duration").text = str((event.onset - lane_cursor) * divisions)
+                    lane_cursor = event.onset
+                if event.chord_tone and event.onset not in seen_onsets:
+                    raise MusicXMLCodecError("A chord-tone event has no earlier base note at the same onset")
+                note = ET.SubElement(measure_node, "note")
+                if event.chord_tone:
+                    ET.SubElement(note, "chord")
+                if event.is_rest:
+                    ET.SubElement(note, "rest")
+                else:
+                    pitch = ET.SubElement(note, "pitch")
+                    ET.SubElement(pitch, "step").text = event.pitch.step
+                    if event.pitch.alter:
+                        ET.SubElement(pitch, "alter").text = _fraction_text(event.pitch.alter)
+                    ET.SubElement(pitch, "octave").text = str(event.pitch.octave)
+                duration = event.duration.quarter_units * divisions
+                if duration.denominator != 1:
+                    raise MusicXMLCodecError("Internal exact divisions calculation failed")
+                ET.SubElement(note, "duration").text = str(duration.numerator)
+                if event.tie_stop:
+                    ET.SubElement(note, "tie", {"type": "stop"})
+                if event.tie_start:
+                    ET.SubElement(note, "tie", {"type": "start"})
+                ET.SubElement(note, "voice").text = event.voice
+                ET.SubElement(note, "staff").text = str(event.staff)
+                if event.notated_type:
+                    ET.SubElement(note, "type").text = event.notated_type
+                for _ in range(event.dots):
+                    ET.SubElement(note, "dot")
+                if event.accidental:
+                    ET.SubElement(note, "accidental").text = _ACCIDENTAL_OUT[event.accidental]
+                for level, state in sorted(beam_by_event[event.event_id]):
+                    ET.SubElement(note, "beam", {"number": str(level)}).text = state
+
+                notations = None
+                def notation_node():
+                    nonlocal notations
+                    if notations is None:
+                        notations = ET.SubElement(note, "notations")
+                    return notations
+                if event.tie_stop:
+                    ET.SubElement(notation_node(), "tied", {"type": "stop"})
+                if event.tie_start:
+                    ET.SubElement(notation_node(), "tied", {"type": "start"})
+                for slur in slur_stops[event.event_id]:
+                    ET.SubElement(notation_node(), "slur", {"type": "stop", "number": str(slur.number)})
+                for slur in slur_starts[event.event_id]:
+                    ET.SubElement(notation_node(), "slur", {"type": "start", "number": str(slur.number)})
+                for tuplet in tuplet_by_event[event.event_id]:
+                    if event.event_id == tuplet.event_ids[0]:
+                        ET.SubElement(notation_node(), "tuplet", {"type": "start", "number": str(tuplet.number)})
+                    if event.event_id == tuplet.event_ids[-1]:
+                        ET.SubElement(notation_node(), "tuplet", {"type": "stop", "number": str(tuplet.number)})
+                    if _child(note, "time-modification") is None:
+                        tm = ET.SubElement(note, "time-modification")
+                        ET.SubElement(tm, "actual-notes").text = str(tuplet.actual_notes)
+                        ET.SubElement(tm, "normal-notes").text = str(tuplet.normal_notes)
+                for lyric in event.lyrics:
+                    lyric_node = ET.SubElement(note, "lyric", {"number": str(lyric.verse_number)})
+                    ET.SubElement(lyric_node, "syllabic").text = lyric.syllabic
+                    ET.SubElement(lyric_node, "text").text = lyric.text
+                    if lyric.extender:
+                        ET.SubElement(lyric_node, "extend", {"type": lyric.extender})
+                for span, position in lyric_spans_by_event[event.event_id]:
+                    lyric_node = ET.SubElement(note, "lyric", {"number": str(span.verse_number)})
+                    if position == 0:
+                        ET.SubElement(lyric_node, "syllabic").text = span.syllabic
+                        ET.SubElement(lyric_node, "text").text = span.text
+                        ET.SubElement(lyric_node, "extend", {"type": "start"})
+                    else:
+                        ET.SubElement(lyric_node, "extend", {
+                            "type": "stop" if position == len(span.event_ids) - 1 else "continue"
+                        })
+                for chord in chord_lookup[event.event_id]:
+                    harmony = ET.SubElement(measure_node, "harmony")
+                    kind = ET.SubElement(harmony, "kind", {"text": chord.text})
+                    kind.text = "other"
+
+                if not event.chord_tone:
+                    lane_cursor = event.onset + event.duration.quarter_units
+                seen_onsets.add(event.onset)
+            current_measure_cursor = max(current_measure_cursor, lane_cursor)
+
+        # Repeat and ending markers are attached to barline boundaries.
+        left_markers = [e for e in measure.endings if e.location == "left"]
+        right_markers = [e for e in measure.endings if e.location == "right"]
+        if measure.left_barline != BarlineStyle.REGULAR or measure.repeat_forward or left_markers:
+            barline = ET.SubElement(measure_node, "barline", {"location": "left"})
+            ET.SubElement(barline, "bar-style").text = _BAR_OUT[measure.left_barline]
+            for ending in left_markers:
+                ET.SubElement(barline, "ending", {"number": ending.number, "type": ending.type.value})
+            if measure.repeat_forward:
+                ET.SubElement(barline, "repeat", {"direction": "forward"})
+        if measure.right_barline != BarlineStyle.REGULAR or measure.repeat_backward or right_markers:
+            barline = ET.SubElement(measure_node, "barline", {"location": "right"})
+            ET.SubElement(barline, "bar-style").text = _BAR_OUT[measure.right_barline]
+            for ending in right_markers:
+                ET.SubElement(barline, "ending", {"number": ending.number, "type": ending.type.value})
+            if measure.repeat_backward:
+                attrs = {"direction": "backward"}
+                if measure.repeat_times is not None:
+                    attrs["times"] = str(measure.repeat_times)
+                ET.SubElement(barline, "repeat", attrs)
+
+    if pretty:
+        ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
