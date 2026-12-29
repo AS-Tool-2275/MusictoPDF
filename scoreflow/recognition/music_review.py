@@ -60,9 +60,17 @@ def apply_music_reviews(
         if decision is None:
             reviewed.append(candidate)
             continue
-        pitch = candidate.pitch if decision.pitch is None and decision.status is not RecognitionStatus.CONFIRMED else decision.pitch
-        duration = candidate.duration if decision.duration is None and decision.status is not RecognitionStatus.CONFIRMED else decision.duration
         is_rest = candidate.is_rest if decision.is_rest is None else decision.is_rest
+        pitch = None if is_rest else (
+            candidate.pitch
+            if decision.pitch is None and decision.status is not RecognitionStatus.CONFIRMED
+            else decision.pitch
+        )
+        duration = (
+            candidate.duration
+            if decision.duration is None and decision.status is not RecognitionStatus.CONFIRMED
+            else decision.duration
+        )
         if is_rest and pitch is not None:
             raise ValueError("a reviewed rest cannot carry a pitch")
         reviewed.append(replace(
