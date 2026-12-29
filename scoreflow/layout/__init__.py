@@ -13,7 +13,9 @@ from .score_layout import (
     ScoreLayoutConfig,
     ScoreLayoutError,
     ScoreLayoutPlan,
+    StaffVerseTextLayout,
     SystemLayout,
+    VerseSeparatorPosition,
     layout_score,
 )
 from .text_first import (
@@ -41,7 +43,9 @@ __all__ = [
     "ScoreLayoutConfig",
     "ScoreLayoutError",
     "ScoreLayoutPlan",
+    "StaffVerseTextLayout",
     "SystemLayout",
+    "VerseSeparatorPosition",
     "TextFirstLayoutConfig",
     "TextLayoutOverflow",
     "TextLineInput",
