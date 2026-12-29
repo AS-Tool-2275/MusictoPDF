@@ -115,6 +115,38 @@ class NativeDomainModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ScoreDocument("Test", source_sha256="not-a-hash")
 
+    def test_cross_measure_tie_and_lyric_span_validation(self):
+        from scoreflow.domain.models import LyricSpan
+        from scoreflow.domain.validation import validate_score
+        first = NoteEvent("n1", Duration(Fraction(1, 1)), Pitch("C", 4), tie_start=True)
+        second = NoteEvent("n2", Duration(Fraction(1, 1)), Pitch("C", 4), tie_stop=True)
+        score = ScoreDocument(
+            "Tie test",
+            measures=(Measure("m1", "1", (first,)), Measure("m2", "2", (second,))),
+            lyric_spans=(LyricSpan("ly1", "a", 1, ("n1", "n2")),),
+            slurs=(Slur("sl1", "n1", "n2"),),
+        )
+        self.assertEqual(validate_score(score).status, "PASS")
+
+    def test_unmatched_tie_is_review_and_pitch_mismatch_is_fail(self):
+        from scoreflow.domain.validation import validate_score
+        start = NoteEvent("n1", Duration(Fraction(1, 1)), Pitch("C", 4), tie_start=True)
+        open_score = ScoreDocument("Open tie", measures=(Measure("m1", "1", (start,)),))
+        self.assertEqual(validate_score(open_score).status, "REVIEW")
+        stop = NoteEvent("n2", Duration(Fraction(1, 1)), Pitch("D", 4), tie_stop=True)
+        score = ScoreDocument("Mismatch", measures=(Measure("m1", "1", (start,)), Measure("m2", "2", (stop,))))
+        report = validate_score(score)
+        self.assertEqual(report.status, "FAIL")
+        self.assertIn("TIE_PITCH_MISMATCH", {issue.code for issue in report.issues})
+
+    def test_lyric_span_cannot_anchor_to_rest(self):
+        from scoreflow.domain.models import LyricSpan
+        from scoreflow.domain.validation import validate_score
+        rest = NoteEvent("r1", Duration(Fraction(1, 1)), is_rest=True)
+        score = ScoreDocument("Rest lyric", measures=(Measure("m1", "1", (rest,)),),
+                              lyric_spans=(LyricSpan("ly1", "x", 1, ("r1",)),))
+        self.assertEqual(validate_score(score).status, "REVIEW")
+
 
 if __name__ == "__main__":
     unittest.main()
