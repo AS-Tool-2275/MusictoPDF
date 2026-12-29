@@ -136,7 +136,7 @@ class PaddleTextRecognitionEngine:
                 if scores and len(scores) != len(texts):
                     raise ValueError("PaddleOCR text and confidence counts do not match")
 
-                page_order: list[tuple[float, float, int, str, float, float, float]] = []
+                page_order: list[tuple[float, float, int, str, float, float, float, tuple[tuple[float, float], ...]]] = []
                 for index, (text, polygon) in enumerate(zip(texts, polygons)):
                     value = str(text).strip()
                     if not value:
@@ -160,10 +160,13 @@ class PaddleTextRecognitionEngine:
                     bottom = float(np.max(clipped_points[:, 1]))
                     if right <= left or bottom <= top:
                         continue
-                    page_order.append((top, left, index, value, score, right, bottom))
+                    polygon_points = tuple(
+                        (float(point[0]), float(point[1])) for point in clipped_points
+                    )
+                    page_order.append((top, left, index, value, score, right, bottom, polygon_points))
 
                 page_order.sort(key=lambda item: (item[0], item[1], item[2]))
-                for top, left, _index, value, score, right, bottom in page_order:
+                for top, left, _index, value, score, right, bottom, polygon_points in page_order:
                     if page.pixel_width <= 0 or page.pixel_height <= 0:
                         raise ValueError("Source page dimensions must be positive for OCR geometry")
                     bbox = NormalizedBoundingBox(
@@ -177,7 +180,7 @@ class PaddleTextRecognitionEngine:
                             float(point[0]) / page.pixel_width,
                             float(point[1]) / page.pixel_height,
                         )
-                        for point in clipped_points
+                        for point in polygon_points
                     )
                     evidence = SourceEvidence(
                         source_sha256=source.source_sha256,
