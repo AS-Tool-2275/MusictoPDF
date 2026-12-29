@@ -36,7 +36,7 @@ st.set_page_config(
 )
 
 st.title("ScoreFlow")
-st.caption("Python-native music score analysis and review-first text recognition")
+st.caption("Python-native score analysis · text OCR · music OMR review")
 
 
 @st.cache_resource(show_spinner=False)
@@ -47,8 +47,10 @@ def get_text_agent(device: str) -> PaddleTextRecognitionAgent:
 
 st.info(
     "ScoreFlow giữ nguyên tệp nguồn và phân tích trên bản raster dẫn xuất. "
-    "Hiện đã có xuất PDF 16:9 bảo toàn hình ảnh trang nguồn. Nhận diện nốt/lời "
-    "và dàn trang lại bản nhạc vẫn đang phát triển, chưa được bật."
+    "Hiện có Text Recognition Agent và Music Recognition Agent review-first. "
+    "Music OMR nhận dữ liệu JSON từ engine bên ngoài theo contract có kiểm tra hash; "
+    "ứng viên không tự xác nhận. PDF hiện tại vẫn bảo toàn hình ảnh nguồn 16:9, "
+    "chưa phải bản nhạc vector được tái khắc."
 )
 
 uploaded = st.file_uploader(
@@ -439,7 +441,7 @@ with st.sidebar:
     st.write("Kiến trúc: Python-native")
     st.write("Source Analyzer: đã triển khai")
     st.write("Text Recognition Agent: đã có pipeline review-first")
-    st.write("Music Recognition Agent: OMR JSON bridge + review-first")
+    st.write("Music Recognition Agent: JSON bridge + human review")
     st.write("Text OCR/lyrics: candidate only, cần xác nhận")
     st.write("Text-first engraving: chưa phát hành")
     st.write("PDF 16:9 bảo toàn trang nguồn: đã triển khai")
