@@ -10,6 +10,7 @@ from PIL import Image
 from scoreflow.presentation import (
     PresentationExportError,
     export_source_preserving_pdf,
+    render_pdf_preview,
 )
 from scoreflow.source import analyze_source
 
@@ -58,6 +59,19 @@ class PresentationPdfTests(unittest.TestCase):
         pix = document[0].get_pixmap(matrix=pymupdf.Matrix(0.2, 0.2), alpha=False)
         self.assertGreater(pix.width, 0)
         document.close()
+
+    def test_pdf_preview_is_a_decodable_png(self):
+        analysis = analyze_source(png_page(), "score.png")
+        pdf_bytes = export_source_preserving_pdf(analysis)
+        preview = render_pdf_preview(pdf_bytes)
+        self.assertTrue(preview.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10))))
+        with Image.open(BytesIO(preview)) as image:
+            self.assertGreater(image.width, image.height)
+            self.assertEqual(image.size, (480, 270))
+
+    def test_pdf_preview_rejects_invalid_payload(self):
+        with self.assertRaises(PresentationExportError):
+            render_pdf_preview(b"not a pdf")
 
 
 if __name__ == "__main__":
