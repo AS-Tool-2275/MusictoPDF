@@ -18,7 +18,7 @@ def make_source(blank: bool = False):
         draw = ImageDraw.Draw(image)
         for index in range(5):
             y = 180 + index * 15
-            draw.line((40, y), (460, y), fill="black", width=2)
+            draw.line((40, y, 460, y), fill="black", width=2)
     buffer = BytesIO()
     image.save(buffer, format="PNG")
     return analyze_source(buffer.getvalue(), "page.png")
