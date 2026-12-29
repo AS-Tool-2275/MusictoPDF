@@ -1,8 +1,10 @@
-ScoreFlow Python-native 0.5.0
+ScoreFlow Python-native 0.5.1
 Source Analyzer: implemented; CI validated
 Recognition contracts: implemented; CI validated
 Vietnamese PaddleOCR adapter: implemented; live model accuracy unverified
-Text-first 31px layout core: implemented; CI validation pending
+Staff-relative lyric/chord suggestions: implemented; review-only
+Vietnamese lyric syllable tokenization: implemented; CI validated
+Text-first 31px layout core: implemented; CI validated
 Production OMR: not selected
 Semantic reconciliation: not implemented
 Lyric-to-note mapping: not implemented

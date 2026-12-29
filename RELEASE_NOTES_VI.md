@@ -1,5 +1,16 @@
 # ScoreFlow Python-native — Release Notes
 
+## 0.5.1 — Text recognition and stanza workflow refinements
+
+- Add conservative staff-relative suggestions for lyric and chord OCR spans.
+- Keep every inferred text role in REVIEW; do not auto-confirm semantics.
+- Add Vietnamese whitespace-based lyric syllable tokenization while preserving
+  punctuation and source order.
+- Correct the note-placement gate to operate stanza by stanza: complete every
+  system line of the current verse, then place that verse's notes, then proceed
+  to the next verse.
+- Record the verified 43-test CI result.
+
 ## 0.5.0 — Text-First fixed-31px layout core
 
 - Add a verse-scoped Text-First layout engine that processes all supplied

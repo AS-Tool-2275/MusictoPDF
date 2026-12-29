@@ -10,7 +10,7 @@ used as a renderer, dependency, or fallback.
 - Python-native Streamlit shell and Source Analyzer: implemented; CI validated.
 - Independent Text Recognition / Music Recognition contracts: implemented; CI validated.
 - Optional PaddleOCR 3.8.0 / PP-OCRv6 Vietnamese adapter: implemented; fake-pipeline CI validated; live OCR accuracy not yet validated.
-- Text-First fixed-31px layout core: implemented; CI validation pending.
+- Staff-relative lyric/chord suggestions: implemented, REVIEW-only; CI validated.\n- Vietnamese whitespace-based lyric syllable tokenizer: implemented; CI validated.\n- Text-First fixed-31px layout core: implemented; CI validated.
 - Production OMR engine, semantic reconciliation, note allocation, Python vector renderer, and end-to-end PDF QA: not implemented.
 
 ## Text-First layout
