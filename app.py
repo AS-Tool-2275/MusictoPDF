@@ -90,3 +90,41 @@ with st.sidebar:
     st.write("Lyrics recognition: chưa phát hành")
     st.write("Text-first engraving: chưa phát hành")
     st.write("PDF renderer: chưa phát hành")
+
+
+st.divider()
+st.header("Flag Lab — kiểm tra hình dáng móc")
+st.caption(
+    "Thử nghiệm glyph SMuFL từ font bạn cung cấp. Công cụ này hiện kiểm tra nốt đứng riêng; "
+    "nhóm beam và căn anchor metadata đầy đủ sẽ được triển khai ở bước engraving tiếp theo."
+)
+font_file = st.file_uploader(
+    "Tải font Bravura hoặc font tương thích SMuFL (.otf / .ttf)",
+    type=["otf", "ttf"],
+    key="scoreflow_flag_font",
+)
+if font_file is None:
+    st.info("Hãy tải Bravura.otf để xem đúng hình dáng glyph móc đơn, kép, ba và bốn.")
+else:
+    from scoreflow.engraving.flags import FlagRenderer
+
+    flag_col1, flag_col2 = st.columns(2)
+    with flag_col1:
+        flag_staff_space = st.slider("Khoảng cách staff space (px)", 8, 24, 14, key="flag_staff_space")
+    with flag_col2:
+        flag_scale = st.selectbox("Tỷ lệ hiển thị", [1.0, 1.25, 1.5, 2.0], index=0, key="flag_scale")
+    try:
+        flag_renderer = FlagRenderer(font_file.getvalue())
+        flag_preview = flag_renderer.render_sheet(
+            staff_space=flag_staff_space,
+            dpi_scale=flag_scale,
+        )
+        st.image(flag_preview, caption="SMuFL flag glyphs — stem hướng lên và hướng xuống", use_container_width=True)
+        st.download_button(
+            "Tải ảnh kiểm tra PNG",
+            data=flag_renderer.render_png(flag_staff_space, flag_scale),
+            file_name="scoreflow_flag_lab.png",
+            mime="image/png",
+        )
+    except (ValueError, OSError) as exc:
+        st.error(f"Không thể render font: {exc}")
