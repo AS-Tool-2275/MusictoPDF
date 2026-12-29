@@ -56,6 +56,8 @@ class TextSpan:
     role_confidence: float | None = None
     classification_method: str | None = None
     classification_reasons: tuple[str, ...] = ()
+    reviewed_by: str | None = None
+    review_note: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "role", TextRole(self.role))
@@ -83,6 +85,10 @@ class TextSpan:
             raise ValueError("classification_method must not be empty")
         if any(not reason.strip() for reason in self.classification_reasons):
             raise ValueError("classification reasons must not be empty")
+        if self.reviewed_by is not None and not self.reviewed_by.strip():
+            raise ValueError("reviewed_by must not be empty when provided")
+        if self.review_note is not None and not self.review_note.strip():
+            raise ValueError("review_note must not be empty when provided")
         if self.status is RecognitionStatus.CONFIRMED and self.role is TextRole.UNKNOWN:
             raise ValueError("An UNKNOWN text role cannot be confirmed")
 
@@ -109,6 +115,8 @@ class TextSpan:
             "extender": self.extender,
             "classification_method": self.classification_method,
             "classification_reasons": list(self.classification_reasons),
+            "reviewed_by": self.reviewed_by,
+            "review_note": self.review_note,
         }
 
 
