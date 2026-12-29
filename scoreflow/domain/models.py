@@ -237,10 +237,11 @@ class BeamGroup:
             raise ValueError("A beam group needs unique event IDs")
         if self.level < 1:
             raise ValueError("Beam level must be at least 1")
-        if self.states and (len(self.states) != len(self.event_ids) or any(
-            state not in {"begin", "continue", "end", "forward hook", "backward hook"} for state in self.states
-        )):
+        allowed = {"begin", "continue", "end", "forward hook", "backward hook"}
+        if self.states and (len(self.states) != len(self.event_ids) or any(state not in allowed for state in self.states)):
             raise ValueError("Beam states must match event IDs and use MusicXML beam values")
+        if len(self.event_ids) == 1 and (not self.states or self.states[0] not in {"forward hook", "backward hook"}):
+            raise ValueError("A single-event beam must be a forward or backward hook")
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,9 +331,19 @@ class Measure:
         if len(event_ids) != len(set(event_ids)):
             raise ValueError("event_id values must be unique within a measure")
         known = set(event_ids)
+        event_map = {event.event_id: event for event in self.events}
+        event_order = {event.event_id: index for index, event in enumerate(self.events)}
         for relation in (*self.beams, *self.tuplets):
             if not set(relation.event_ids).issubset(known):
                 raise ValueError("Beam/tuplet references an event outside its measure")
+            selected = [event_map[event_id] for event_id in relation.event_ids]
+            if len({(event.voice, event.staff) for event in selected}) != 1:
+                raise ValueError("Beam/tuplet events must belong to one voice and staff")
+            if any(event.is_rest for event in selected):
+                raise ValueError("Rests cannot be members of beam or tuplet groups")
+            positions = [event_order[event_id] for event_id in relation.event_ids]
+            if positions != sorted(positions):
+                raise ValueError("Beam/tuplet event IDs must follow source order")
         for slur in self.slurs:
             if slur.start_event_id not in known or slur.end_event_id not in known:
                 raise ValueError("Slur references an event outside its measure")
@@ -399,11 +410,21 @@ class ScoreDocument:
         if len(system_ids) != len(set(system_ids)):
             raise ValueError("system_id values must be unique")
         known_measures = set(measure_ids)
+        measure_membership = []
         for system in self.systems:
             if not set(system.measure_ids).issubset(known_measures):
                 raise ValueError("Staff system references an unknown measure")
+            measure_membership.extend(system.measure_ids)
+        if len(measure_membership) != len(set(measure_membership)):
+            raise ValueError("A measure cannot belong to more than one staff system")
         known_systems = set(system_ids)
-        event_ids = {event.event_id for measure in self.measures for event in measure.events}
+        event_id_list = [event.event_id for measure in self.measures for event in measure.events]
+        if len(event_id_list) != len(set(event_id_list)):
+            raise ValueError("event_id values must be unique across the score")
+        event_ids = set(event_id_list)
+        span_ids = [span.span_id for span in self.lyric_spans]
+        if len(span_ids) != len(set(span_ids)):
+            raise ValueError("lyric span IDs must be unique")
         for span in self.lyric_spans:
             if not set(span.event_ids).issubset(event_ids):
                 raise ValueError("Lyric span references an unknown event")
@@ -412,14 +433,24 @@ class ScoreDocument:
                 raise ValueError("Score slur references an unknown event")
         if any(line.system_id not in known_systems for line in self.verse_lines):
             raise ValueError("Verse line references an unknown staff system")
-        if any(staff < 1 for staff in self.clefs):
-            raise ValueError("Clef staff numbers must be positive")
+        if any(not isinstance(staff, int) or staff < 1 for staff in self.clefs):
+            raise ValueError("Clef staff numbers must be positive integers")
+        if any(not isinstance(clef, Clef) for clef in self.clefs.values()):
+            raise ValueError("Clef mappings must contain Clef values")
+        if self.part_id is not None:
+            _nonempty(self.part_id, "part_id")
+        if self.part_name is not None:
+            _nonempty(self.part_name, "part_name")
+        if self.source_uri is not None:
+            _nonempty(self.source_uri, "source_uri")
         if self.source_sha256 is not None:
             import re
             if re.fullmatch(r"[0-9a-f]{64}", self.source_sha256) is None:
                 raise ValueError("source_sha256 must be a lowercase SHA-256 digest")
         if self.composer is not None:
             _nonempty(self.composer, "composer")
+        if self.source_system_id if False else False:
+            pass
         frozen_metadata = dict(self.metadata)
         if any(not isinstance(k, str) or not isinstance(v, str) for k, v in frozen_metadata.items()):
             raise ValueError("metadata keys and values must be strings")
