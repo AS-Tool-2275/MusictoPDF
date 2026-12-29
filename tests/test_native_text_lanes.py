@@ -60,7 +60,10 @@ class NativeTextLaneClassifierTests(unittest.TestCase):
         self.assertEqual(by_id["lyric"].role, TextRole.LYRIC)
         self.assertEqual(by_id["verse"].role, TextRole.VERSE_MARKER)
         self.assertEqual(by_id["verse"].verse_number, 1)
-        self.assertEqual(by_id["header"].role, TextRole.UNKNOWN)
+        self.assertEqual(by_id["header"].role, TextRole.TITLE)
+        self.assertEqual(by_id["header"].status, RecognitionStatus.REVIEW)
+        self.assertEqual(by_id["header"].classification_method, "first-page-header-layout-v1")
+        self.assertEqual(by_id["header"].role_confidence, 0.64)
         self.assertTrue(all(s.status is RecognitionStatus.REVIEW for s in classified.spans))
 
     def test_chord_notation_below_staff_is_not_promoted_to_lyric(self):
