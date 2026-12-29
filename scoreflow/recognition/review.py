@@ -27,8 +27,6 @@ class TextReviewDecision:
             raise ValueError("span_id must not be empty")
         object.__setattr__(self, "role", TextRole(self.role))
         object.__setattr__(self, "status", RecognitionStatus(self.status))
-        if self.status not in {RecognitionStatus.CONFIRMED, RecognitionStatus.REJECTED}:
-            raise ValueError("A human review decision must CONFIRM or REJECT a span")
         if self.status is RecognitionStatus.CONFIRMED and self.role is TextRole.UNKNOWN:
             raise ValueError("A confirmed span must have a known semantic role")
         if self.note is not None and not self.note.strip():
@@ -65,7 +63,9 @@ def apply_text_reviews(
             classification_reasons=(
                 "Human reviewer explicitly confirmed this semantic role."
                 if by_id[span.span_id].status is RecognitionStatus.CONFIRMED
-                else "Human reviewer explicitly rejected this OCR text span.",
+                else "Human reviewer explicitly rejected this OCR text span."
+                if by_id[span.span_id].status is RecognitionStatus.REJECTED
+                else "Human reviewer returned this span to REVIEW.",
             ),
         ) if span.span_id in by_id else span
         for span in artifact.spans
