@@ -133,6 +133,11 @@ def _parse_clef(element: ET.Element) -> Clef:
 
 
 def _parse_time(element: ET.Element) -> TimeSignature:
+    extra = {_tag(item) for item in element} - {"beats", "beat-type"}
+    if extra:
+        raise UnsupportedMusicXMLFeature("Unsupported time signature data: " + ", ".join(sorted(extra)))
+    if element.get("number") is not None:
+        raise UnsupportedMusicXMLFeature("Staff-specific time signatures are not yet modeled")
     beats = _required_text(element, "beats", "time signature")
     beat_type = int(_required_text(element, "beat-type", "time signature"))
     if not beats.isdigit():
@@ -186,6 +191,19 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
     key = (voice, staff)
     onset = last_onset.get(key, cursor) if chord_tone else cursor
     pitch = None
+    supported_note_children = {
+        "chord", "grace", "cue", "pitch", "unpitched", "rest", "duration",
+        "tie", "instrument", "footnote", "level", "voice", "type", "dot",
+        "accidental", "time-modification", "stem", "notehead", "notehead-text",
+        "staff", "beam", "notations", "lyric", "play", "listen",
+    }
+    unsupported_children = {_tag(item) for item in note} - supported_note_children
+    if unsupported_children:
+        raise UnsupportedMusicXMLFeature(
+            "Unsupported note elements: " + ", ".join(sorted(unsupported_children))
+        )
+    if _child(note, "instrument") is not None or _child(note, "play") is not None or _child(note, "listen") is not None:
+        raise UnsupportedMusicXMLFeature("Per-note instrument/playback data is not yet modeled")
     if not is_rest:
         raw_pitch = _child(note, "pitch")
         if raw_pitch is None:
@@ -205,7 +223,10 @@ def _parse_note(note: ET.Element, measure_id: str, event_index: int,
     if note_type is not None and note_type not in _NOTE_TYPES:
         raise UnsupportedMusicXMLFeature(f"Unsupported note type: {note_type}")
     dots = len(_children(note, "dot"))
-    ties = [item.get("type") for item in _children(note, "tie")]
+    raw_ties = _children(note, "tie")
+    if any(set(item.attrib) - {"type"} for item in raw_ties):
+        raise UnsupportedMusicXMLFeature("Conditional/time-specific ties are not yet modeled")
+    ties = [item.get("type") for item in raw_ties]
     if any(value not in {"start", "stop"} for value in ties):
         raise MusicXMLCodecError(f"{measure_id}: invalid tie type")
     notations_node = _child(note, "notations")
@@ -339,6 +360,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
         for child in raw_measure:
             tag = _tag(child)
             if tag == "attributes":
+                if _child(child, "measure-style") is not None:
+                    raise UnsupportedMusicXMLFeature("Measure repeats and multiple-rest styles are not yet modeled")
                 raw_divisions = _text(child, "divisions")
                 if raw_divisions is not None:
                     divisions = int(raw_divisions)
@@ -351,6 +374,11 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                 if times:
                     time_signature = _parse_time(times[0])
                 if keys:
+                    if keys[0].get("number") is not None:
+                        raise UnsupportedMusicXMLFeature("Staff-specific key signatures are not yet modeled")
+                    extra_key = {_tag(item) for item in keys[0]} - {"fifths", "mode"}
+                    if extra_key:
+                        raise UnsupportedMusicXMLFeature("Nonstandard key signature data is not yet modeled")
                     fifths = int(_required_text(keys[0], "fifths", "key signature"))
                     mode = _text(keys[0], "mode", "major") or "major"
                     key_signature = KeySignature(fifths, mode)
