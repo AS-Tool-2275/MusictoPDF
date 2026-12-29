@@ -96,9 +96,9 @@ Schema version 1 được mô tả tại `docs/MUSIC_RECOGNITION_JSON_V1_VI.md`.
 
 ## 7. Giới hạn không được che giấu
 
-- Repository hiện **chưa đóng gói hoặc chọn một OMR inference engine thực tế**. Giai đoạn này cung cấp Python Agent và strict bridge để nhận kết quả từ engine ngoài.
-- CI dùng fake engine và fixture tổng hợp; không chứng minh khả năng đọc nốt từ PDF/ảnh thật.
-- Chưa có human-labelled Vietnamese choir-score corpus để đo pitch/duration/measure accuracy.
+- Repository hiện có adapter `HomrMusicRecognitionEngine` để gọi HOMR CLI được cài độc lập và chuyển một subset MusicXML note/rest vào Python Agent. HOMR và model weights **không được đóng gói/cài sẵn**, chưa được chọn làm production backend; adapter chỉ dùng `imgpos` ước lượng, không tạo measure geometry và không ánh xạ đầy đủ mọi semantics. Giai đoạn này cũng giữ strict JSON bridge cho các backend khác.
+- CI dùng fake engine và fixture MusicXML tổng hợp; không chạy model HOMR và không chứng minh khả năng đọc nốt từ PDF/ảnh thật. HOMR adapter tests chỉ xác nhận subprocess boundary/parser/provenance trên fixture.
+- Chưa có human-labelled Vietnamese choir-score corpus để đo pitch/duration/measure accuracy. PDF “Lúa và cỏ lùng” có trong thư viện, nhưng chưa có MusicXML ground truth được con người xác nhận cho đúng bản đó.
 - Chưa thể tuyên bố độ chính xác 98–100%, production OMR hoặc semantic equivalence.
 - Audiveris là một lựa chọn backend khả thi cho printed common Western notation nhưng tài liệu upstream xác nhận engine không hoàn hảo, hỗ trợ ký hiệu phổ thông và yêu cầu người dùng kiểm tra/sửa kết quả. Không được coi output MusicXML của nó là ground truth.
 - Strict MusicXML codec của ScoreFlow hiện giới hạn một part/profile; mọi feature ngoài profile phải tiếp tục fail-closed.
@@ -106,3 +106,16 @@ Schema version 1 được mô tả tại `docs/MUSIC_RECOGNITION_JSON_V1_VI.md`.
 ## 8. Release rule
 
 Chỉ đánh dấu Phase 4 là code-complete khi CI xanh trên HEAD cuối PR. Chỉ đánh dấu accepted in main sau merge. Production acceptance cần chọn/đóng gói backend, đánh giá corpus thật và xác nhận thủ công các trường hợp mơ hồ.
+
+
+## 9. Cập nhật tích hợp HOMR
+
+PR #38 bổ sung adapter gọi HOMR CLI trong môi trường độc lập (`docs/HOMR_ISOLATED_BACKEND_VI.md`). Adapter:
+- không cài HOMR vào core runtime;
+- parse subset MusicXML score-partwise gồm pitched notes/rests, pitch alteration, duration, onset, staff/voice, accidental, dots và tie flags;
+- dùng `imgpos` làm attention point ước lượng; event thiếu vị trí bị bỏ qua kèm warning;
+- đánh dấu confidence 0.0 là sentinel “không có confidence”, không diễn giải thành xác suất;
+- không suy ra beam grouping, measure bounding boxes, lyrics/chords, tuplets hoặc repeat semantics;
+- giữ toàn bộ output ở REVIEW.
+
+Đây là bước hoàn thiện đường tích hợp backend, không phải production acceptance. Cần cài/chạy HOMR thực tế trong môi trường được phê duyệt, rà soát license, và đánh giá trên corpus có ground truth trước khi đóng Giai đoạn 4.
