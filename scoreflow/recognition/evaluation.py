@@ -92,6 +92,15 @@ def evaluate_text_recognition(
     """
     if reference.source_sha256 != predicted.source_sha256:
         raise ValueError("Reference and predicted artifacts must use the same source hash")
+    reference_page_hashes = {
+        span.evidence.page_index: span.evidence.page_image_sha256 for span in reference.spans
+    }
+    predicted_page_hashes = {
+        span.evidence.page_index: span.evidence.page_image_sha256 for span in predicted.spans
+    }
+    for page_index in set(reference_page_hashes) & set(predicted_page_hashes):
+        if reference_page_hashes[page_index] != predicted_page_hashes[page_index]:
+            raise ValueError("Reference and predicted artifacts must use the same page-raster hash")
     if not 0.0 < minimum_bbox_iou <= 1.0:
         raise ValueError("minimum_bbox_iou must be in (0, 1]")
     for span in reference.spans:
