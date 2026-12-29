@@ -5,7 +5,7 @@ from fractions import Fraction
 from typing import Any, Mapping
 
 from .models import (
-    Accidental, BarlineStyle, BeamGroup, ChordSymbol, Clef, ClefSign,
+    Accidental, BarlineStyle, BeamGroup, ChordSymbol, Clef, ClefSign, EndingMark, EndingType,
     Duration, KeySignature, LyricSpan, LyricSyllable, Measure, NoteEvent,
     Pitch, ScoreDocument, Slur, StaffSystem, TimeSignature, TupletGroup,
     VerseTextLine,
@@ -52,6 +52,10 @@ def score_from_dict(data: Mapping[str, Any]) -> ScoreDocument:
                 articulations=tuple(raw_event.get("articulations", [])),
                 lyrics=lyrics,
                 accidental=None if raw_event.get("accidental") is None else Accidental(raw_event["accidental"]),
+                onset=Fraction(0) if raw_event.get("onset") is None else _fraction(raw_event["onset"]),
+                notated_type=raw_event.get("notated_type"),
+                dots=int(raw_event.get("dots", 0)),
+                chord_tone=bool(raw_event.get("chord_tone", False)),
             ))
         raw_time = raw_measure.get("time_signature")
         time_signature = None if raw_time is None else TimeSignature(
@@ -71,16 +75,21 @@ def score_from_dict(data: Mapping[str, Any]) -> ScoreDocument:
             key_signature=key_signature,
             left_barline=BarlineStyle(raw_measure.get("left_barline", "regular")),
             right_barline=BarlineStyle(raw_measure.get("right_barline", "regular")),
-            beams=tuple(BeamGroup(item["group_id"], tuple(item["event_ids"]), int(item.get("level", 1)))
+            beams=tuple(BeamGroup(item["group_id"], tuple(item["event_ids"]), int(item.get("level", 1)), tuple(item.get("states", [])))
                         for item in raw_measure.get("beams", [])),
             tuplets=tuple(TupletGroup(item["group_id"], tuple(item["event_ids"]),
-                                      int(item["actual_notes"]), int(item["normal_notes"]))
+                                      int(item["actual_notes"]), int(item["normal_notes"]), int(item.get("number", 1)))
                           for item in raw_measure.get("tuplets", [])),
             slurs=tuple(Slur(item["slur_id"], item["start_event_id"], item["end_event_id"],
                              int(item.get("number", 1))) for item in raw_measure.get("slurs", [])),
             chords=tuple(ChordSymbol(item["symbol_id"], item["text"], item.get("anchor_event_id"),
                                      int(item.get("source_order", 0)))
                          for item in raw_measure.get("chords", [])),
+            repeat_forward=bool(raw_measure.get("repeat_forward", False)),
+            repeat_backward=bool(raw_measure.get("repeat_backward", False)),
+            repeat_times=raw_measure.get("repeat_times"),
+            endings=tuple(EndingMark(item["number"], EndingType(item["type"]), item.get("location", "right"))
+                          for item in raw_measure.get("endings", [])),
         ))
     systems = tuple(StaffSystem(
         item["system_id"], tuple(item.get("measure_ids", [])),
@@ -104,6 +113,8 @@ def score_from_dict(data: Mapping[str, Any]) -> ScoreDocument:
         source_uri=data.get("source_uri"),
         metadata=data.get("metadata", {}),
         composer=data.get("composer"),
+        part_id=data.get("part_id"),
+        part_name=data.get("part_name"),
         source_sha256=data.get("source_sha256"),
         clefs=clefs,
         lyric_spans=lyric_spans,
