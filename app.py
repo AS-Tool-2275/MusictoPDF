@@ -64,6 +64,7 @@ if uploaded is not None:
             st.error(str(exc))
 else:
     st.session_state.pop("source_analysis", None)
+    st.session_state.pop("text_recognition_artifact", None)
     st.session_state.pop("selected_source_sha256", None)
 
 analysis = st.session_state.get("source_analysis")
