@@ -6,6 +6,7 @@ Unsupported features must fail explicitly rather than being silently dropped.
 from __future__ import annotations
 
 import unittest
+from fractions import Fraction
 import xml.etree.ElementTree as ET
 
 from scoreflow.domain.models import (
