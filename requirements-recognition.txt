@@ -1,4 +1,5 @@
-# Optional text OCR runtime; not installed by the core Streamlit app.
-# Install PaddlePaddle 3.2.0 first using the official CPU/GPU install instructions
-# in docs/RECOGNITION_ENGINE_SELECTION_VI.md.
+# Optional CPU Vietnamese OCR runtime (kept out of the core Streamlit install).
+# Official PaddlePaddle CPU wheel index; for GPU use the matching official CUDA index.
+--extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cpu/
+paddlepaddle==3.2.0
 paddleocr==3.8.0

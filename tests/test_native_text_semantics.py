@@ -84,8 +84,14 @@ class TextSemanticClassificationTests(unittest.TestCase):
         result = self.classify(span("Lạy Chúa", 0.31, 0.05, confidence=0.2))
         self.assertEqual(result.role, TextRole.UNKNOWN)
 
-    def test_text_outside_staff_lanes_remains_unknown(self):
-        result = self.classify(span("Tên bài hát", 0.01, 0.04))
+    def test_text_outside_header_and_staff_lanes_remains_unknown(self):
+        from dataclasses import replace
+        candidate = span("Tên bài hát", 0.01, 0.04)
+        candidate = replace(
+            candidate,
+            evidence=replace(candidate.evidence, bbox=NormalizedBoundingBox(0.01, 0.01, 0.18, 0.04)),
+        )
+        result = self.classify(candidate)
         self.assertEqual(result.role, TextRole.UNKNOWN)
 
     def test_rejected_text_is_never_reclassified(self):

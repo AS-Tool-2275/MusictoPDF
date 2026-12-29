@@ -16,7 +16,15 @@ from .orchestrator import (
     run_recognition_agents,
 )
 from .paddle_text import PaddleTextOCRConfig, PaddleTextRecognitionEngine
-from .text_lanes import classify_text_lanes
+from .text_agent import PaddleTextRecognitionAgent, TextRecognitionAgentConfig
+from .text_lanes import classify_text_lanes, classify_text_spans
+from .evaluation import (
+    TextRecognitionEvaluation,
+    TextRecognitionMatch,
+    evaluate_text_recognition,
+)
+from .preview import render_text_overlay
+from .review import TextReviewDecision, apply_text_reviews
 
 __all__ = [
     "AgentRunResult",
@@ -25,6 +33,11 @@ __all__ = [
     "NoteCandidate",
     "PaddleTextOCRConfig",
     "PaddleTextRecognitionEngine",
+    "PaddleTextRecognitionAgent",
+    "TextRecognitionAgentConfig",
+    "TextRecognitionEvaluation",
+    "TextRecognitionMatch",
+    "TextReviewDecision",
     "RecognitionBundle",
     "RecognitionExecutionReport",
     "RecognitionStatus",
@@ -32,5 +45,9 @@ __all__ = [
     "TextRole",
     "TextSpan",
     "classify_text_lanes",
+    "classify_text_spans",
+    "evaluate_text_recognition",
+    "render_text_overlay",
+    "apply_text_reviews",
     "run_recognition_agents",
 ]

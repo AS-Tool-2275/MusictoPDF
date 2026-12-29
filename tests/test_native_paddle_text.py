@@ -59,6 +59,8 @@ class NativePaddleTextAdapterTests(unittest.TestCase):
         self.assertEqual(span.evidence.source_sha256, source.source_sha256)
         self.assertAlmostEqual(span.evidence.bbox.x, 30 / 400)
         self.assertAlmostEqual(span.evidence.bbox.y, 40 / 500)
+        self.assertEqual(len(span.evidence.polygon), 4)
+        self.assertEqual(span.evidence.polygon[0], (30 / 400, 40 / 500))
         self.assertEqual(fake.input_image.shape, (500, 400, 3))
 
     def test_ocr_results_are_sorted_top_to_bottom_then_left_to_right(self):
@@ -105,6 +107,19 @@ class NativePaddleTextAdapterTests(unittest.TestCase):
             pipeline=FakePaddlePipeline([{"res": {"rec_texts": [], "rec_scores": [], "rec_polys": []}}])
         ).recognize(make_source())
         self.assertEqual(artifact.spans, ())
+
+    def test_non_finite_polygon_is_rejected(self):
+        fake = FakePaddlePipeline(
+            [{
+                "res": {
+                    "rec_texts": ["bad polygon"],
+                    "rec_scores": [0.9],
+                    "rec_polys": [[[float("nan"), 10], [30, 10], [30, 25], [10, 25]]],
+                }
+            }]
+        )
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            PaddleTextRecognitionEngine(pipeline=fake).recognize(make_source())
 
     def test_text_without_polygon_is_rejected_instead_of_losing_provenance(self):
         fake = FakePaddlePipeline([{"res": {"rec_texts": ["text"], "rec_scores": [0.9]}}])

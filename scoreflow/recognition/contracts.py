@@ -53,8 +53,15 @@ class TextSpan:
     line_index: int | None = None
     syllabic: str | None = None
     extender: str | None = None
+    role_confidence: float | None = None
+    classification_method: str | None = None
+    classification_reasons: tuple[str, ...] = ()
+    reviewed_by: str | None = None
+    review_note: str | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "role", TextRole(self.role))
+        object.__setattr__(self, "status", RecognitionStatus(self.status))
         if not self.span_id.strip():
             raise ValueError("span_id must not be empty")
         if not self.text.strip():
@@ -72,8 +79,45 @@ class TextSpan:
             raise ValueError("Unsupported syllabic value")
         if self.extender is not None and self.extender not in {"start", "continue", "stop"}:
             raise ValueError("Unsupported lyric extender")
+        if self.role_confidence is not None:
+            _validate_confidence(self.role_confidence)
+        if self.classification_method is not None and not self.classification_method.strip():
+            raise ValueError("classification_method must not be empty")
+        if any(not reason.strip() for reason in self.classification_reasons):
+            raise ValueError("classification reasons must not be empty")
+        if self.reviewed_by is not None and not self.reviewed_by.strip():
+            raise ValueError("reviewed_by must not be empty when provided")
+        if self.review_note is not None and not self.review_note.strip():
+            raise ValueError("review_note must not be empty when provided")
         if self.status is RecognitionStatus.CONFIRMED and self.role is TextRole.UNKNOWN:
             raise ValueError("An UNKNOWN text role cannot be confirmed")
+
+    def to_dict(self) -> dict[str, object]:
+        box = self.evidence.bbox
+        return {
+            "span_id": self.span_id,
+            "text": self.text,
+            "role": self.role.value,
+            "ocr_confidence": self.confidence,
+            "role_confidence": self.role_confidence,
+            "status": self.status.value,
+            "source_order": self.source_order,
+            "source_sha256": self.evidence.source_sha256,
+            "page_image_sha256": self.evidence.page_image_sha256,
+            "page_index": self.evidence.page_index,
+            "bbox": {"x": box.x, "y": box.y, "width": box.width, "height": box.height},
+            "polygon": [list(point) for point in self.evidence.polygon],
+            "region_label": self.evidence.region_label,
+            "staff_index": self.staff_index,
+            "line_index": self.line_index,
+            "verse_number": self.verse_number,
+            "syllabic": self.syllabic,
+            "extender": self.extender,
+            "classification_method": self.classification_method,
+            "classification_reasons": list(self.classification_reasons),
+            "reviewed_by": self.reviewed_by,
+            "review_note": self.review_note,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +166,21 @@ class TextRecognitionArtifact:
             raise ValueError("Text span identifiers must be unique within an artifact")
         if any(span.evidence.source_sha256 != self.source_sha256 for span in self.spans):
             raise ValueError("Text evidence must reference the artifact source")
+
+    def to_dict(self) -> dict[str, object]:
+        role_counts = {role.value: 0 for role in TextRole}
+        status_counts = {status.value: 0 for status in RecognitionStatus}
+        for span in self.spans:
+            role_counts[span.role.value] += 1
+            status_counts[span.status.value] += 1
+        return {
+            "source_sha256": self.source_sha256,
+            "producer_id": self.producer_id,
+            "span_count": len(self.spans),
+            "role_counts": role_counts,
+            "status_counts": status_counts,
+            "spans": [span.to_dict() for span in self.spans],
+        }
 
 
 @dataclass(frozen=True, slots=True)
