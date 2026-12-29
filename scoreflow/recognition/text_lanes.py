@@ -101,6 +101,9 @@ def _metadata_candidates(spans: Sequence[TextSpan], page: PageAnalysis, staffs: 
             continue
         left, top, right, bottom = _box(span, page)
         center = (left+right)/2
+        if (_CHORD.fullmatch(_text(span.text)) or _VERSE.fullmatch(_text(span.text))
+                or _NUMERIC.fullmatch(_text(span.text))):
+            continue
         if (0.25*page.pixel_width <= center <= .75*page.pixel_width
                 and bottom <= first_top-1.5*space and top <= .22*page.pixel_height):
             eligible.append((span, left, top, right, bottom))
@@ -109,13 +112,13 @@ def _metadata_candidates(spans: Sequence[TextSpan], page: PageAnalysis, staffs: 
             span, left, top, right, bottom = item
             return (bottom-top, right-left, -abs((left+right)/2-page.pixel_width/2), -top)
         title_item = max(eligible, key=score)
-        title, _, title_top, title_left, title_right = title_item
+        title, title_left, title_top, title_right, title_bottom = title_item
         result[title.span_id] = (
             TextRole.TITLE, .64, "first-page-header-layout-v1",
             ("Largest centered text candidate above the first staff on page 1.",),
         )
         title_center = (title_left+title_right)/2
-        title_height = _box(title, page)[3]-_box(title, page)[1]
+        title_height = title_bottom-title_top
         composer_options = []
         for candidate, left, top, right, bottom in eligible:
             if candidate.span_id == title.span_id:
