@@ -117,3 +117,21 @@ free spacing.
 | End-to-end PDF and musical QA | Not implemented |
 
 No previous Verovio runtime or layout code is imported by this pipeline.
+
+## Python-native recognition pipeline additions (2026-12-29)
+
+### Staff-system geometry candidates
+
+Source Analyzer first detects individual five-line staff candidates. It then groups adjacent candidates only when their horizontal overlap, inter-staff vertical gap, and line-spacing similarity pass conservative thresholds. The output is a geometric system candidate, not proof of a brace, voice relationship, or instrument assignment.
+
+### Text-lane candidate classification
+
+Raw OCR spans retain their source polygons and confidence. A geometry classifier may tag a span as a chord-lane, lyric-lane, or verse-marker candidate when its text pattern and position relative to a staff-system candidate agree. All such tags remain REVIEW. Title, composer, credit, and ambiguous spans remain UNKNOWN; no confidence is upgraded to CONFIRMED by geometry alone.
+
+### Parallel recognition orchestration
+
+Text and Music agents use separate typed contracts and run in parallel by default. Each result is validated independently against the source SHA-256. An exception in one agent is recorded without discarding a successful peer artifact. The orchestrator creates a RecognitionBundle only when both agents return valid artifacts for the exact same source. Semantic reconciliation remains a later stage.
+
+### Current release boundary
+
+The optional PaddleOCR adapter is implemented but live model inference and Vietnamese score-corpus accuracy are not accepted yet. No production OMR engine is selected. Text-first engraving and vector PDF rendering remain unimplemented.
