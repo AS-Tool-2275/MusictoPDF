@@ -33,8 +33,12 @@ class PresentationPdfTests(unittest.TestCase):
         document.close()
 
     def test_multi_page_source_preserves_page_count(self):
-        from tests.test_native_source_analysis import make_pdf
-        analysis = analyze_source(make_pdf(page_count=3), "three-pages.pdf")
+        source = pymupdf.open()
+        for _ in range(3):
+            source.new_page(width=612, height=792)
+        source_bytes = source.tobytes()
+        source.close()
+        analysis = analyze_source(source_bytes, "three-pages.pdf")
         pdf_bytes = export_source_preserving_pdf(analysis)
         document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         self.assertEqual(document.page_count, 3)
