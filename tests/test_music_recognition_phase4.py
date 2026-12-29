@@ -254,6 +254,31 @@ class MusicRecognitionAgentTests(unittest.TestCase):
         with self.assertRaisesRegex(MusicEnginePayloadError, "no page"):
             MusicRecognitionAgent(engine).recognize(source)
 
+    def test_duplicate_measure_source_order_is_rejected(self):
+        source = make_source()
+        bbox = NormalizedBoundingBox(.1, .2, .8, .2)
+        first = MusicMeasureObservation(0, "1", 1, 0, bbox, .9)
+        second = MusicMeasureObservation(0, "2", 1, 0, bbox, .9)
+        with self.assertRaisesRegex(ValueError, "duplicate measure source_order"):
+            MusicRecognitionAgent(FakeMusicEngine(measures=(first, second))).recognize(source)
+
+    def test_human_review_can_change_a_pitched_candidate_to_a_rest(self):
+        source = make_source()
+        observation = MusicSymbolObservation(
+            0, NormalizedBoundingBox(.1, .2, .05, .05), .8, 1, 0,
+            pitch=Pitch("C", 4), duration=Duration(Fraction(1, 1)),
+        )
+        artifact = MusicRecognitionAgent(FakeMusicEngine(symbols=(observation,))).recognize(source)
+        reviewed = apply_music_reviews(artifact, (
+            MusicReviewDecision(
+                "p1-event-1", RecognitionStatus.REVIEW, "reviewer",
+                note="Có thể là dấu lặng, cần xem lại.", is_rest=True,
+            ),
+        ))
+        self.assertTrue(reviewed.candidates[0].is_rest)
+        self.assertIsNone(reviewed.candidates[0].pitch)
+        self.assertEqual(reviewed.candidates[0].engine_pitch, Pitch("C", 4))
+
     def test_agent_rejects_page_hash_mismatch(self):
         source = make_source()
 
