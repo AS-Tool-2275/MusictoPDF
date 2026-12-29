@@ -59,17 +59,17 @@ def _staff_candidate(span: TextSpan, page: PageAnalysis, staffs: Sequence[StaffG
                               "staff-lane-geometry-v1", ("Chord syntax above a detected staff.",), None))
             continue
         gap = top-staff_bottom
-        if not (0 <= gap <= 6*space and bottom <= next_top and overlap >= .20):
-            continue
         marker, numeric = _VERSE.fullmatch(value), _NUMERIC.fullmatch(value)
-        if marker or numeric:
+        marker_in_margin = left >= staff.x_start-3*space and right <= staff.x_start+2*space
+        in_lyric_band = 0 <= gap <= 6*space and bottom <= next_top
+        if (marker or numeric) and in_lyric_band and (overlap >= .20 or marker_in_margin):
             num = marker.group("number") if marker else None
             verse = int(num) if num else (
                 int(value[:-1]) if numeric and value[-1:] in {".", ")"} else int(value) if numeric else None
             )
             found.append((gap/space, TextRole.VERSE_MARKER, .74, staff.staff_index,
-                          "staff-lane-geometry-v1", ("Verse/chorus marker syntax in the lyric lane.",), verse))
-        else:
+                          "staff-lane-geometry-v1", ("Verse/chorus marker syntax in the lyric lane or left margin.",), verse))
+        elif in_lyric_band and overlap >= .20:
             found.append((gap/space, TextRole.LYRIC, .70, staff.staff_index,
                           "staff-lane-geometry-v1", ("Text baseline is below a detected staff in its lyric lane.",), None))
     if not found:
