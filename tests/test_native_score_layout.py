@@ -47,6 +47,11 @@ class ScoreLayoutTests(unittest.TestCase):
         self.assertEqual(len({item.event_id for item in plan.events}), len(plan.source_event_ids))
         self.assertTrue(all(item.page_index == 0 for item in plan.events))
         self.assertTrue(all(item.x >= 300 for item in plan.events))
+        self.assertEqual(len(plan.text_first_layouts), 1)
+        self.assertTrue(plan.text_first_layouts[0].layout.text_complete)
+        self.assertEqual(len(plan.text_first_layouts[0].layout.lines), 2)
+        self.assertEqual(len(plan.verse_separators), 2)
+        self.assertTrue(all(item.gap_px == 20 for item in plan.verse_separators))
 
     def test_inherits_meter_and_key_signature_state_between_measures(self):
         score = sample_score(2, lyrics=False)
