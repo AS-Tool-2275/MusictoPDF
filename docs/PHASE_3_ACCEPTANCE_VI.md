@@ -68,14 +68,15 @@ Không có role nào được tự động CONFIRMED. Một span OCR confidence 
 
 ## 5. Review và xuất bằng chứng
 
-Streamlit có hành động riêng để chạy OCR:
-- Chọn CPU hoặc GPU.
-- Khởi tạo runtime chỉ khi người dùng nhấn nút OCR.
-- Hiển thị role/status, OCR confidence, role confidence, bbox, staff/line/verse.
-- Vẽ polygon OCR trên chính raster của trang (bbox được dùng làm vùng dự phòng và cho evaluator).
-- Xuất toàn bộ artifact cùng source evidence thành JSON.
+Streamlit có hai bước tách biệt:
+1. Chạy OCR: chọn CPU hoặc GPU; khởi tạo runtime chỉ khi người dùng nhấn nút OCR.
+2. Human review: chọn role cuối, CONFIRMED hoặc REJECTED cho từng span; cung cấp mã người kiểm duyệt và ghi chú nếu cần.
 
-Các gợi ý phải được người dùng kiểm duyệt trước khi chuyển sang bước tiếp theo.
+Review workflow tạo artifact mới; artifact trước review không bị mutate. Mỗi quyết định được lưu bằng `reviewed_by`, `review_note`, method `human-review-v1`, decision/status và semantic role cuối. CONFIRMED yêu cầu role đã biết; UNKNOWN không thể xác nhận.
+
+UI hiển thị OCR text gốc (read-only), OCR confidence, role confidence, bbox, trang, role và status. Preview vẽ polygon OCR trên chính raster của trang (bbox là geometry dự phòng và đầu vào của evaluator). Có thể xuất toàn bộ artifact cùng source evidence và quyết định review thành JSON.
+
+Không tự xác nhận candidate chỉ dựa trên confidence model.
 
 ## 6. Evaluation harness
 
