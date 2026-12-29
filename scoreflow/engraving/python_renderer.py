@@ -692,7 +692,7 @@ def _route_curve(
     end: EventPosition,
     *,
     plan: ScoreLayoutPlan,
-    pages: dict[int, object],
+    document,
     below: bool,
 ) -> None:
     systems = {item.system_id: item for item in plan.systems}
@@ -701,7 +701,7 @@ def _route_curve(
     if start.system_id == end.system_id:
         if start.page_index != end.page_index:
             raise EngravingError("A system cannot span PDF pages.")
-        _draw_tie_or_slur(pages[start.page_index], start, end, below=below)
+        _draw_tie_or_slur(document.load_page(start.page_index), start, end, below=below)
         return
 
     start_measures = [item for item in plan.measures if item.system_id == start.system_id]
@@ -713,11 +713,11 @@ def _route_curve(
     if right_edge <= start.x or end.x <= left_edge:
         raise EngravingError("Cross-system tie/slur endpoint geometry is invalid.")
     _draw_curve_segment(
-        pages[start.page_index], start.x + 6, start.y + (8 if below else -8),
+        document.load_page(start.page_index), start.x + 6, start.y + (8 if below else -8),
         right_edge, start.y + (8 if below else -8), below=below,
     )
     _draw_curve_segment(
-        pages[end.page_index], left_edge, end.y + (8 if below else -8),
+        document.load_page(end.page_index), left_edge, end.y + (8 if below else -8),
         end.x - 6, end.y + (8 if below else -8), below=below,
     )
 
@@ -725,7 +725,7 @@ def _route_curve(
 def _draw_all_slurs_and_ties(
     score: ScoreDocument,
     plan: ScoreLayoutPlan,
-    pages: dict[int, object],
+    document,
 ) -> None:
     positions = {item.event_id: item for item in plan.events}
     all_slurs = list(score.slurs)
@@ -736,7 +736,7 @@ def _draw_all_slurs_and_ties(
         end = positions.get(slur.end_event_id)
         if start is None or end is None:
             raise EngravingError(f"Slur {slur.slur_id} has no layout endpoint.")
-        _route_curve(start, end, plan=plan, pages=pages, below=True)
+        _route_curve(start, end, plan=plan, document=document, below=True)
 
     ordered = []
     for measure_index, measure in enumerate(score.measures):
@@ -756,7 +756,7 @@ def _draw_all_slurs_and_ties(
                 end = positions.get(event.event_id)
                 if start is None or end is None:
                     raise EngravingError("Tie has no layout endpoint.")
-                _route_curve(start, end, plan=plan, pages=pages, below=True)
+                _route_curve(start, end, plan=plan, document=document, below=True)
         if event.tie_start:
             pending.setdefault(key, []).append(event.event_id)
 
@@ -796,17 +796,21 @@ def render_score_pdf(
 
     document = pymupdf.open()
     try:
-        page_by_index = {}
+        # Create the complete page tree first. PyMuPDF invalidates Page handles
+        # when the document page tree changes, so no old handle is kept across
+        # new_page() calls.
+        for _page_index in range(plan.page_count):
+            document.new_page(width=PAGE_WIDTH_PT, height=PAGE_HEIGHT_PT)
         for page_index in range(plan.page_count):
-            page = document.new_page(width=PAGE_WIDTH_PT, height=PAGE_HEIGHT_PT)
+            page = document.load_page(page_index)
             page.insert_font(fontname="BravuraScore", fontbuffer=bravura_bytes)
             page.insert_font(fontname=lyric_name, fontbuffer=lyric_font_bytes)
-            page_by_index[page_index] = page
             for system in (item for item in plan.systems if item.page_index == page_index):
                 _draw_system(page, score, plan, system, cfg, "BravuraScore", lyric_name)
-        _draw_all_slurs_and_ties(score, plan, page_by_index)
+        _draw_all_slurs_and_ties(score, plan, document)
         if validation.status == "REVIEW" and cfg.show_review_watermark:
-            for page in page_by_index.values():
+            for page_index in range(plan.page_count):
+                page = document.load_page(page_index)
                 page.insert_text(
                     pymupdf.Point(20, PAGE_HEIGHT_PT - 18),
                     "REVIEW PREVIEW — NOT RELEASE READY",
