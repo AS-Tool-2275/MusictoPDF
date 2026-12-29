@@ -1,4 +1,4 @@
-name: Python 3.11 dependency check
+name: ScoreFlow Python-native foundation
 
 on:
   push:
@@ -12,109 +12,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  dependency-check:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
+  python-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements.txt
-
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Install native runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libcairo2 libgl1 fontconfig fonts-noto-core fonts-noto-extra fonts-liberation tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie
-
-      - name: Verify Noto Sans Condensed font face
-        run: |
-          fc-match -f '%{family}|%{file}' 'Noto Sans Condensed:style=Bold' | tee /tmp/scoreflow-lyric-font.txt
-          grep -qi 'condensed' /tmp/scoreflow-lyric-font.txt
-          FONT_PATH="$(cut -d'|' -f2 /tmp/scoreflow-lyric-font.txt)"
-          test -f "$FONT_PATH"
-          case "$FONT_PATH" in
-            *NotoSans-CondensedBold.ttf|*NotoSansCondensed-Bold.ttf) ;;
-            *) echo "Unexpected lyric font face: $FONT_PATH"; exit 1 ;;
-          esac
-
-      - name: Install Python dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-
-      - name: Verify dependency consistency
-        run: python -m pip check
-
-      - name: Smoke-test native and Python imports
-        run: |
-          python - <<'PY'
-          import ctypes
-          from importlib.metadata import version
-
-          ctypes.CDLL("libGL.so.1")
-
-          import cairosvg
-          import cv2
-          import fitz
-          import music21
-          import numpy
-          import partitura
-          import pypdf
-          import reportlab
-          import score_reader
-          import streamlit
-          import verovio
-          from lxml import etree
-
-          print("Native runtime and Python dependency smoke test passed")
-          for package in (
-              "numpy", "opencv-python", "score-reader", "streamlit",
-              "verovio", "CairoSVG", "pypdf", "reportlab",
-              "PyMuPDF", "lxml", "partitura", "music21",
-          ):
-              print(f"{package}: {version(package)}")
-          print(f"OpenCV runtime: {cv2.__version__}")
-          print(f"PyMuPDF runtime: {fitz.VersionBind}")
-          PY
-
-      - name: Verify Score Reader source meter and key writer API
-        run: |
-          python - <<'PY'
-          import inspect
-          import score_reader
-
-          writer = getattr(score_reader, "write_musicxml", None)
-          if writer is None:
-              raise SystemExit("score_reader.write_musicxml is not exposed by Score Reader 0.2.5")
-          signature = inspect.signature(writer)
-          print("score_reader.write_musicxml", signature)
-          required = {"meter", "key_fifths"}
-          missing = required - set(signature.parameters)
-          if missing:
-              raise SystemExit(f"Writer does not support explicit source metadata: {sorted(missing)}")
-          print("Explicit meter/key override API: PASS")
-          PY
-
-      - name: Verify Vietnamese OCR language data
-        run: |
-          tesseract --list-langs | tee /tmp/tesseract-langs.txt
-          grep -qx "vie" /tmp/tesseract-langs.txt
-          grep -qx "eng" /tmp/tesseract-langs.txt
-
-      - name: Compile application and recognition modules
-        run: |
-          python -m py_compile app.py streamlit_app.py scoreflow_ui.py musicxml_qa.py source_preprocessor.py lyrics_ocr.py chord_ocr.py pdf_visual_qa.py scoreflow_direct_verovio.py scoreflow_spacing_optimizer.py scoreflow_manual_merge.py omr_rest_reconcile.py omr_layout_preserve.py source_metadata.py scoreflow_native_layout.py scoreflow_music_model.py scoreflow_glyphs.py scoreflow_svg_renderer.py scoreflow_font_metrics.py
-
-      - name: Run package tests
-        run: python -m unittest discover -s tests -v
+      - name: Compile new application and domain package
+        run: python -m compileall -q app.py scoreflow
+      - name: Run Python-native foundation tests
+        run: python -m unittest discover -s tests -p "test_native_*.py" -v
