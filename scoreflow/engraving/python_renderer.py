@@ -597,17 +597,52 @@ def _draw_system(page, score: ScoreDocument, plan: ScoreLayoutPlan, system,
         measure = next(item for item in score.measures if item.measure_id == measure_position.measure_id)
         for beam in measure.beams:
             if any(event_id not in note_stems for event_id in beam.event_ids):
+                raise EngravingError(f"Beam {beam.group_id} references an event outside its system.")
+            if len(beam.event_ids) == 1:
+                event_id = beam.event_ids[0]
+                position = positions[event_id]
+                stem_x, stem_y = note_stems[event_id]
+                state = beam.states[0] if beam.states else "forward hook"
+                direction = 1 if state == "forward hook" else -1
+                page.draw_line(
+                    _point(stem_x, stem_y),
+                    _point(stem_x + direction * 20, stem_y + 8),
+                    color=(0.02, 0.02, 0.02), width=2.2 * PX_TO_PT,
+                )
                 continue
             for previous_id, next_id in zip(beam.event_ids, beam.event_ids[1:]):
-                start = plan_event = positions[previous_id]
-                finish = positions[next_id]
                 start_stem = note_stems[previous_id]
                 end_stem = note_stems[next_id]
-                page.draw_line(
-                    _point(start_stem[0], start_stem[1]),
-                    _point(end_stem[0], end_stem[1]),
-                    color=(0.02, 0.02, 0.02), width=max(2, 4.0 * PX_TO_PT),
-                )
+                for level in range(beam.level):
+                    offset = level * 5.0
+                    page.draw_line(
+                        _point(start_stem[0], start_stem[1] + offset),
+                        _point(end_stem[0], end_stem[1] + offset),
+                        color=(0.02, 0.02, 0.02), width=3.0 * PX_TO_PT,
+                    )
+        for tuplet in measure.tuplets:
+            if any(event_id not in positions for event_id in tuplet.event_ids):
+                raise EngravingError(f"Tuplet {tuplet.group_id} crosses a system boundary.")
+            selected = [positions[event_id] for event_id in tuplet.event_ids]
+            x1 = min(item.x for item in selected) - 8
+            x2 = max(item.x for item in selected) + 8
+            y = min(item.y for item in selected) - cfg.layout.staff_space_px * 3.8
+            if x2 <= x1:
+                raise EngravingError(f"Tuplet {tuplet.group_id} has invalid geometry.")
+            page.draw_line(_point(x1, y), _point(x2, y), width=0.65)
+            page.draw_line(_point(x1, y), _point(x1, y + 5), width=0.65)
+            page.draw_line(_point(x2, y), _point(x2, y + 5), width=0.65)
+            label = f"{tuplet.actual_notes}:{tuplet.normal_notes}"
+            text_width = pymupdf.get_text_length(label, fontname="helv", fontsize=8)
+            page.draw_rect(
+                pymupdf.Rect((x1 + x2) / 2 * PX_TO_PT - text_width / 2 - 2,
+                             (y - 9) * PX_TO_PT,
+                             (x1 + x2) / 2 * PX_TO_PT + text_width / 2 + 2,
+                             (y + 1) * PX_TO_PT),
+                color=None, fill=(1, 1, 1), overlay=True,
+            )
+            page.insert_text(_point((x1 + x2) / 2 - text_width / (2 * PX_TO_PT), y - 1),
+                             label, fontsize=8, fontname="helv")
         for chord in measure.chords:
             chord_pos = next((item for item in plan.chords if item.symbol_id == chord.symbol_id), None)
             if chord_pos is not None:
