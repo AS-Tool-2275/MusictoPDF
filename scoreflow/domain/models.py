@@ -29,6 +29,12 @@ class ClefSign(str, Enum):
     TAB = "TAB"
 
 
+class EndingType(str, Enum):
+    START = "start"
+    STOP = "stop"
+    DISCONTINUE = "discontinue"
+
+
 class BarlineStyle(str, Enum):
     REGULAR = "regular"
     DOTTED = "dotted"
@@ -185,6 +191,10 @@ class NoteEvent:
     articulations: tuple[str, ...] = ()
     lyrics: tuple[LyricSyllable, ...] = ()
     accidental: Optional[Accidental] = None
+    onset: Fraction = Fraction(0)
+    notated_type: Optional[str] = None
+    dots: int = 0
+    chord_tone: bool = False
 
     def __post_init__(self) -> None:
         _nonempty(self.event_id, "event_id")
@@ -195,6 +205,17 @@ class NoteEvent:
             raise ValueError("A pitched event must carry a pitch")
         if self.staff < 1:
             raise ValueError("staff must be at least 1")
+        onset = Fraction(self.onset)
+        if onset < 0:
+            raise ValueError("onset must be non-negative")
+        object.__setattr__(self, "onset", onset)
+        if self.notated_type is not None and self.notated_type not in {
+            "maxima", "long", " breve", "whole", "half", "quarter", "eighth",
+            "16th", "32nd", "64th", "128th", "256th", "512th", "1024th",
+        }:
+            raise ValueError("Unsupported notated note type")
+        if self.dots < 0 or self.dots > 4:
+            raise ValueError("dots must be between 0 and 4")
         if self.tie_start or self.tie_stop:
             if self.is_rest:
                 raise ValueError("A rest cannot start or stop a tie")
@@ -205,6 +226,7 @@ class BeamGroup:
     group_id: str
     event_ids: tuple[str, ...]
     level: int = 1
+    states: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _nonempty(self.group_id, "group_id")
@@ -212,6 +234,10 @@ class BeamGroup:
             raise ValueError("A beam group needs at least two unique event IDs")
         if self.level < 1:
             raise ValueError("Beam level must be at least 1")
+        if self.states and (len(self.states) != len(self.event_ids) or any(
+            state not in {"begin", "continue", "end", "forward hook", "backward hook"} for state in self.states
+        )):
+            raise ValueError("Beam states must match event IDs and use MusicXML beam values")
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,13 +246,14 @@ class TupletGroup:
     event_ids: tuple[str, ...]
     actual_notes: int
     normal_notes: int
+    number: int = 1
 
     def __post_init__(self) -> None:
         _nonempty(self.group_id, "group_id")
         if len(self.event_ids) < 2 or len(set(self.event_ids)) != len(self.event_ids):
             raise ValueError("A tuplet needs at least two unique event IDs")
-        if self.actual_notes < 1 or self.normal_notes < 1:
-            raise ValueError("Tuplet ratios must be positive")
+        if self.actual_notes < 1 or self.normal_notes < 1 or self.number < 1:
+            raise ValueError("Tuplet ratio and number must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +288,18 @@ class ChordSymbol:
 
 
 @dataclass(frozen=True, slots=True)
+class EndingMark:
+    number: str
+    type: EndingType
+    location: str = "right"
+
+    def __post_init__(self) -> None:
+        _nonempty(self.number, "ending number")
+        if self.location not in {"left", "right"}:
+            raise ValueError("Ending location must be left or right")
+
+
+@dataclass(frozen=True, slots=True)
 class Measure:
     measure_id: str
     source_number: str
@@ -275,9 +314,15 @@ class Measure:
     tuplets: tuple[TupletGroup, ...] = ()
     slurs: tuple[Slur, ...] = ()
     chords: tuple[ChordSymbol, ...] = ()
+    repeat_forward: bool = False
+    repeat_backward: bool = False
+    repeat_times: Optional[int] = None
+    endings: tuple[EndingMark, ...] = ()
 
     def __post_init__(self) -> None:
         _nonempty(self.measure_id, "measure_id")
+        if self.repeat_times is not None and self.repeat_times < 2:
+            raise ValueError("repeat_times must be at least 2")
         event_ids = [event.event_id for event in self.events]
         if len(event_ids) != len(set(event_ids)):
             raise ValueError("event_id values must be unique within a measure")
@@ -334,6 +379,8 @@ class ScoreDocument:
     source_uri: Optional[str] = None
     metadata: Mapping[str, str] = field(default_factory=dict)
     composer: Optional[str] = None
+    part_id: Optional[str] = None
+    part_name: Optional[str] = None
     source_sha256: Optional[str] = None
     clefs: Mapping[int, Clef] = field(default_factory=dict)
     lyric_spans: tuple[LyricSpan, ...] = ()
@@ -381,6 +428,8 @@ class ScoreDocument:
         return {
             "title": self.title,
             "composer": self.composer,
+            "part_id": self.part_id,
+            "part_name": self.part_name,
             "source_uri": self.source_uri,
             "source_sha256": self.source_sha256,
             "metadata": dict(sorted(self.metadata.items())),
@@ -405,9 +454,18 @@ class ScoreDocument:
                     },
                     "left_barline": m.left_barline.value,
                     "right_barline": m.right_barline.value,
+                    "repeat_forward": m.repeat_forward,
+                    "repeat_backward": m.repeat_backward,
+                    "repeat_times": m.repeat_times,
+                    "endings": [{"number": e.number, "type": e.type.value, "location": e.location}
+                                for e in m.endings],
                     "events": [
                         {
                             "event_id": e.event_id,
+                            "onset": _fraction_data(e.onset),
+                            "notated_type": e.notated_type,
+                            "dots": e.dots,
+                            "chord_tone": e.chord_tone,
                             "pitch": None if e.pitch is None else e.pitch.to_dict(),
                             "duration": e.duration.to_dict(),
                             "is_rest": e.is_rest,
@@ -426,9 +484,9 @@ class ScoreDocument:
                         } for e in m.events
                     ],
                     "beams": [{"group_id": b.group_id, "event_ids": list(b.event_ids),
-                               "level": b.level} for b in m.beams],
+                               "level": b.level, "states": list(b.states)} for b in m.beams],
                     "tuplets": [{"group_id": t.group_id, "event_ids": list(t.event_ids),
-                                 "actual_notes": t.actual_notes, "normal_notes": t.normal_notes}
+                                 "actual_notes": t.actual_notes, "normal_notes": t.normal_notes, "number": t.number}
                                 for t in m.tuplets],
                     "slurs": [{"slur_id": s.slur_id, "start_event_id": s.start_event_id,
                                "end_event_id": s.end_event_id, "number": s.number}
