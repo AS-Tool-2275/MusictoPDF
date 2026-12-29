@@ -72,7 +72,7 @@ Streamlit có hành động riêng để chạy OCR:
 - Chọn CPU hoặc GPU.
 - Khởi tạo runtime chỉ khi người dùng nhấn nút OCR.
 - Hiển thị role/status, OCR confidence, role confidence, bbox, staff/line/verse.
-- Vẽ bounding boxes trên chính raster của trang.
+- Vẽ polygon OCR trên chính raster của trang (bbox được dùng làm vùng dự phòng và cho evaluator).
 - Xuất toàn bộ artifact cùng source evidence thành JSON.
 
 Các gợi ý phải được người dùng kiểm duyệt trước khi chuyển sang bước tiếp theo.
