@@ -26,8 +26,14 @@ class MusicEnginePayloadError(ValueError):
 def _fraction(value: Any, field: str) -> Fraction:
     if not isinstance(value, dict) or set(value) != {"numerator", "denominator"}:
         raise MusicEnginePayloadError(f"{field} must contain numerator and denominator")
+    numerator, denominator = value["numerator"], value["denominator"]
+    if (
+        isinstance(numerator, bool) or isinstance(denominator, bool)
+        or not isinstance(numerator, int) or not isinstance(denominator, int)
+    ):
+        raise MusicEnginePayloadError(f"{field} numerator and denominator must be integers")
     try:
-        return Fraction(int(value["numerator"]), int(value["denominator"]))
+        return Fraction(numerator, denominator)
     except (ValueError, TypeError, ZeroDivisionError) as exc:
         raise MusicEnginePayloadError(f"invalid rational value for {field}") from exc
 
