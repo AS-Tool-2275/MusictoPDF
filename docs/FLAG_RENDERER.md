@@ -1,21 +1,32 @@
 # ScoreFlow Flag Renderer
 
-The Streamlit **Flag Lab** is a visual verification tool for isolated eighth-,
-sixteenth-, thirty-second- and sixty-fourth-note flags. It uses SMuFL PUA
-glyphs from a font supplied by the user (Bravura is the reference font).
+Flag Lab uses the bundled Bravura 1.482 OpenType font and its matching SMuFL
+metadata. Users do not need to upload or install a font.
 
 ## Run
 
-1. Install the project dependencies: `pip install -r requirements.txt`.
+1. Install dependencies: `pip install -r requirements.txt`.
 2. Start the app: `streamlit run app.py`.
-3. Open **Flag Lab**, upload `Bravura.otf`, and inspect all four flag counts
-   with stems up and down.
+3. Open **Flag Lab**. Bravura is loaded automatically and the panel reports
+   the font version and metadata readiness.
 
-The font file is not bundled in this commit. Obtain Bravura from the official
-SMuFL font resources and check its licence before redistributing it.
+## Bundled assets and license
+
+- `assets/fonts/Bravura.otf.base64` stores the upstream OTF bytes in a
+  text-safe base64 resource; `font_manager.py` decodes and validates it.
+- `assets/fonts/Bravura.json` contains the matching font version,
+  engraving defaults, and font-specific glyph anchors.
+- `assets/fonts/OFL-1.1.txt` retains the upstream SIL Open Font License 1.1.
+- Upstream: https://github.com/steinbergmedia/bravura
+- Version: Bravura 1.482.
+
+The font and metadata are bundled resources; no runtime network access is
+required. Preserve the license when redistributing the application.
 
 ## Engineering boundary
 
-This lab demonstrates glyph lookup and a staff-space-based preview. It does
-not yet implement full SMuFL anchor-metadata placement, beam grouping, collision
-avoidance, or score-wide engraving. Those remain separate production tasks.
+This milestone loads Bravura and uses font-specific stem anchors for isolated
+flag placement. It is not yet a complete engraving engine: beam grouping,
+collision avoidance, full notehead/stem anchor placement, and score-wide
+layout remain separate production tasks. The preview's notehead is still a
+geometric placeholder, not the final Bravura notehead glyph.
