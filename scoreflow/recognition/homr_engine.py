@@ -180,7 +180,6 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 accidental_name = _child_text(item, "accidental")
                 accidental = _ACCIDENTALS.get(accidental_name or "")
                 ties = [node.get("type") for node in item if _tag(node) == "tie"]
-                beam = next((node.text for node in item if _tag(node) == "beam" and node.text), None)
                 notated_type = _child_text(item, "type")
                 dots = sum(1 for node in item if _tag(node) == "dot")
                 observations.append(MusicSymbolObservation(
@@ -199,7 +198,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                     dots=dots,
                     tie_start="start" in ties,
                     tie_stop="stop" in ties,
-                    beam_group_id=(f"staff-{staff}-voice-{voice}-measure-{measure.get('number', '?')}" if beam else None),
+                    beam_group_id=None,
                     measure_number=measure.get("number"),
                 ))
                 source_order += 1
