@@ -60,7 +60,21 @@ MusicXML from camera images. Its public repository is MIT-licensed, but its
 documented scope and model age require a representative accuracy benchmark.
 It is useful as a comparison candidate, not a release dependency.
 
-## 3. OMR selection gate
+## 3. OMR backend integration decision
+
+**Current Phase 4 decision: use a strict external-engine JSON boundary; do not bundle HOMR or Audiveris in the core application yet.**
+
+HOMR 1.0.0 is the strongest near-term Python backend candidate found in this review:
+- It provides CPU and CUDA extras and exports MusicXML from image/PDF input.
+- Its README describes pitch/rhythm extraction and notes that estimated image positions are written as XML comments; those positions are approximate, not pixel-exact.
+- Its current dependency set requires NumPy >=2.4.2 and Pillow >=12.1.1, while ScoreFlow core currently pins NumPy 1.26.4. Installing HOMR into the same environment would create a hard NumPy conflict.
+- Its code carries AGPL-3.0 with an additional permission for the `homr/` package; model weights are CC BY-SA 4.0. Training code and other code remain AGPL-3.0. This needs legal review before redistribution or service deployment.
+
+Therefore, if HOMR is selected after the benchmark, run it in an isolated environment/process and write ScoreFlow Music OMR JSON v1. Do not install it into the ScoreFlow core environment. Its approximate image positions must be retained as approximate evidence, not described as pixel-exact. The current JSON bridge is ready to receive such a backend adapter, but no HOMR runner has been committed or enabled.
+
+Audiveris remains a second candidate: mature OMR/editor workflow, MusicXML 4.0 subset export and manual correction, but Java runtime, AGPL-3.0 and source-coordinate integration require separate assessment.
+
+## 4. OMR selection gate
 
 No OMR engine is selected for production yet. Candidate evaluation must use
 the ScoreFlow acceptance corpus, not a generic demo image.
@@ -81,7 +95,7 @@ A candidate may provide proposed symbols, but it cannot override the
 independent validator or repair uncertain symbols by guessing. All uncertain
 events remain REVIEW.
 
-## 4. Official references
+## 5. Official references
 
 - PaddleOCR PyPI 3.8.0 and release dates:
   https://pypi.org/project/paddleocr/
@@ -89,7 +103,11 @@ events remain REVIEW.
   https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/pipeline_usage/OCR.en.md
 - PaddlePaddle CPU installation instructions:
   https://www.paddleocr.ai/main/en/quick_start.html
-- HOMR OMR package and technical description:
+- HOMR OMR package, current dependencies and license notes:
   https://pypi.org/project/homr/
+- HOMR current command usage and approximate imgpos comments:
+  https://github.com/liebharc/homr/blob/main/README.md
+- Audiveris handbook and known recognition limitations:
+  https://audiveris.github.io/audiveris/_pages/handbook/
 - Oemer repository and license:
   https://github.com/BreezeWhite/oemer

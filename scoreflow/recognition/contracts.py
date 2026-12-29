@@ -6,7 +6,9 @@ from enum import Enum
 import math
 import re
 
-from scoreflow.domain.models import Duration, Pitch
+from fractions import Fraction
+
+from scoreflow.domain.models import Accidental, Duration, Pitch, TimeSignature, KeySignature, Clef
 from scoreflow.evidence import SourceEvidence
 
 
@@ -132,8 +134,39 @@ class NoteCandidate:
     confidence: float
     status: RecognitionStatus
     evidence: SourceEvidence
+    onset: Fraction = Fraction(0)
+    accidental: Accidental | None = None
+    notated_type: str | None = None
+    dots: int = 0
+    tie_start: bool = False
+    tie_stop: bool = False
+    beam_group_id: str | None = None
+    measure_number: str | None = None
+    reviewed_by: str | None = None
+    review_note: str | None = None
+    engine_pitch: Pitch | None = None
+    engine_duration: Duration | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "status", RecognitionStatus(self.status))
+        if self.accidental is not None:
+            object.__setattr__(self, "accidental", Accidental(self.accidental))
+        object.__setattr__(self, "onset", Fraction(self.onset))
+        if self.onset < 0:
+            raise ValueError("candidate onset must be non-negative")
+        if self.notated_type is not None and self.notated_type not in {
+            "maxima", "long", "breve", "whole", "half", "quarter", "eighth",
+            "16th", "32nd", "64th", "128th", "256th", "512th", "1024th",
+        }:
+            raise ValueError("Unsupported notated note type")
+        if self.dots < 0 or self.dots > 4:
+            raise ValueError("dots must be between 0 and 4")
+        if self.is_rest and (self.accidental is not None or self.tie_start or self.tie_stop):
+            raise ValueError("A rest cannot carry accidental or tie data")
+        if self.reviewed_by is not None and not self.reviewed_by.strip():
+            raise ValueError("reviewed_by must not be empty")
+        if self.review_note is not None and not self.review_note.strip():
+            raise ValueError("review_note must not be empty")
         if not self.event_id.strip():
             raise ValueError("event_id must not be empty")
         if self.staff_index < 1:
@@ -188,6 +221,8 @@ class MusicRecognitionArtifact:
     source_sha256: str
     producer_id: str
     candidates: tuple[NoteCandidate, ...]
+    measure_candidates: tuple["MusicMeasureCandidate", ...] = ()
+    warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_source_hash(self.source_sha256)
@@ -198,6 +233,122 @@ class MusicRecognitionArtifact:
             raise ValueError("Music event identifiers must be unique within an artifact")
         if any(candidate.evidence.source_sha256 != self.source_sha256 for candidate in self.candidates):
             raise ValueError("Music evidence must reference the artifact source")
+        if any(item.evidence.source_sha256 != self.source_sha256 for item in self.measure_candidates):
+            raise ValueError("Measure evidence must reference the artifact source")
+        measure_ids = [item.measure_id for item in self.measure_candidates]
+        if len(measure_ids) != len(set(measure_ids)):
+            raise ValueError("Music measure candidate identifiers must be unique")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "source_sha256": self.source_sha256,
+            "producer_id": self.producer_id,
+            "candidate_count": len(self.candidates),
+            "measure_candidate_count": len(self.measure_candidates),
+            "warnings": list(self.warnings),
+            "candidates": [
+                {
+                    "event_id": item.event_id,
+                    "pitch": None if item.pitch is None else item.pitch.to_dict(),
+                    "duration_quarter_units": (
+                        None if item.duration is None else {
+                            "numerator": item.duration.quarter_units.numerator,
+                            "denominator": item.duration.quarter_units.denominator,
+                        }
+                    ),
+                    "is_rest": item.is_rest,
+                    "staff_index": item.staff_index,
+                    "voice": item.voice,
+                    "source_order": item.source_order,
+                    "confidence": item.confidence,
+                    "status": item.status.value,
+                    "page_index": item.evidence.page_index,
+                    "page_image_sha256": item.evidence.page_image_sha256,
+                    "bbox": {
+                        "x": item.evidence.bbox.x, "y": item.evidence.bbox.y,
+                        "width": item.evidence.bbox.width, "height": item.evidence.bbox.height,
+                    },
+                    "polygon": [list(point) for point in item.evidence.polygon],
+                    "onset": {"numerator": item.onset.numerator, "denominator": item.onset.denominator},
+                    "accidental": None if item.accidental is None else item.accidental.value,
+                    "notated_type": item.notated_type,
+                    "dots": item.dots,
+                    "tie_start": item.tie_start,
+                    "tie_stop": item.tie_stop,
+                    "beam_group_id": item.beam_group_id,
+                    "measure_number": item.measure_number,
+                    "reviewed_by": item.reviewed_by,
+                    "review_note": item.review_note,
+                    "engine_pitch": None if item.engine_pitch is None else item.engine_pitch.to_dict(),
+                    "engine_duration_quarter_units": (
+                        None if item.engine_duration is None else {
+                            "numerator": item.engine_duration.quarter_units.numerator,
+                            "denominator": item.engine_duration.quarter_units.denominator,
+                        }
+                    ),
+                }
+                for item in self.candidates
+            ],
+            "measure_candidates": [
+                {
+                    "measure_id": item.measure_id,
+                    "measure_number": item.measure_number,
+                    "staff_index": item.staff_index,
+                    "source_order": item.source_order,
+                    "confidence": item.confidence,
+                    "status": item.status.value,
+                    "page_index": item.evidence.page_index,
+                    "page_image_sha256": item.evidence.page_image_sha256,
+                    "bbox": {
+                        "x": item.evidence.bbox.x, "y": item.evidence.bbox.y,
+                        "width": item.evidence.bbox.width, "height": item.evidence.bbox.height,
+                    },
+                    "time_signature": (
+                        None if item.time_signature is None else {
+                            "numerator": item.time_signature.numerator,
+                            "denominator": item.time_signature.denominator,
+                            "symbol": item.time_signature.symbol,
+                        }
+                    ),
+                    "key_signature": (
+                        None if item.key_signature is None else {
+                            "fifths": item.key_signature.fifths,
+                            "mode": item.key_signature.mode,
+                        }
+                    ),
+                    "clef": (
+                        None if item.clef is None else {
+                            "sign": item.clef.sign.value,
+                            "line": item.clef.line,
+                            "octave_change": item.clef.octave_change,
+                        }
+                    ),
+                }
+                for item in self.measure_candidates
+            ],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MusicMeasureCandidate:
+    measure_id: str
+    measure_number: str
+    staff_index: int
+    source_order: int
+    confidence: float
+    status: RecognitionStatus
+    evidence: SourceEvidence
+    time_signature: TimeSignature | None = None
+    key_signature: KeySignature | None = None
+    clef: Clef | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", RecognitionStatus(self.status))
+        if not self.measure_id.strip() or not self.measure_number.strip():
+            raise ValueError("measure identifiers must not be empty")
+        if self.staff_index < 1 or self.source_order < 0:
+            raise ValueError("invalid measure staff or source order")
+        _validate_confidence(self.confidence)
 
 
 @dataclass(frozen=True, slots=True)

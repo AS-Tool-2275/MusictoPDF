@@ -8,7 +8,8 @@ the Git archive branch for reference and recovery; it is not the active runtime.
 
 **Milestone 1 — foundation: CI PASS.**  
 **Milestone 2 — Canonical Music Domain Model v2: merged to main; CI PASS (96 tests on PR head).**  
-**Milestone 3 — Text Recognition Agent: implemented on feature branch; CI validation pending.**
+**Milestone 3 — Text Recognition Agent: merged to main; CI PASS (112 tests on PR head).**
+**Milestone 4 — Music Recognition Agent: implementation on PR #37; external OMR bridge and human-review workflow.**
 
 Implemented on main:
 - A direct Streamlit entry point in app.py.
@@ -20,12 +21,11 @@ Implemented on main:
 - Conservative five-line staff-group detection and geometric staff-system grouping
   based on horizontal overlap, staff spacing, and inter-staff distance.
 - Independent Text Recognition and Music Recognition artifact contracts.
-- Independent Text Recognition and Music Recognition artifact contracts.
 - A parallel recognition orchestrator that isolates agent failures and creates
   a RecognitionBundle only when both agents succeed against the same source hash.
 - Optional OCR dependencies separated from the core Streamlit requirements.
 
-Phase 3 — PR #36 (feature/text-recognition-agent-v1):
+Phase 3 — PR #36 (merged to main):
 - PaddleOCR 3.8.0 / PP-OCRv6 Vietnamese adapter retaining normalized polygon,
   bounding box, OCR confidence and source/page hashes.
 - One semantic classifier for TITLE, COMPOSER, LYRIC, VERSE_MARKER, CHORD,
@@ -38,11 +38,21 @@ Phase 3 — PR #36 (feature/text-recognition-agent-v1):
 - Explicit human confirm/reject/reopen-review workflow with reviewer ID and
   review note preserved in the immutable text artifact.
 
+Phase 4 — PR #37 (feature/music-recognition-agent-v1):
+- Python MusicRecognitionAgent with a strict page-bound OMR engine protocol.
+- JSON Music OMR v1 bridge validates source SHA-256, page-raster SHA-256,
+  normalized geometry, exact rational pitch/duration/onset and notation metadata.
+- Immutable NoteCandidate and MusicMeasureCandidate artifacts; all model
+  hypotheses remain REVIEW.
+- Streamlit import, review, correction, reviewer provenance and JSON export.
+- Human-reference event evaluator for precision/recall/F1, pitch, duration and rest accuracy.
+
 Still not accepted:
-- Live PaddleOCR inference and measured performance on a representative,
-  human-verified Vietnamese choir-score corpus.
-- Corpus-level acceptance of title/composer/credit heuristics.
-- The production OMR engine for note/rest/pitch/duration recovery.
+- A bundled/selected production OMR inference engine. The JSON bridge imports
+  output from an external engine; it does not itself recognize sheet music images.
+- Live PaddleOCR and OMR accuracy measured on representative, human-verified
+  Vietnamese choir-score corpora.
+- Corpus-level acceptance of title/composer/credit and music-symbol recognition.
 - Cross-agent semantic reconciliation and conflict resolution.
 - Universal Text-First Engraving Algorithm.
 - Note placement, verse composition, and separators.
@@ -104,13 +114,19 @@ agent's successful result is preserved. The orchestrator creates a bundle
 only if both agents succeed and both artifacts use the exact same source
 SHA-256. A partial run is not passed to semantic reconciliation as complete.
 
-## OMR engine decision
+## OMR engine integration
 
-No production OMR engine is selected yet. Candidate and licensing notes are
-recorded in docs/RECOGNITION_ENGINE_SELECTION_VI.md. A generic MusicXML output
-is not sufficient for acceptance: pitch, exact duration, rests, voice/staff,
-accidentals, ties, slurs, tuplets, pickup measures, repeats and source order
-must be checked against a human-verified reference.
+The Phase 4 Python agent accepts the strict ScoreFlow Music OMR JSON v1
+contract. This separates the agent and canonical contracts from a specific
+inference engine. The Streamlit review UI can import a source-bound JSON
+result, inspect pitch/duration/rest hypotheses, correct them, and export an
+auditable artifact.
+
+No production OMR inference engine is bundled or selected yet. See
+docs/RECOGNITION_ENGINE_SELECTION_VI.md, docs/PHASE_4_ACCEPTANCE_VI.md and
+docs/MUSIC_RECOGNITION_JSON_V1_VI.md. The upstream Audiveris handbook explains
+that its recognition is imperfect and manual verification remains necessary:
+https://audiveris.github.io/audiveris/_pages/handbook/.
 
 ## Non-negotiable invariants
 
