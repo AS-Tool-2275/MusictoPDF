@@ -137,6 +137,8 @@ def invalidate_omr_generated_score() -> None:
     if st.session_state.get("canonical_musicxml_bridge_attestations") is None:
         return
     for key in (
+        "source_layout_mapping",
+        "source_layout_map_report",
         "canonical_score",
         "canonical_score_render",
         "canonical_musicxml_bytes",
@@ -193,6 +195,10 @@ if uploaded is not None:
         st.session_state.pop("canonical_musicxml_source", None)
         st.session_state.pop("presentation_pdf_bytes", None)
         st.session_state.pop("presentation_pdf_name", None)
+        st.session_state.pop("source_layout_mapping", None)
+        st.session_state.pop("source_layout_map_report", None)
+        st.session_state.pop("legacy_omr_mask_pages", None)
+        st.session_state.pop("legacy_omr_mask_report", None)
         st.session_state["selected_source_sha256"] = uploaded_sha256
 
     st.caption(f"Tệp đã chọn: {uploaded.name}")
@@ -209,6 +215,10 @@ else:
     st.session_state.pop("music_recognition_artifact", None)
     st.session_state.pop("presentation_pdf_bytes", None)
     st.session_state.pop("presentation_pdf_name", None)
+    st.session_state.pop("source_layout_mapping", None)
+    st.session_state.pop("source_layout_map_report", None)
+    st.session_state.pop("legacy_omr_mask_pages", None)
+    st.session_state.pop("legacy_omr_mask_report", None)
     st.session_state.pop("selected_source_sha256", None)
 
 analysis = st.session_state.get("source_analysis")
@@ -1182,6 +1192,13 @@ if canonical_musicxml_bytes:
 
 rendered = None
 canonical_score = st.session_state.get("canonical_score")
+source_layout_report_for_ui = st.session_state.get("source_layout_map_report")
+if source_layout_report_for_ui:
+    if source_layout_report_for_ui.get("status") == "PASS":
+        st.success("Source Layout Map PASS: các measure đã được nối với hệ thống khuông nguồn.")
+    else:
+        st.warning("Source Layout Map REVIEW: chưa thể xác nhận đầy đủ điểm ngắt hệ thống khuông nguồn.")
+    st.json(source_layout_report_for_ui)
 if canonical_score is not None:
     canonical_events = [
         event for measure in canonical_score.measures for event in measure.events
