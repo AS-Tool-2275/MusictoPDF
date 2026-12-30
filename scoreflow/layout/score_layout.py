@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Iterable
 
+from PIL import ImageFont
+
 from scoreflow.domain.models import ClefSign, ScoreDocument
 from .anchored import (
     AnchoredLyricPlacement,
@@ -247,6 +249,147 @@ def _lyric_items(score: ScoreDocument, measure_ids: set[str]):
         }
 
 
+def _content_aware_measure_widths(
+    score: ScoreDocument,
+    measure_ids: tuple[str, ...],
+    config: ScoreLayoutConfig,
+) -> tuple[float, ...]:
+    """Allocate system width from anchored lyric/chord geometry, without moving anchors.
+
+    The minimum width for each measure is derived from the actual text metrics and
+    rational onset distances between consecutive anchored tokens in each lyric lane.
+    Remaining horizontal space is distributed proportionally to those minima.
+    """
+    if not measure_ids:
+        return ()
+    measure_by_id = {item.measure_id: item for item in score.measures}
+    event_lookup = {
+        event.event_id: (measure, event)
+        for measure in score.measures
+        for event in measure.events
+    }
+    lyric_font = ImageFont.truetype(config.lyric.font_path, config.lyric.font_size_px)
+    chord_font = ImageFont.truetype(config.lyric.font_path, 22)
+
+    minima: dict[str, float] = {}
+    for index, measure_id in enumerate(measure_ids):
+        left_inset = (
+            config.first_measure_inset_px if index == 0
+            else config.note_edge_inset_px
+        )
+        minima[measure_id] = left_inset + config.note_edge_inset_px + 72.0
+
+    # Resolve inherited meter so written onset distances use the true measure span.
+    measure_span: dict[str, Fraction] = {}
+    active_meter = None
+    for measure in score.measures:
+        if measure.time_signature is not None:
+            active_meter = measure.time_signature
+        event_end = max(
+            (event.onset + event.duration.quarter_units for event in measure.events),
+            default=Fraction(0),
+        )
+        meter_span = active_meter.quarter_units if active_meter is not None else Fraction(0)
+        measure_span[measure.measure_id] = max(meter_span, event_end, Fraction(1))
+
+    # Lyric lines are evaluated independently by staff and verse. A long word or
+    # a short rhythmic gap therefore increases only the measures that need room.
+    lanes: dict[tuple[int, int], list[dict]] = {}
+    for item in _lyric_items(score, set(measure_ids)):
+        lanes.setdefault((item["staff"], item["verse"]), []).append(item)
+
+    for lane_items in lanes.values():
+        lane_items.sort(key=lambda item: item["order"])
+        for left_item, right_item in zip(lane_items, lane_items[1:]):
+            left_ref = event_lookup.get(left_item["event_id"])
+            right_ref = event_lookup.get(right_item["event_id"])
+            if left_ref is None or right_ref is None:
+                raise ScoreLayoutError("A lyric token references an unknown event.")
+            left_measure, left_event = left_ref
+            right_measure, right_event = right_ref
+            if left_measure.measure_id != right_measure.measure_id:
+                continue
+            onset_gap = right_event.onset - left_event.onset
+            if onset_gap <= 0:
+                raise ScoreLayoutError(
+                    f"Lyric tokens {left_item['text']!r} and {right_item['text']!r} "
+                    "share or reverse a note anchor; explicit melisma/anchor review is required."
+                )
+            fraction = onset_gap / measure_span[left_measure.measure_id]
+            required_anchor_gap = (
+                float(lyric_font.getlength(left_item["text"])) / 2.0
+                + config.lyric.word_gap_px
+                + float(lyric_font.getlength(right_item["text"])) / 2.0
+            )
+            if fraction <= 0:
+                raise ScoreLayoutError("Lyric anchor timing is not strictly increasing.")
+            index = measure_ids.index(left_measure.measure_id)
+            left_inset = (
+                config.first_measure_inset_px if index == 0
+                else config.note_edge_inset_px
+            )
+            needed = (
+                left_inset + config.note_edge_inset_px
+                + required_anchor_gap / float(fraction)
+            )
+            minima[left_measure.measure_id] = max(
+                minima[left_measure.measure_id], needed
+            )
+
+    # Chord labels also occupy real horizontal space above the staff. Keep chord
+    # identity unchanged; this pass only sizes the measure that contains them.
+    for index, measure_id in enumerate(measure_ids):
+        measure = measure_by_id[measure_id]
+        anchored = []
+        for chord in measure.chords:
+            if chord.anchor_event_id is None or chord.anchor_event_id not in event_lookup:
+                raise ScoreLayoutError(
+                    f"Chord {chord.symbol_id} has no event anchor; width cannot be estimated safely."
+                )
+            _, event = event_lookup[chord.anchor_event_id]
+            anchored.append((event.onset, chord.text))
+        anchored.sort(key=lambda item: item[0])
+        for (left_onset, left_text), (right_onset, right_text) in zip(anchored, anchored[1:]):
+            onset_gap = right_onset - left_onset
+            if onset_gap <= 0:
+                raise ScoreLayoutError(
+                    f"Chord labels in measure {measure_id} share an onset; explicit anchor review is required."
+                )
+            fraction = onset_gap / measure_span[measure_id]
+            gap = (
+                float(chord_font.getlength(left_text)) / 2.0
+                + 12.0
+                + float(chord_font.getlength(right_text)) / 2.0
+            )
+            left_inset = (
+                config.first_measure_inset_px if index == 0
+                else config.note_edge_inset_px
+            )
+            needed = left_inset + config.note_edge_inset_px + gap / float(fraction)
+            minima[measure_id] = max(minima[measure_id], needed)
+
+    available_width = config.page_width_px - config.margin_left_px - config.margin_right_px
+    gap_total = config.measure_gap_px * (len(measure_ids) - 1)
+    usable_width = available_width - gap_total
+    required_width = sum(minima.values())
+    if required_width > usable_width + 1e-6:
+        details = ", ".join(
+            f"{measure_id}: {minima[measure_id]:.0f}px"
+            for measure_id in measure_ids
+        )
+        raise ScoreLayoutError(
+            "Content-aware measure widths exceed the 2027 system width; "
+            "split at a measure boundary or review the lyric/chord anchors. "
+            f"Required {required_width:.0f}px, available {usable_width:.0f}px ({details})."
+        )
+    extra = max(0.0, usable_width - required_width)
+    total_minimum = max(required_width, 1.0)
+    return tuple(
+        minima[measure_id] + extra * (minima[measure_id] / total_minimum)
+        for measure_id in measure_ids
+    )
+
+
 def layout_score(
     score: ScoreDocument,
     *,
@@ -404,13 +547,13 @@ def layout_score(
             for staff in staff_numbers
         }
         available_width = cfg.page_width_px - cfg.margin_left_px - cfg.margin_right_px
-        gap_total = cfg.measure_gap_px * (len(measure_ids) - 1)
-        measure_width = (available_width - gap_total) / len(measure_ids)
+        measure_widths = _content_aware_measure_widths(score, measure_ids, cfg)
         current_x = cfg.margin_left_px
         position_lookup: dict[str, EventPosition] = {}
 
-        for measure_id in measure_ids:
+        for measure_index, measure_id in enumerate(measure_ids):
             measure = measure_by_id[measure_id]
+            measure_width = measure_widths[measure_index]
             inherited_time = effective_meter[measure_id]
             length = inherited_time.quarter_units if inherited_time else Fraction(0)
             event_end = max(
