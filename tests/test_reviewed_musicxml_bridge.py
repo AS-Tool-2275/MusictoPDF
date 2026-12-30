@@ -176,6 +176,27 @@ class ReviewedMusicXmlBridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(MusicXMLBridgeError, "hợp âm"):
             build(artifact, chords_reviewed=False)
 
+    def test_omr_incomplete_or_unsupported_semantics_block_musicxml_conversion(self):
+        artifact = MusicRecognitionArtifact(
+            SOURCE_HASH,
+            "omr",
+            (candidate("e1", 0, "1", Fraction(0), Pitch("C", 4)),),
+            warnings=(
+                "UNSUPPORTED_SEMANTIC: MusicXML slur is not represented.",
+            ),
+        )
+        with self.assertRaisesRegex(MusicXMLBridgeError, "không tạo MusicXML"):
+            build(artifact)
+
+        incomplete = MusicRecognitionArtifact(
+            SOURCE_HASH,
+            "omr",
+            (candidate("e1", 0, "1", Fraction(0), Pitch("C", 4)),),
+            warnings=("OMR_INCOMPLETE: Event without source position was skipped.",),
+        )
+        with self.assertRaisesRegex(MusicXMLBridgeError, "event bị bỏ qua"):
+            build(incomplete)
+
     def test_unknown_lyric_or_chord_anchor_is_rejected(self):
         artifact = MusicRecognitionArtifact(
             SOURCE_HASH, "omr", (candidate("e1", 0, "1", Fraction(0), Pitch("C", 4)),)
