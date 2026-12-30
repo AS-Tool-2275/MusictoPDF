@@ -1496,12 +1496,14 @@ process_statuses = {
     ),
     "typography_resolution": "NOT_CONNECTED",
     "layout": (
+        "REVIEW" if process_score is None and st.session_state.get("unsupported_musicxml_bytes") else
         "PENDING" if process_score is None else
         "PASS" if process_score.systems or (process_source_map and process_source_map.get("status") == "PASS")
         else "REVIEW"
     ),
     "musicxml_qa": (
-        "PENDING" if process_score is None else validate_score(process_score).status
+        validate_score(process_score).status if process_score is not None else
+        "REVIEW" if st.session_state.get("unsupported_musicxml_bytes") else "PENDING"
     ),
     "musicxml_theory_qa": "NOT_CONNECTED",
     "musicxml_integrity_qa": (
@@ -1515,8 +1517,9 @@ process_statuses = {
         "PENDING"
     ),
     "pdf_visual_qa": (
-        "PENDING" if process_render is None else
         process_render.report.get("pdf_visual_qa", {}).get("status", "REVIEW")
+        if process_render is not None else
+        st.session_state.get("direct_verovio_preview_report", {}).get("pdf_visual_qa", {}).get("status", "PENDING")
     ),
     "independent_validator": "NOT_CONNECTED",
     "knowledge_curator": "NOT_CONNECTED",
@@ -1571,12 +1574,12 @@ if presentation_bytes:
         "mime": "application/pdf",
         "role": "presentation_pdf",
     })
-if canonical_musicxml_bytes:
+if canonical_musicxml_bytes and st.session_state.get("canonical_score") is not None:
     package_artifacts.append({
         "file_name": canonical_musicxml_name,
         "data": canonical_musicxml_bytes,
         "mime": "application/vnd.recordare.musicxml+xml",
-        "role": "reviewed_musicxml",
+        "role": "canonical_musicxml",
     })
 if benchmark_report:
     package_artifacts.append({
