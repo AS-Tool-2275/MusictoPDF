@@ -655,7 +655,7 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                     raise MusicXMLCodecError("MusicXML print break attributes must be yes/no.")
                 if new_system == "yes" or new_page == "yes":
                     encoded_system_breaks[measure_index] = new_page == "yes"
-                has_encoded_system_layout = True
+                    has_encoded_system_layout = True
             elif tag in {"sound", "direction", "figured-bass"}:
                 raise UnsupportedMusicXMLFeature(f"<{tag}> semantics are not yet modeled")
             else:
