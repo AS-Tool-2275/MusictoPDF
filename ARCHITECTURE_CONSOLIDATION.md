@@ -2,7 +2,7 @@
 
 Updated: 2026-12-30
 
-This document describes the current main branch. It deliberately distinguishes
+This document describes the active ScoreFlow code at this branch's HEAD. It deliberately distinguishes
 implemented modules, wired application paths, validation evidence, and remaining
 work. A stage marked NOT_CONNECTED is not a successful stage.
 
