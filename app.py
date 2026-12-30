@@ -10,6 +10,7 @@ from fractions import Fraction
 import json
 import re
 import shutil
+import zipfile
 
 import streamlit as st
 from PIL import Image
@@ -59,6 +60,14 @@ from scoreflow.presentation import (
     count_pdf_pages,
 )
 from scoreflow.output_package import build_output_package
+from scoreflow.source_layout_map import build_source_layout_map, attach_source_layout
+from scoreflow.recognition.legacy_adapters import (
+    LegacyRecognitionUnavailable,
+    recognize_text_with_legacy_tesseract,
+    propose_omr_masked_pages,
+)
+from scoreflow.engraving.pdf_visual_qa import inspect_rendered_pdf
+from scoreflow.engraving.benchmark import benchmark_renderers
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -251,6 +260,22 @@ if analysis is not None:
         except (ValueError, OSError) as exc:
             st.error(f"Text Recognition Agent không thể hoàn tất: {exc}")
 
+    if st.button("Chạy Tesseract OCR bổ trợ (kết quả REVIEW)", key="run_legacy_tesseract_ocr"):
+        try:
+            with st.spinner("Đang đọc OCR TSV từ ảnh nguồn gốc..."):
+                legacy_text = recognize_text_with_legacy_tesseract(analysis)
+            st.session_state["text_recognition_artifact"] = legacy_text
+            invalidate_omr_generated_score()
+            st.success(
+                f"Tesseract tạo {len(legacy_text.spans)} span ứng viên. "
+                "Tất cả ở REVIEW và cần đối chiếu với ảnh nguồn."
+            )
+            st.rerun()
+        except LegacyRecognitionUnavailable as exc:
+            st.warning(str(exc))
+        except (ValueError, OSError, RuntimeError) as exc:
+            st.error(f"Legacy Tesseract adapter không thể hoàn tất: {exc}")
+
     text_artifact = st.session_state.get("text_recognition_artifact")
     if text_artifact is not None:
         artifact_summary = text_artifact.to_dict()
@@ -363,6 +388,33 @@ if analysis is not None:
             file_name=uploaded.name.rsplit(".", 1)[0] + "_text_recognition.json",
             mime="application/json",
         )
+        if st.button("Tạo ảnh OMR đề xuất mask lời ca", key="propose_legacy_omr_masks"):
+            try:
+                mask_pages, mask_report = propose_omr_masked_pages(analysis, text_artifact)
+                st.session_state["legacy_omr_mask_pages"] = mask_pages
+                st.session_state["legacy_omr_mask_report"] = mask_report
+            except (ValueError, OSError, RuntimeError) as exc:
+                st.error(f"Không thể tạo ảnh OMR đề xuất: {exc}")
+        mask_pages = st.session_state.get("legacy_omr_mask_pages")
+        mask_report = st.session_state.get("legacy_omr_mask_report")
+        if mask_pages and mask_report:
+            st.warning("Ảnh mask chỉ là bản đề xuất REVIEW; không tự động đưa vào OMR.")
+            st.json(mask_report)
+            mask_zip = BytesIO()
+            with zipfile.ZipFile(mask_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for page_index, image_bytes in enumerate(mask_pages, start=1):
+                    archive.writestr(f"omr_preview_page_{page_index:03d}.png", image_bytes)
+                archive.writestr(
+                    "mask_report.json",
+                    json.dumps(mask_report, ensure_ascii=False, indent=2).encode("utf-8"),
+                )
+            st.download_button(
+                "Tải ảnh OMR preview + mask report",
+                data=mask_zip.getvalue(),
+                file_name="ScoreFlow_OMR_Mask_Preview.zip",
+                mime="application/zip",
+                key="download_legacy_omr_masks",
+            )
 
     st.subheader("Bước 3 · Nhận diện nốt nhạc (tùy chọn, cần OMR engine)")
     st.caption("Nếu chưa có OMR engine hoặc JSON tương thích, bạn vẫn có thể xuất PDF trình chiếu ở bước kế tiếp.")
@@ -965,6 +1017,13 @@ if analysis is not None:
                         source_name=uploaded.name,
                         reviewer_id=music_reviewer,
                     )
+                    source_layout_mapping = build_source_layout_map(
+                        analysis, music_artifact, bridged_score
+                    )
+                    st.session_state["source_layout_mapping"] = source_layout_mapping
+                    st.session_state["source_layout_map_report"] = source_layout_mapping.to_dict()
+                    if source_layout_mapping.status == "PASS":
+                        bridged_score = attach_source_layout(bridged_score, source_layout_mapping)
                     bridged_musicxml = export_musicxml(bridged_score)
                     # Re-import once to verify that the generated interchange is readable.
                     verified_score = import_musicxml(bridged_musicxml)
@@ -1182,6 +1241,28 @@ if canonical_score is not None:
         try:
             with st.spinner("Đang đo font, bố trí lyrics theo note anchors và render vector PDF..."):
                 rendered_artifact = render_score_pdf(canonical_score)
+                expected_lyrics = tuple(
+                    lyric.text
+                    for measure in canonical_score.measures
+                    for event in measure.events
+                    for lyric in event.lyrics
+                ) + tuple(span.text for span in canonical_score.lyric_spans)
+                visual_qa = inspect_rendered_pdf(
+                    rendered_artifact.pdf_bytes,
+                    expected_lyrics=expected_lyrics,
+                )
+                rendered_artifact.report["pdf_visual_qa"] = visual_qa
+                source_layout_report = st.session_state.get("source_layout_map_report")
+                source_layout_required = (
+                    st.session_state.get("canonical_musicxml_source") == "omr_bridge"
+                )
+                source_layout_pass = (
+                    not source_layout_required
+                    or bool(source_layout_report and source_layout_report.get("status") == "PASS")
+                )
+                rendered_artifact.report["source_layout_map"] = (
+                    source_layout_report or {"status": "NOT_REQUIRED"}
+                )
                 rendered_artifact.report["human_review_attestation"] = {
                     "confirmed": True,
                     "reviewer_id": reviewer_id.strip(),
@@ -1191,7 +1272,17 @@ if canonical_score is not None:
                     rendered_artifact.report["status"] == "PASS"
                     and review_attested
                     and bool(reviewer_id.strip())
+                    and visual_qa.get("release_ready") is True
+                    and source_layout_pass
                 )
+                if not visual_qa.get("release_ready"):
+                    rendered_artifact.report.setdefault("release_blockers", []).append(
+                        "Independent PDF visual QA did not PASS."
+                    )
+                if not source_layout_pass:
+                    rendered_artifact.report.setdefault("release_blockers", []).append(
+                        "Source Layout Map is REVIEW; source-system layout is not verified."
+                    )
                 rendered_artifact.report["preview_only"] = not rendered_artifact.report["release_ready"]
                 st.session_state["canonical_score_render"] = rendered_artifact
         except EngravingError as exc:
@@ -1239,6 +1330,30 @@ if canonical_score is not None:
             file_name=base_name + "_engraving_report.json",
             mime="application/json",
         )
+
+st.divider()
+st.subheader("Benchmark renderer · Python-native vs Verovio")
+st.caption(
+    "Benchmark dùng cùng canonical score và MusicXML. Không tự chọn renderer; "
+    "cần so sánh PDF thực tế và rà soát ký hiệu âm nhạc trước khi quyết định."
+)
+if canonical_score is not None and canonical_musicxml_bytes and st.button(
+    "Chạy benchmark hai renderer", key="run_renderer_benchmark"
+):
+    expected_lyrics_for_benchmark = tuple(
+        lyric.text
+        for measure in canonical_score.measures
+        for event in measure.events
+        for lyric in event.lyrics
+    ) + tuple(span.text for span in canonical_score.lyric_spans)
+    with st.spinner("Đang render cùng một bản nhạc trên các backend khả dụng..."):
+        st.session_state["renderer_benchmark_report"] = benchmark_renderers(
+            canonical_score, canonical_musicxml_bytes,
+            expected_lyrics=expected_lyrics_for_benchmark,
+        )
+benchmark_report = st.session_state.get("renderer_benchmark_report")
+if benchmark_report:
+    st.json(benchmark_report)
 
 st.divider()
 st.subheader("Gói đầu ra · Tải các kết quả trong một lần")
@@ -1293,6 +1408,9 @@ if package_artifacts:
             rendered.report.get("human_review_attestation", {}).get("confirmed")
             and rendered.report.get("human_review_attestation", {}).get("reviewer_id")
         )
+        package_gates["pdf_visual_qa"] = rendered.report.get("pdf_visual_qa", {}).get("status") == "PASS"
+        source_map_status = rendered.report.get("source_layout_map", {}).get("status")
+        package_gates["source_layout_map"] = source_map_status in {"PASS", "NOT_REQUIRED"}
         if not rendered.report.get("release_ready"):
             package_blockers.append("Vector PDF is not release-ready.")
     else:
