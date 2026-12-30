@@ -870,15 +870,16 @@ st.caption(
     "PDF xuất từ ảnh nguồn phía trên là luồng bảo toàn ảnh riêng, không phải bản tái khắc."
 )
 score_xml_upload = st.file_uploader(
-    "Tải MusicXML đã kiểm duyệt",
+    "Tải MusicXML đã kiểm duyệt (hoặc tạo từ OMR ở phần trên)",
     type=["musicxml", "xml"],
     accept_multiple_files=False,
     key="canonical_musicxml_upload",
     help=(
-        "Profile hiện hỗ trợ MusicXML 4.0 score-partwise, một part. "
-        "Dữ liệu ngoài profile sẽ bị từ chối để tránh mất ngữ nghĩa."
+        "Có thể nạp MusicXML từ bên ngoài hoặc sử dụng MusicXML được tạo từ OMR đã kiểm duyệt ở trên. "
+        "Profile hiện hỗ trợ MusicXML 4.0 score-partwise, một part."
     ),
 )
+score_xml_hash = st.session_state.get("canonical_musicxml_sha256")
 if score_xml_upload is not None:
     score_xml_bytes = score_xml_upload.getvalue()
     score_xml_hash = sha256(score_xml_bytes).hexdigest()
@@ -888,12 +889,15 @@ if score_xml_upload is not None:
         st.session_state.pop("canonical_musicxml_review_attested", None)
         st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state["canonical_musicxml_sha256"] = score_xml_hash
+        st.session_state["canonical_musicxml_bytes"] = score_xml_bytes
+        st.session_state["canonical_musicxml_name"] = score_xml_upload.name
 
     if st.button("Đọc và kiểm tra MusicXML", key="load_canonical_musicxml"):
         try:
             with st.spinner("Đang nạp MusicXML vào canonical domain model..."):
                 score = import_musicxml(score_xml_bytes)
                 st.session_state["canonical_score"] = score
+                st.session_state["canonical_musicxml_bytes"] = score_xml_bytes
                 st.session_state.pop("canonical_score_render", None)
         except UnsupportedMusicXMLFeature as exc:
             st.session_state.pop("canonical_score", None)
@@ -904,6 +908,16 @@ if score_xml_upload is not None:
         except (ValueError, TypeError, OSError) as exc:
             st.session_state.pop("canonical_score", None)
             st.error(f"Không thể nạp MusicXML: {exc}")
+
+canonical_musicxml_bytes = st.session_state.get("canonical_musicxml_bytes")
+if canonical_musicxml_bytes:
+    st.download_button(
+        "Tải MusicXML 4.0 đã tạo / đã nạp",
+        data=canonical_musicxml_bytes,
+        file_name=st.session_state.get("canonical_musicxml_name", "ScoreFlow.musicxml"),
+        mime="application/vnd.recordare.musicxml+xml",
+        key="download_canonical_musicxml",
+    )
 
 canonical_score = st.session_state.get("canonical_score")
 if canonical_score is not None:
@@ -969,7 +983,7 @@ if canonical_score is not None:
                 rendered_artifact.report["human_review_attestation"] = {
                     "confirmed": True,
                     "reviewer_id": reviewer_id.strip(),
-                    "musicxml_sha256": score_xml_hash,
+                    "musicxml_sha256": score_xml_hash or st.session_state.get("canonical_musicxml_sha256", ""),
                 }
                 rendered_artifact.report["release_ready"] = (
                     rendered_artifact.report["status"] == "PASS"
@@ -1005,7 +1019,11 @@ if canonical_score is not None:
             "Trang đầu — Python-native vector engraving",
         )
         st.json(report)
-        base_name = score_xml_upload.name.rsplit(".", 1)[0] if score_xml_upload else "scoreflow"
+        source_musicxml_name = (
+            score_xml_upload.name if score_xml_upload
+            else st.session_state.get("canonical_musicxml_name", "scoreflow.musicxml")
+        )
+        base_name = source_musicxml_name.rsplit(".", 1)[0]
         st.download_button(
             pdf_label,
             data=rendered.pdf_bytes,
