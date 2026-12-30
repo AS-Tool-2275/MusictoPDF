@@ -1,7 +1,12 @@
-# Python-native ScoreFlow foundation and source analysis
-# uv provides uv tool run for optional HOMR in an isolated CPU environment.
+# ScoreFlow Python-native foundation and source analysis.
+# HOMR remains isolated behind uv; no Audiveris dependency.
 streamlit==1.60.0
 Pillow>=10,<13
 PyMuPDF>=1.24,<2
 numpy==1.26.4
 uv==0.14.0
+
+# Advanced rendered-PDF geometry QA and optional renderer benchmark.
+opencv-python-headless==4.11.0.86
+lxml==6.2.1
+verovio==6.5.0
