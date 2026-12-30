@@ -101,20 +101,18 @@ class ScoreLayoutTests(unittest.TestCase):
             ("m1", "m2", "m3", "m4"),
         )
 
-    def test_content_width_excess_blocks_instead_of_shrinking_or_moving_lyrics(self):
-        score = sample_score(4)
+    def test_content_width_excess_blocks_instead_of_shrinking_or_moving_chords(self):
+        score = sample_score(4, lyrics=False)
         measures = list(score.measures)
         first_measure = measures[0]
-        first_events = list(first_measure.events)
-        first_events[0] = replace(
-            first_events[0],
-            lyrics=(LyricSyllable("H" * 120, 1),),
+        first_events = first_measure.events
+        measures[0] = replace(
+            first_measure,
+            chords=(
+                ChordSymbol("c1", "X" * 120, anchor_event_id=first_events[0].event_id),
+                ChordSymbol("c2", "Am", anchor_event_id=first_events[1].event_id),
+            ),
         )
-        first_events[1] = replace(
-            first_events[1],
-            lyrics=(LyricSyllable("Chúa", 1),),
-        )
-        measures[0] = replace(first_measure, events=tuple(first_events))
         score = replace(score, measures=tuple(measures))
 
         with self.assertRaisesRegex(ScoreLayoutError, "Content-aware measure widths exceed"):
