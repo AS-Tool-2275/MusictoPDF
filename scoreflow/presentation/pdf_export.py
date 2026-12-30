@@ -225,9 +225,11 @@ def export_staff_systems_presentation_pdf(
                         f"Không thể xác định vùng cắt an toàn cho hệ thống khuông {system_index + 1}."
                     )
                 crop = source_image.crop((0, top, page_width, bottom))
+                crop_buffer = BytesIO()
+                crop.save(crop_buffer, format="PNG", optimize=True)
                 slides.append(
                     _fit_page(
-                        crop.tobytes("raw", "RGB"),
+                        crop_buffer.getvalue(),
                         width=width,
                         height=height,
                         margin=margin,
