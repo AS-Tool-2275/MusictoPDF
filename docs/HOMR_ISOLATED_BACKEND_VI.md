@@ -68,9 +68,10 @@ Exit code `0` nghĩa là engine tạo được ít nhất một candidate; `2` n
 - MusicXML nhiều part bị từ chối an toàn vì observation contract chưa giữ được part identity.
 - Adapter lấy vị trí từ XML comment `imgpos`. Đây là attention point gần ký hiệu, không phải bounding box chính xác. ScoreFlow tạo vùng nhỏ bao quanh điểm này chỉ để liên kết sơ bộ với trang.
 - HOMR không cung cấp confidence đã hiệu chuẩn trong output CLI. Adapter dùng `0.0` làm sentinel “không có confidence”, không phải confidence thấp đã đo.
-- Event không có `imgpos` bị bỏ qua kèm warning; adapter không bịa vị trí. Tọa độ ngoài trang làm lần chạy thất bại an toàn.
+- Event không có `imgpos`, chord note mồ côi, rest thiếu duration, note không có pitch/duration hoặc beam không hoàn chỉnh được gắn warning `OMR_INCOMPLETE`; bridge OMR-to-MusicXML chặn xuất khi gặp các warning này. Adapter không bịa vị trí. Tọa độ ngoài trang làm lần chạy thất bại an toàn.
+- Những ngữ nghĩa không được mô hình hóa (ví dụ slur, tuplet/time-modification, lyric/harmony từ engine, repeat/ending, dynamic/direction, non-regular barline, mid-score key/time/clef change, accidental ngoài profile) được gắn `UNSUPPORTED_SEMANTIC`; bridge chặn xuất MusicXML thay vì bỏ qua ký hiệu.
 - Mọi candidate vẫn ở `REVIEW`. Không tự xác nhận, sửa pitch, bù nhịp, thêm/xóa nốt hoặc suy luận cấu trúc bị thiếu.
-- Adapter chưa ánh xạ đầy đủ nhiều part, measure geometry, lyrics, chord symbols, repeats/endings, tuplet semantics và mọi notation mở rộng. Không dùng output này làm MusicXML ground truth hoặc bản khắc cuối cùng.
+- Adapter chưa ánh xạ đầy đủ nhiều part, measure geometry, lyrics, chord symbols, repeats/endings, tuplet semantics và mọi notation mở rộng. Với nội dung này, hãy dùng luồng nạp MusicXML đã được kiểm duyệt ở Bước 4 hoặc xử lý nguồn trước khi chuyển đổi. Không dùng candidate output làm MusicXML ground truth hoặc bản khắc cuối cùng.
 - HOMR code có AGPL-3.0 với additional permission cho package `homr/`; các phần khác và model weights có điều khoản riêng (bao gồm CC BY-SA 4.0 cho weights). Cần rà soát license và điều khoản model weights/training data với mục đích triển khai cụ thể. ScoreFlow không đóng gói HOMR hay weights.
 
 ## Xác nhận trước khi dùng kết quả
