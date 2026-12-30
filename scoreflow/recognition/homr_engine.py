@@ -44,6 +44,8 @@ class HomrConfig:
     executable: str = "homr"
     timeout_seconds: int = 900
     attention_radius_px: int = 5
+    uv_python: str = "3.12"
+    uv_package_spec: str = "homr[cpu]==1.0.0"
 
     def __post_init__(self) -> None:
         if not self.executable.strip():
@@ -52,6 +54,10 @@ class HomrConfig:
             raise ValueError("timeout_seconds must be positive")
         if self.attention_radius_px < 1:
             raise ValueError("attention_radius_px must be positive")
+        if not self.uv_python.strip():
+            raise ValueError("uv_python must not be empty")
+        if not self.uv_package_spec.strip():
+            raise ValueError("uv_package_spec must not be empty")
 
 
 def _tag(element: ET.Element) -> str:
@@ -111,15 +117,21 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
         "MusicXML features not represented by the ScoreFlow observation contract are not inferred.",
     ]
     source_order = 0
+    beam_group_counter = 0
+    unsupported_semantics: set[str] = set()
+    score_attribute_baseline: dict[tuple[str, str], str] = {}
 
     # MusicXML divisions is part-scoped and remains in force until changed.
     # The musical cursor itself is represented in quarter-note units, so a
     # divisions change does not retroactively alter the current cursor.
     current_divisions = 1
-    for measure in (node for node in parts[0] if _tag(node) == "measure"):
+    for measure_index, measure in enumerate(
+        node for node in parts[0] if _tag(node) == "measure"
+    ):
         measure_cursor = Fraction(0)
         last_onset_by_lane: dict[tuple[str, str], Fraction] = {}
         pending_position: tuple[int, int] | None = None
+        open_beams: dict[tuple[str, str, int], str] = {}
 
         for item in measure:
             if item.tag is ET.Comment:
@@ -127,7 +139,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 if match:
                     if pending_position is not None:
                         warnings.append(
-                            f"Multiple HOMR imgpos comments appeared before a note in "
+                            f"OMR_INCOMPLETE: Multiple HOMR imgpos comments appeared before a note in "
                             f"measure {measure.get('number', '?')}; the last point was used."
                         )
                     pending_position = (int(match.group(1)), int(match.group(2)))
@@ -146,6 +158,40 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                     if new_divisions <= 0:
                         raise HomrExecutionError("MusicXML divisions must be positive")
                     current_divisions = new_divisions
+                for attribute in item:
+                    attribute_tag = _tag(attribute)
+                    if attribute_tag == "divisions":
+                        continue
+                    if attribute_tag == "staves":
+                        try:
+                            declared_staves = int((attribute.text or "").strip())
+                        except ValueError as exc:
+                            raise HomrExecutionError("Invalid MusicXML staves count") from exc
+                        if declared_staves < 1:
+                            raise HomrExecutionError("MusicXML staves count must be positive")
+                        continue
+                    if attribute_tag in {"key", "time", "clef"}:
+                        number = attribute.get("number", "1") if attribute_tag == "clef" else ""
+                        attribute_key = (attribute_tag, number)
+                        serialized = ET.tostring(attribute, encoding="unicode")
+                        previous = score_attribute_baseline.get(attribute_key)
+                        if previous is None:
+                            score_attribute_baseline[attribute_key] = serialized
+                            if measure_index > 0:
+                                unsupported_semantics.add(
+                                    "UNSUPPORTED_SEMANTIC: A key/time/clef attribute first appears "
+                                    f"after measure 1 ({attribute_tag} {number})."
+                                )
+                        elif previous != serialized:
+                            unsupported_semantics.add(
+                                "UNSUPPORTED_SEMANTIC: Mid-score key/time/clef changes are not "
+                                f"represented by the OMR bridge ({attribute_tag} {number})."
+                            )
+                    else:
+                        unsupported_semantics.add(
+                            "UNSUPPORTED_SEMANTIC: MusicXML attributes child "
+                            f"<{attribute_tag}> is not represented by the OMR bridge."
+                        )
                 continue
 
             if kind in {"backup", "forward"}:
@@ -177,8 +223,46 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 last_onset_by_lane.clear()
                 continue
 
-            if kind != "note":
+            if kind == "barline":
+                has_repeat = any(_tag(child) in {"repeat", "ending"} for child in item)
+                bar_style = _child_text(item, "bar-style", "regular") or "regular"
+                if has_repeat or bar_style != "regular":
+                    unsupported_semantics.add(
+                        "UNSUPPORTED_SEMANTIC: Repeats, endings or non-regular barlines "
+                        f"in measure {measure.get('number', '?')} are not represented by the OMR bridge."
+                    )
                 continue
+
+            if kind != "note":
+                unsupported_semantics.add(
+                    "UNSUPPORTED_SEMANTIC: MusicXML measure element "
+                    f"<{kind}> is not represented by the OMR bridge in measure "
+                    f"{measure.get('number', '?')}."
+                )
+                continue
+
+            supported_note_children = {
+                "chord", "rest", "pitch", "duration", "voice", "staff", "tie",
+                "type", "dot", "accidental", "beam",
+            }
+            notation_ties: list[str | None] = []
+            for note_child in item:
+                child_tag = _tag(note_child)
+                if child_tag == "notations":
+                    for notation in note_child:
+                        notation_tag = _tag(notation)
+                        if notation_tag == "tied":
+                            notation_ties.append(notation.get("type"))
+                        else:
+                            unsupported_semantics.add(
+                                "UNSUPPORTED_SEMANTIC: MusicXML notation "
+                                f"<{notation_tag}> is not represented by the OMR bridge."
+                            )
+                elif child_tag not in supported_note_children:
+                    unsupported_semantics.add(
+                        "UNSUPPORTED_SEMANTIC: MusicXML note child "
+                        f"<{child_tag}> is not represented by the OMR bridge."
+                    )
 
             staff = _child_text(item, "staff", "1") or "1"
             voice = _child_text(item, "voice", "1") or "1"
@@ -195,7 +279,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 onset = last_onset_by_lane.get(lane)
                 if onset is None:
                     warnings.append(
-                        f"Skipped orphan chord note in measure {measure.get('number', '?')}."
+                        f"OMR_INCOMPLETE: Skipped orphan chord note in measure {measure.get('number', '?')}."
                     )
                     pending_position = None
                     continue
@@ -234,16 +318,20 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                         ) from exc
 
             if rest and duration is None:
-                warnings.append(f"Skipped duration-less rest in measure {measure.get('number', '?')}.")
+                warnings.append(f"OMR_INCOMPLETE: Skipped duration-less rest in measure {measure.get('number', '?')}.")
                 pending_position = None
                 continue
             if not rest and pitch is None and duration is None:
+                unsupported_semantics.add(
+                    "OMR_INCOMPLETE: A note without pitch and duration was skipped in "
+                    f"measure {measure.get('number', '?')}."
+                )
                 pending_position = None
                 continue
 
             if pending_position is None:
                 warnings.append(
-                    f"Skipped event without HOMR imgpos in measure {measure.get('number', '?')}."
+                    f"OMR_INCOMPLETE: Skipped event without HOMR imgpos in measure {measure.get('number', '?')}."
                 )
                 continue
 
@@ -252,12 +340,55 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
             accidental = _ACCIDENTALS.get(accidental_name or "")
             if accidental_name and accidental is None:
                 warnings.append(
-                    f"Unsupported accidental glyph {accidental_name!r} in "
+                    f"UNSUPPORTED_SEMANTIC: Unsupported accidental glyph {accidental_name!r} in "
                     f"measure {measure.get('number', '?')}; candidate remains REVIEW."
                 )
             ties = [node.get("type") for node in item if _tag(node) == "tie"]
+            ties.extend(notation_ties)
             notated_type = _child_text(item, "type")
             dots = sum(1 for node in item if _tag(node) == "dot")
+            beam_observations = []
+            for beam_node in (node for node in item if _tag(node) == "beam"):
+                try:
+                    level = int(beam_node.get("number", "1"))
+                except ValueError as exc:
+                    raise HomrExecutionError("Invalid MusicXML beam number") from exc
+                state = (beam_node.text or "").strip()
+                beam_lane = (staff, voice, level)
+                group_id = open_beams.get(beam_lane)
+                if state == "begin":
+                    if group_id is not None:
+                        warnings.append(
+                            f"OMR_INCOMPLETE: Nested/unclosed beam at measure {measure.get('number', '?')}; "
+                            "the affected beam remains review-only."
+                        )
+                        group_id = None
+                    beam_group_counter += 1
+                    group_id = (
+                        f"m{measure.get('number', '?')}-s{staff}-v{voice}-"
+                        f"l{level}-b{beam_group_counter}"
+                    )
+                    open_beams[beam_lane] = group_id
+                elif state in {"continue", "end"}:
+                    if group_id is None:
+                        warnings.append(
+                            f"OMR_INCOMPLETE: Beam {state} without begin in measure {measure.get('number', '?')}."
+                        )
+                        continue
+                    if state == "end":
+                        del open_beams[beam_lane]
+                elif state in {"forward hook", "backward hook"}:
+                    beam_group_counter += 1
+                    group_id = (
+                        f"m{measure.get('number', '?')}-s{staff}-v{voice}-"
+                        f"l{level}-b{beam_group_counter}"
+                    )
+                else:
+                    warnings.append(
+                        f"OMR_INCOMPLETE: Unsupported beam state {state!r} in measure {measure.get('number', '?')}."
+                    )
+                    continue
+                beam_observations.append((group_id, level, state))
             observations.append(MusicSymbolObservation(
                 page_index=page.page_index,
                 bbox=bbox,
@@ -275,11 +406,20 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 tie_start="start" in ties,
                 tie_stop="stop" in ties,
                 beam_group_id=None,
+                beams=tuple(beam_observations),
+                chord_tone=is_chord,
                 measure_number=measure.get("number"),
             ))
             source_order += 1
             pending_position = None
 
+        for (staff, voice, level), group_id in open_beams.items():
+            warnings.append(
+                f"OMR_INCOMPLETE: Beam {group_id} in measure {measure.get('number', '?')} has no end marker; "
+                "vector export will require manual correction."
+            )
+
+    warnings.extend(sorted(unsupported_semantics))
     return MusicPageObservations(
         page_index=page.page_index,
         page_image_sha256=page.image_sha256,
@@ -298,18 +438,54 @@ class HomrMusicRecognitionEngine:
 
     def __init__(self, config: HomrConfig | None = None) -> None:
         self.config = config or HomrConfig()
-        self.engine_id = f"homr-cli:{Path(self.config.executable).name}"
+        launcher = Path(self.config.executable).name.lower()
+        if launcher in {"uv", "uv.exe", "uvx", "uvx.exe"}:
+            self.engine_id = f"homr-isolated:{self.config.uv_package_spec}"
+        else:
+            self.engine_id = f"homr-cli:{Path(self.config.executable).name}"
+
+    @property
+    def uses_uv(self) -> bool:
+        return Path(self.config.executable).name.lower() in {"uv", "uv.exe"}
+
+    @property
+    def uses_uvx(self) -> bool:
+        return Path(self.config.executable).name.lower() in {"uvx", "uvx.exe"}
 
     def resolve_executable(self) -> str | None:
-        """Return the executable path when the configured HOMR CLI is available."""
+        """Return the configured HOMR, uv or uvx launcher when it is available."""
         return shutil.which(self.config.executable)
+
+    def build_command(self, executable: str, image_path: Path) -> list[str]:
+        """Build a shell-free command for either direct HOMR or isolated CPU HOMR."""
+        if self.uses_uv:
+            return [
+                executable,
+                "tool", "run",
+                "--python", self.config.uv_python,
+                "--from", self.config.uv_package_spec,
+                "--isolated",
+                "homr",
+                str(image_path),
+            ]
+        if self.uses_uvx:
+            return [
+                executable,
+                "--python", self.config.uv_python,
+                "--from", self.config.uv_package_spec,
+                "--isolated",
+                "homr",
+                str(image_path),
+            ]
+        return [executable, str(image_path)]
 
     def recognize_page(self, page: PageAnalysis) -> MusicPageObservations:
         executable = self.resolve_executable()
         if executable is None:
             raise HomrExecutionError(
-                f"HOMR executable {self.config.executable!r} was not found. "
-                "Install HOMR in a separate Python 3.11+ environment and configure its executable path."
+                f"HOMR launcher {self.config.executable!r} was not found. "
+                "Install uv in the ScoreFlow runtime for isolated CPU mode, or configure "
+                "SCOREFLOW_HOMR_EXECUTABLE to a dedicated HOMR/uv launcher."
             )
         with tempfile.TemporaryDirectory(prefix="scoreflow-homr-") as temporary:
             workspace = Path(temporary)
@@ -317,7 +493,7 @@ class HomrMusicRecognitionEngine:
             image_path.write_bytes(page.png_bytes)
             try:
                 completed = subprocess.run(
-                    [executable, str(image_path)],
+                    self.build_command(executable, image_path),
                     cwd=workspace,
                     capture_output=True,
                     text=True,

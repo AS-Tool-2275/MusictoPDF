@@ -129,6 +129,8 @@ class JSONMusicRecognitionEngine:
                 tie_start=bool(value.get("tie_start", False)),
                 tie_stop=bool(value.get("tie_stop", False)),
                 beam_group_id=value.get("beam_group_id"),
+                beams=tuple((str(item["group_id"]), int(item.get("level", 1)), str(item["state"])) for item in value.get("beams", [])),
+                chord_tone=bool(value.get("chord_tone", False)),
                 measure_number=(str(value["measure_number"]) if value.get("measure_number") is not None else None),
             )
         except (KeyError, TypeError, ValueError) as exc:

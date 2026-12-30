@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
+import shutil
 import sys
 import time
 
@@ -79,9 +81,17 @@ def main() -> int:
     if args.timeout < 1:
         parser.error("--timeout must be positive")
 
-    import os
-
-    executable = args.executable or os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "homr")
+    configured = args.executable or os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "").strip()
+    if configured:
+        executable = configured
+    elif shutil.which("homr"):
+        executable = "homr"
+    elif shutil.which("uv"):
+        executable = "uv"
+    elif shutil.which("uvx"):
+        executable = "uvx"
+    else:
+        executable = "homr"
     started = time.monotonic()
     try:
         source = analyze_source(

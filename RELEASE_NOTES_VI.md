@@ -1,5 +1,17 @@
 # ScoreFlow Python-native — Release Notes
 
+## Unreleased — user-facing presentation and vector workflows
+
+- Add two Step 3 presentation modes: preserve each original source page or split by detected staff systems into separate 16:9 slides.
+- Add a review-first bridge from source-bound OMR candidates to one-part MusicXML 4.0. Require exact pitch/duration/onset, measure, staff/voice/clef, explicit meter/key confirmation and explicit lyric/chord event anchors.
+- Preserve chord-tone and beam evidence and allow human correction of pitch, duration, onset, staff, voice, measure, note type, dots, accidentals and ties.
+- Reject unresolved REVIEW events, skipped OMR events, incomplete beams, unsupported notation, repeated measure labels across pages and unsupported semantic changes instead of silently dropping musical content.
+- Connect generated MusicXML directly to the existing semantic QA and Python-native vector engraving workflow; expose MusicXML, vector PDF and engraving QA report downloads.
+- Add pinned uv-based isolated HOMR CPU execution as a fallback when a direct HOMR CLI is not configured or installed. HOMR remains optional and is downloaded at runtime only when the user starts OMR.
+- Extend source evidence preview with OMR event-ID overlays and add regression coverage for presentation, bridge and Streamlit workflows.
+
+Acceptance boundary: automated OMR accuracy and Streamlit Community Cloud resource/live smoke tests remain outstanding. OMR output remains human-review-first; this release does not claim arbitrary PDF-to-release-ready-MusicXML conversion without review.
+
 ## 0.6.0 — Parallel recognition orchestration
 
 - Define TextRecognitionAgent and MusicRecognitionAgent protocols.

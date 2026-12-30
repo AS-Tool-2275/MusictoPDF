@@ -10,6 +10,8 @@ from .pdf_export import (
     export_source_preserving_pdf,
     render_pdf_preview,
     render_image_preview_html,
+    export_staff_systems_presentation_pdf,
+    count_pdf_pages,
 )
 
 __all__ = [
@@ -22,4 +24,6 @@ __all__ = [
     "export_source_preserving_pdf",
     "render_pdf_preview",
     "render_image_preview_html",
+    "export_staff_systems_presentation_pdf",
+    "count_pdf_pages",
 ]

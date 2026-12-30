@@ -22,6 +22,7 @@ from scoreflow.recognition.music_agent import (
 from scoreflow.recognition.music_evaluation import evaluate_music_recognition
 from scoreflow.recognition.json_music_engine import JSONMusicRecognitionEngine, MusicEnginePayloadError
 from scoreflow.recognition.music_review import MusicReviewDecision, apply_music_reviews
+from scoreflow.recognition.preview import render_music_overlay
 from scoreflow.source import analyze_source
 
 
@@ -354,6 +355,68 @@ class MusicRecognitionAgentTests(unittest.TestCase):
                 0, NormalizedBoundingBox(.1, .2, .05, .05), .9, 1, 0,
                 is_rest=True,
             )
+
+    def test_human_review_can_correct_notation_accidental_and_tie_fields(self):
+        source = make_source()
+        observation = MusicSymbolObservation(
+            0, NormalizedBoundingBox(.1, .2, .05, .05), .9, 1, 0,
+            pitch=Pitch("C", 4), duration=Duration(Fraction(1)),
+            notated_type="quarter",
+        )
+        artifact = MusicRecognitionAgent(
+            FakeMusicEngine(symbols=(observation,))
+        ).recognize(source)
+        reviewed = apply_music_reviews(artifact, (
+            MusicReviewDecision(
+                "p1-event-1",
+                RecognitionStatus.CONFIRMED,
+                "reviewer",
+                pitch=Pitch("D", 4),
+                duration=Duration(Fraction(1)),
+                accidental=Accidental.SHARP,
+                notated_type="quarter",
+                dots=0,
+                tie_start=True,
+                tie_stop=False,
+                onset=Fraction(3, 2),
+                staff_index=2,
+                voice="2",
+            ),
+        ))
+        event = reviewed.candidates[0]
+        self.assertEqual(event.pitch, Pitch("D", 4))
+        self.assertEqual(event.onset, Fraction(3, 2))
+        self.assertEqual(event.staff_index, 2)
+        self.assertEqual(event.voice, "2")
+        self.assertEqual(event.accidental, Accidental.SHARP)
+        self.assertEqual(event.notated_type, "quarter")
+        self.assertTrue(event.tie_start)
+        cleared = apply_music_reviews(reviewed, (
+            MusicReviewDecision(
+                "p1-event-1",
+                RecognitionStatus.REVIEW,
+                "reviewer-2",
+                clear_accidental=True,
+                tie_start=False,
+            ),
+        ))
+        self.assertIsNone(cleared.candidates[0].accidental)
+        self.assertFalse(cleared.candidates[0].tie_start)
+
+    def test_music_overlay_is_a_source_aligned_png_with_event_label(self):
+        source = make_source()
+        observation = MusicSymbolObservation(
+            0, NormalizedBoundingBox(.1, .2, .05, .05), .9, 1, 0,
+            pitch=Pitch("C", 4), duration=Duration(Fraction(1)),
+        )
+        artifact = MusicRecognitionAgent(
+            FakeMusicEngine(symbols=(observation,))
+        ).recognize(source)
+        overlay = render_music_overlay(source.pages[0], artifact)
+        self.assertTrue(overlay.startswith(bytes((137, 80, 78, 71, 13, 10, 26, 10))))
+        with Image.open(BytesIO(overlay)) as image:
+            self.assertEqual(image.size, (400, 300))
+            self.assertGreater(len(image.getcolors(maxcolors=1000000) or []), 1)
 
     def test_artifact_json_preserves_rational_music_and_source_geometry(self):
         source = make_source()

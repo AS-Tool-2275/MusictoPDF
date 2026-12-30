@@ -41,6 +41,8 @@ class MusicSymbolObservation:
     tie_start: bool = False
     tie_stop: bool = False
     beam_group_id: str | None = None
+    beams: tuple[tuple[str, int, str], ...] = ()
+    chord_tone: bool = False
     measure_number: str | None = None
     polygon: tuple[tuple[float, float], ...] = ()
 
@@ -56,6 +58,11 @@ class MusicSymbolObservation:
             raise ValueError("onset must be non-negative")
         if self.is_rest and self.pitch is not None:
             raise ValueError("a rest observation cannot carry a pitch")
+        if self.is_rest and (self.chord_tone or self.beams):
+            raise ValueError("a rest observation cannot carry chord or beam data")
+        for beam in self.beams:
+            if len(beam) != 3 or not beam[0] or beam[1] < 1 or beam[2] not in {"begin", "continue", "end", "forward hook", "backward hook"}:
+                raise ValueError("invalid beam observation")
         if self.is_rest and self.duration is None:
             raise ValueError("a rest observation requires a duration candidate")
         if not self.is_rest and self.pitch is None and self.duration is None:
@@ -196,6 +203,8 @@ class MusicRecognitionAgent:
                     tie_start=observation.tie_start,
                     tie_stop=observation.tie_stop,
                     beam_group_id=observation.beam_group_id,
+                    beams=observation.beams,
+                    chord_tone=observation.chord_tone,
                     measure_number=observation.measure_number,
                 ))
 

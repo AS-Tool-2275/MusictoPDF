@@ -9,6 +9,7 @@ import os
 from fractions import Fraction
 import json
 import re
+import shutil
 
 import streamlit as st
 from PIL import Image
@@ -23,6 +24,7 @@ from scoreflow.recognition import (
     TextReviewDecision,
     apply_text_reviews,
     render_text_overlay,
+    render_music_overlay,
     JSONMusicRecognitionEngine,
     HomrConfig,
     HomrExecutionError,
@@ -31,20 +33,30 @@ from scoreflow.recognition import (
     MusicRecognitionAgent,
     MusicReviewDecision,
     apply_music_reviews,
+    LyricAnchor,
+    ChordAnchor,
+    MusicXMLBridgeError,
+    build_score_from_reviewed_music,
 )
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
 from scoreflow.engraving.flags import FlagRenderer
 from scoreflow.engraving.python_renderer import EngravingError, render_score_pdf
+from scoreflow.domain.models import (
+    Accidental, Clef, ClefSign, Duration, KeySignature, LyricSpan, LyricSyllable, Pitch, TimeSignature,
+)
 from scoreflow.domain.musicxml import (
     MusicXMLCodecError,
     UnsupportedMusicXMLFeature,
     import_musicxml,
+    export_musicxml,
 )
 from scoreflow.domain.validation import validate_score
 from scoreflow.presentation import (
     PresentationExportError,
     export_source_preserving_pdf,
     render_pdf_preview,
+    export_staff_systems_presentation_pdf,
+    count_pdf_pages,
 )
 
 st.set_page_config(
@@ -109,6 +121,23 @@ def show_image_preview(image_bytes: bytes, caption: str) -> bool:
         return False
 
 
+def invalidate_omr_generated_score() -> None:
+    """Drop a bridge-generated score when its reviewed recognition inputs change."""
+    if st.session_state.get("canonical_musicxml_bridge_attestations") is None:
+        return
+    for key in (
+        "canonical_score",
+        "canonical_score_render",
+        "canonical_musicxml_bytes",
+        "canonical_musicxml_sha256",
+        "canonical_musicxml_name",
+        "canonical_musicxml_bridge_attestations",
+        "canonical_musicxml_review_attested",
+        "canonical_musicxml_reviewer",
+    ):
+        st.session_state.pop(key, None)
+
+
 st.markdown(
     """
     **Từ PDF đến file thành quả — bắt đầu bằng cách tải bản nhạc nguồn.**
@@ -141,6 +170,14 @@ if uploaded is not None:
         st.session_state.pop("source_analysis", None)
         st.session_state.pop("text_recognition_artifact", None)
         st.session_state.pop("music_recognition_artifact", None)
+        st.session_state.pop("canonical_score", None)
+        st.session_state.pop("canonical_score_render", None)
+        st.session_state.pop("canonical_musicxml_bytes", None)
+        st.session_state.pop("canonical_musicxml_sha256", None)
+        st.session_state.pop("canonical_musicxml_name", None)
+        st.session_state.pop("canonical_musicxml_bridge_attestations", None)
+        st.session_state.pop("canonical_musicxml_review_attested", None)
+        st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state["selected_source_sha256"] = uploaded_sha256
 
     st.caption(f"Tệp đã chọn: {uploaded.name}")
@@ -294,6 +331,7 @@ if analysis is not None:
                         text_artifact, decisions, reviewer_id=reviewer_id
                     )
                     st.session_state["text_recognition_artifact"] = reviewed
+                    invalidate_omr_generated_score()
                     st.success(f"Đã lưu {len(decisions)} quyết định kiểm duyệt.")
                     st.rerun()
             except (ValueError, KeyError) as exc:
@@ -335,37 +373,70 @@ if analysis is not None:
             )
             music_agent = MusicRecognitionAgent(engine)
             st.session_state["music_recognition_artifact"] = music_agent.recognize(analysis)
+            invalidate_omr_generated_score()
         except MusicEnginePayloadError as exc:
             st.error(f"OMR JSON không hợp lệ: {exc}")
         except (ValueError, TypeError, OSError) as exc:
             st.error(f"Music Recognition Agent không thể hoàn tất: {exc}")
 
     st.caption(
-        "Hoặc chạy HOMR CLI trong môi trường Python độc lập. "
-        "ScoreFlow chỉ gọi executable bên ngoài; không cài HOMR vào core runtime."
+        "ScoreFlow ưu tiên HOMR CLI nếu đã được cấu hình; nếu chưa có, có thể chạy HOMR CPU qua uv "
+        "trong môi trường Python tách biệt. HOMR/model không được cài vào core NumPy/Pillow runtime."
     )
-    homr_executable = os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "homr").strip() or "homr"
+    configured_homr = os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "").strip()
+    if configured_homr:
+        homr_executable = configured_homr
+    elif shutil.which("homr"):
+        homr_executable = "homr"
+    elif shutil.which("uv"):
+        homr_executable = "uv"
+    elif shutil.which("uvx"):
+        homr_executable = "uvx"
+    else:
+        homr_executable = "homr"
     homr_engine = HomrMusicRecognitionEngine(HomrConfig(executable=homr_executable))
     homr_path = homr_engine.resolve_executable()
     homr_available = homr_path is not None
-    if homr_available:
-        st.success(f"HOMR sẵn sàng: `{homr_path}`")
+    if homr_available and (homr_engine.uses_uv or homr_engine.uses_uvx):
+        st.success(f"HOMR CPU sẵn sàng qua launcher cô lập: `{homr_path}`")
+        st.info(
+            "Lần chạy đầu sẽ tải HOMR CPU và model vào cache riêng. Thời gian chạy phụ thuộc "
+            "tốc độ tải, tài nguyên Cloud và số trang. Các event vẫn ở REVIEW."
+        )
+    elif homr_available:
+        st.success(f"HOMR CLI sẵn sàng: `{homr_path}`")
     else:
         st.info(
-            f"HOMR chưa khả dụng trong môi trường này (đang tìm `{homr_executable}`). "
-            "Nút chạy đã được khóa. Bạn vẫn có thể nạp OMR JSON ở phía trên; "
-            "việc xuất PDF trình chiếu không phụ thuộc HOMR."
+            "Không tìm thấy HOMR hoặc uv launcher trong môi trường này. Nút chạy đã bị khóa. "
+            "Bạn vẫn có thể nạp OMR JSON tương thích ở trên; PDF trình chiếu không phụ thuộc HOMR. "
+            "Có thể cấu hình SCOREFLOW_HOMR_EXECUTABLE nếu dùng launcher riêng."
         )
+    homr_button_label = (
+        "Chạy HOMR OMR · CPU cô lập"
+        if homr_engine.uses_uv or homr_engine.uses_uvx
+        else "Chạy HOMR OMR"
+    )
     if st.button(
-        "Chạy HOMR OMR (môi trường độc lập)",
+        homr_button_label,
         key="run_homr_backend",
         disabled=not homr_available,
-        help=None if homr_available else "Cấu hình SCOREFLOW_HOMR_EXECUTABLE trỏ đến HOMR CLI trong môi trường Python độc lập.",
+        help=(
+            "HOMR CPU chạy qua uv trong môi trường riêng; lần đầu có thể tải package/model."
+            if homr_engine.uses_uv or homr_engine.uses_uvx
+            else None if homr_available
+            else "Cài uv trong runtime hoặc cấu hình SCOREFLOW_HOMR_EXECUTABLE."
+        ),
     ):
         try:
-            with st.spinner("HOMR đang nhận diện từng trang; có thể mất vài phút..."):
+            spinner_text = (
+                "Đang chuẩn bị HOMR CPU cô lập và nhận diện từng trang; lần đầu có thể tải model..."
+                if homr_engine.uses_uv or homr_engine.uses_uvx
+                else "HOMR đang nhận diện từng trang; có thể mất vài phút..."
+            )
+            with st.spinner(spinner_text):
                 homr_artifact = MusicRecognitionAgent(homr_engine).recognize(analysis)
             st.session_state["music_recognition_artifact"] = homr_artifact
+            invalidate_omr_generated_score()
             st.success(
                 f"HOMR hoàn tất: {len(homr_artifact.candidates)} ứng viên nốt/rest. "
                 "Tất cả vẫn ở REVIEW."
@@ -388,6 +459,21 @@ if analysis is not None:
             "measure_candidate_count": music_summary["measure_candidate_count"],
             "warnings": music_summary["warnings"],
         })
+        st.markdown("**Bằng chứng vị trí OMR trên bản nhạc nguồn**")
+        st.caption(
+            "Mỗi khung mang event ID và trạng thái để bạn đối chiếu với bản nguồn. "
+            "Vị trí HOMR có thể chỉ là điểm chú ý xấp xỉ; hãy kiểm tra hình nốt thực tế."
+        )
+        for source_page in analysis.pages:
+            try:
+                music_overlay = render_music_overlay(source_page, music_artifact)
+                show_image_preview(
+                    music_overlay,
+                    f"Trang {source_page.source_page_number} — event ID và trạng thái OMR",
+                )
+            except ValueError as exc:
+                st.warning(f"Không thể dựng overlay OMR cho trang {source_page.source_page_number}: {exc}")
+
         if music_artifact.measure_candidates:
             st.markdown("**Cấu trúc measure / clef / key / meter — tất cả đang REVIEW**")
             st.dataframe(
@@ -418,8 +504,9 @@ if analysis is not None:
             )
         st.markdown("**Kiểm duyệt và hiệu chỉnh OMR**")
         st.caption(
-            "Pitch nhập dạng C4, F#4 hoặc Bb3; duration là số quarter-note units dạng phân số "
-            "(ví dụ 1/2, 1, 3/2). Chỉ CONFIRMED khi đã đối chiếu ảnh nguồn và nhập đủ pitch/duration."
+            "Pitch nhập dạng C4, F#4, Bb3, C##4 hoặc Bbb3; onset và duration là phân số quarter-note units; khuông và voice có thể hiệu chỉnh. "
+            "(ví dụ 1/2, 1, 3/2). Chỉ CONFIRMED khi đã đối chiếu ảnh nguồn và nhập đủ pitch/duration. "
+            "Pitch vi cung hoặc giá trị ngoài profile sẽ bị giữ nguyên dạng cảnh báo và không được tự đổi sang nốt tự nhiên."
         )
         music_reviewer = st.text_input(
             "Mã người kiểm duyệt OMR",
@@ -430,7 +517,14 @@ if analysis is not None:
         for item in music_artifact.candidates:
             pitch_value = ""
             if item.pitch is not None:
-                accidental = "#" if item.pitch.alter == 1 else "b" if item.pitch.alter == -1 else ""
+                accidental = (
+                    "##" if item.pitch.alter == 2 else
+                    "bb" if item.pitch.alter == -2 else
+                    "#" if item.pitch.alter == 1 else
+                    "b" if item.pitch.alter == -1 else
+                    "" if item.pitch.alter == 0 else
+                    f"[alter={item.pitch.alter}]"
+                )
                 pitch_value = f"{item.pitch.step}{accidental}{item.pitch.octave}"
             duration_value = (
                 "" if item.duration is None else
@@ -441,11 +535,24 @@ if analysis is not None:
                 "pitch": pitch_value,
                 "duration": duration_value,
                 "is_rest": item.is_rest,
+                "chord_tone": item.chord_tone,
                 "decision": item.status.value,
                 "confidence": item.confidence,
                 "page": item.evidence.page_index + 1,
                 "staff": item.staff_index,
+                "voice": item.voice,
                 "measure": item.measure_number or "",
+                "onset": f"{item.onset.numerator}/{item.onset.denominator}",
+                "notated_type": item.notated_type or "",
+                "dots": item.dots,
+                "accidental": "" if item.accidental is None else item.accidental.value,
+                "tie_start": item.tie_start,
+                "tie_stop": item.tie_stop,
+                "beams": json.dumps(
+                    [{"group_id": group_id, "level": level, "state": state}
+                     for group_id, level, state in item.beams],
+                    ensure_ascii=False,
+                ),
                 "bbox": (
                     f"x={item.evidence.bbox.x:.4f}, y={item.evidence.bbox.y:.4f}, "
                     f"w={item.evidence.bbox.width:.4f}, h={item.evidence.bbox.height:.4f}"
@@ -466,17 +573,34 @@ if analysis is not None:
                 "pitch": st.column_config.TextColumn("Pitch"),
                 "duration": st.column_config.TextColumn("Duration"),
                 "is_rest": st.column_config.CheckboxColumn("Rest"),
+                "chord_tone": st.column_config.CheckboxColumn("Nốt hợp âm"),
                 "decision": st.column_config.SelectboxColumn(
                     "Quyết định", options=["REVIEW", "CONFIRMED", "REJECTED"], required=True
                 ),
                 "confidence": st.column_config.NumberColumn("OMR confidence", disabled=True, format="%.3f"),
                 "page": st.column_config.NumberColumn("Trang", disabled=True),
-                "staff": st.column_config.NumberColumn("Khuông", disabled=True),
-                "measure": st.column_config.TextColumn("Measure", disabled=True),
+                "staff": st.column_config.NumberColumn("Khuông", min_value=1, step=1, required=True),
+                "voice": st.column_config.TextColumn("Voice", required=True),
+                "measure": st.column_config.TextColumn("Ô nhịp · cần xác nhận", required=True),
+                "onset": st.column_config.TextColumn("Onset · quarter units", required=True),
+                "notated_type": st.column_config.SelectboxColumn(
+                    "Loại nốt", options=["", "maxima", "long", "breve", "whole", "half",
+                                          "quarter", "eighth", "16th", "32nd", "64th",
+                                          "128th", "256th", "512th", "1024th"],
+                    required=False,
+                ),
+                "dots": st.column_config.NumberColumn("Chấm", min_value=0, max_value=4, step=1),
+                "accidental": st.column_config.SelectboxColumn(
+                    "Dấu hóa", options=["", "flat", "natural", "sharp", "double-flat", "double-sharp"],
+                    required=False,
+                ),
+                "tie_start": st.column_config.CheckboxColumn("Tie bắt đầu"),
+                "tie_stop": st.column_config.CheckboxColumn("Tie kết thúc"),
+                "beams": st.column_config.TextColumn("Beam evidence", disabled=True),
                 "bbox": st.column_config.TextColumn("Bằng chứng bbox", disabled=True),
                 "review_note": st.column_config.TextColumn("Ghi chú"),
             },
-            disabled=["event_id", "confidence", "page", "staff", "measure", "bbox"],
+            disabled=["event_id", "confidence", "page", "beams", "bbox"],
         )
         if st.button("Lưu kiểm duyệt OMR", key="save_music_review"):
             try:
@@ -489,30 +613,59 @@ if analysis is not None:
                     pitch_text = str(row.get("pitch", "")).strip()
                     duration_text = str(row.get("duration", "")).strip()
                     is_rest = bool(row.get("is_rest", False))
+                    chord_tone = bool(row.get("chord_tone", False))
+                    measure_number = str(row.get("measure", "")).strip() or None
+                    staff_index = int(row.get("staff", original.staff_index))
+                    voice = str(row.get("voice", original.voice)).strip()
+                    onset_text = str(row.get("onset", "")).strip()
+                    try:
+                        onset_value = Fraction(onset_text)
+                    except (ValueError, ZeroDivisionError) as exc:
+                        raise ValueError(f"{event_id}: onset phải là phân số không âm hợp lệ.") from exc
+                    if onset_value < 0:
+                        raise ValueError(f"{event_id}: onset không được âm.")
+                    if not voice:
+                        raise ValueError(f"{event_id}: voice không được để trống.")
                     note = str(row.get("review_note", "")).strip() or None
                     pitch = None
                     duration = None
+                    accidental_map = {
+                        "": None,
+                        "flat": Accidental.FLAT,
+                        "natural": Accidental.NATURAL,
+                        "sharp": Accidental.SHARP,
+                        "double-flat": Accidental.DOUBLE_FLAT,
+                        "double-sharp": Accidental.DOUBLE_SHARP,
+                    }
+                    accidental_value = str(row.get("accidental", "")).strip()
+                    if accidental_value not in accidental_map:
+                        raise ValueError(f"{event_id}: dấu hóa không được hỗ trợ.")
+                    reviewed_accidental = accidental_map[accidental_value]
+                    notated_type = str(row.get("notated_type", "")).strip()
+                    dots = int(row.get("dots", 0) or 0)
+                    tie_start = bool(row.get("tie_start", False))
+                    tie_stop = bool(row.get("tie_stop", False))
                     if status is RecognitionStatus.CONFIRMED:
                         if not is_rest:
-                            match = re.fullmatch(r"([A-G])([#b]?)([0-9]+)", pitch_text)
+                            match = re.fullmatch(r"([A-G])([#b]{0,2})([0-9]+)", pitch_text)
                             if not match:
-                                raise ValueError(f"{event_id}: pitch phải có dạng C4, F#4 hoặc Bb3.")
+                                raise ValueError(
+                                    f"{event_id}: pitch phải có dạng C4, F#4, Bb3, C##4 hoặc Bbb3."
+                                )
                             step, accidental_text, octave_text = match.groups()
-                            alter = Fraction(1 if accidental_text == "#" else -1 if accidental_text == "b" else 0)
-                            pitch = Pitch(step, int(octave_text), alter)
+                            alter_map = {"": 0, "#": 1, "b": -1, "##": 2, "bb": -2}
+                            pitch = Pitch(step, int(octave_text), Fraction(alter_map[accidental_text]))
                         try:
                             duration = Duration(Fraction(duration_text))
                         except (ValueError, ZeroDivisionError) as exc:
                             raise ValueError(f"{event_id}: duration phải là phân số dương hợp lệ.") from exc
                     else:
                         if pitch_text:
-                            match = re.fullmatch(r"([A-G])([#b]?)([0-9]+)", pitch_text)
+                            match = re.fullmatch(r"([A-G])([#b]{0,2})([0-9]+)", pitch_text)
                             if match:
                                 step, accidental_text, octave_text = match.groups()
-                                pitch = Pitch(
-                                    step, int(octave_text),
-                                    Fraction(1 if accidental_text == "#" else -1 if accidental_text == "b" else 0),
-                                )
+                                alter_map = {"": 0, "#": 1, "b": -1, "##": 2, "bb": -2}
+                                pitch = Pitch(step, int(octave_text), Fraction(alter_map[accidental_text]))
                         if duration_text:
                             try:
                                 duration = Duration(Fraction(duration_text))
@@ -524,6 +677,16 @@ if analysis is not None:
                         or pitch != original.pitch
                         or duration != original.duration
                         or note != original.review_note
+                        or measure_number != original.measure_number
+                        or chord_tone != original.chord_tone
+                        or reviewed_accidental != original.accidental
+                        or notated_type != (original.notated_type or "")
+                        or dots != original.dots
+                        or tie_start != original.tie_start
+                        or tie_stop != original.tie_stop
+                        or onset_value != original.onset
+                        or staff_index != original.staff_index
+                        or voice != original.voice
                     )
                     if changed:
                         decisions.append(MusicReviewDecision(
@@ -534,12 +697,24 @@ if analysis is not None:
                             pitch=pitch,
                             duration=duration,
                             is_rest=is_rest,
+                            measure_number=measure_number,
+                            chord_tone=chord_tone,
+                            accidental=reviewed_accidental,
+                            clear_accidental=not bool(accidental_value),
+                            notated_type=notated_type,
+                            dots=dots,
+                            tie_start=tie_start,
+                            tie_stop=tie_stop,
+                            onset=onset_value,
+                            staff_index=staff_index,
+                            voice=voice,
                         ))
                 if not decisions:
                     st.warning("Chưa có ứng viên OMR nào thay đổi.")
                 else:
                     reviewed = apply_music_reviews(music_artifact, decisions)
                     st.session_state["music_recognition_artifact"] = reviewed
+                    invalidate_omr_generated_score()
                     st.success(f"Đã lưu {len(decisions)} quyết định OMR.")
                     st.rerun()
             except (ValueError, KeyError) as exc:
@@ -552,24 +727,293 @@ if analysis is not None:
             mime="application/json",
         )
 
+        st.subheader("Tạo MusicXML từ OMR đã kiểm duyệt")
+        st.caption(
+            "Luồng này chuyển các event CONFIRMED sang canonical score. "
+            "Mỗi event phải có ô nhịp, cao độ/trường độ chính xác và khóa nhạc của từng khuông. "
+            "Lời ca/hợp âm được gắn thủ công theo event ID; hệ thống không tự đoán vị trí."
+        )
+        confirmed_text_artifact = st.session_state.get("text_recognition_artifact")
+        default_lyric_rows = []
+        default_chord_rows = []
+        if confirmed_text_artifact is not None:
+            for span in confirmed_text_artifact.spans:
+                if span.status is not RecognitionStatus.CONFIRMED:
+                    continue
+                if span.role is TextRole.LYRIC:
+                    for token in span.text.split():
+                        default_lyric_rows.append({
+                            "syllable": token,
+                            "verse": span.verse_number or 1,
+                            "event_ids": "",
+                            "syllabic": span.syllabic or "single",
+                            "source_span": span.span_id,
+                        })
+                elif span.role is TextRole.CHORD:
+                    default_chord_rows.append({
+                        "chord": span.text,
+                        "event_id": "",
+                        "source_span": span.span_id,
+                    })
+
+        if not default_lyric_rows:
+            default_lyric_rows = [{
+                "syllable": "", "verse": 1, "event_ids": "",
+                "syllabic": "single", "source_span": "",
+            }]
+        if not default_chord_rows:
+            default_chord_rows = [{
+                "chord": "", "event_id": "", "source_span": "",
+            }]
+
+        with st.expander("1. Gắn lời ca vào nốt nhạc", expanded=True):
+            st.caption(
+                "OCR đã CONFIRMED được tách thành các âm tiết gợi ý theo khoảng trắng. "
+                "Bạn phải kiểm tra từng dòng và nhập event ID; nhiều ID phân cách bằng dấu phẩy "
+                "được dùng khi một âm tiết ngân qua nhiều nốt."
+            )
+            lyric_editor = st.data_editor(
+                default_lyric_rows,
+                key=f"omr_lyric_anchor_editor_{music_key}",
+                use_container_width=True,
+                hide_index=True,
+                num_rows="dynamic",
+                column_config={
+                    "syllable": st.column_config.TextColumn("Âm tiết lời ca", required=True),
+                    "verse": st.column_config.NumberColumn("Phiên khúc", min_value=1, step=1, required=True),
+                    "event_ids": st.column_config.TextColumn("Event ID(s) · ngăn cách bằng dấu phẩy"),
+                    "syllabic": st.column_config.SelectboxColumn(
+                        "Kiểu âm tiết", options=["single", "begin", "middle", "end"], required=True
+                    ),
+                    "source_span": st.column_config.TextColumn("OCR span", disabled=True),
+                },
+            )
+
+        with st.expander("2. Gắn hợp âm vào nốt nhạc", expanded=False):
+            st.caption("Mỗi hợp âm cần một event ID làm điểm neo. Hợp âm chưa được gắn sẽ không được xuất.")
+            chord_editor = st.data_editor(
+                default_chord_rows,
+                key=f"omr_chord_anchor_editor_{music_key}",
+                use_container_width=True,
+                hide_index=True,
+                num_rows="dynamic",
+                column_config={
+                    "chord": st.column_config.TextColumn("Ký hiệu hợp âm", required=True),
+                    "event_id": st.column_config.TextColumn("Event ID neo"),
+                    "source_span": st.column_config.TextColumn("OCR span", disabled=True),
+                },
+            )
+
+        st.info(
+            "Profile tạo ra một part MusicXML, hỗ trợ nhiều khuông trong cùng part. "
+            "Nhịp và hóa biểu được áp dụng như mặc định toàn bản. Nếu bản nhạc đổi nhịp/hóa biểu giữa chừng "
+            "hoặc có nhiều part độc lập, hãy dùng luồng nạp MusicXML đã kiểm duyệt ở Bước 4."
+        )
+        st.markdown("**3. Xác nhận cấu trúc bản nhạc**")
+        score_title = st.text_input(
+            "Tên bản nhạc",
+            value=uploaded.name.rsplit(".", 1)[0],
+            key=f"omr_score_title_{music_key}",
+        )
+        score_composer = st.text_input(
+            "Nhạc sĩ / tác giả (nếu có)",
+            key=f"omr_score_composer_{music_key}",
+        )
+        score_part_name = st.text_input(
+            "Tên bè / part",
+            key=f"omr_score_part_{music_key}",
+            placeholder="Ví dụ: Soprano, Melody, Voice",
+        )
+
+        used_staff_numbers = sorted({
+            item.staff_index for item in music_artifact.candidates
+            if item.status is RecognitionStatus.CONFIRMED
+        })
+        clef_labels = {
+            "— Chưa xác định —": None,
+            "G2 · Khóa Sol": Clef(ClefSign.G, 2),
+            "F4 · Khóa Fa": Clef(ClefSign.F, 4),
+            "C3 · Khóa Đô dòng 3": Clef(ClefSign.C, 3),
+            "C4 · Khóa Đô dòng 4": Clef(ClefSign.C, 4),
+        }
+        clefs_for_export = {}
+        if used_staff_numbers:
+            clef_columns = st.columns(min(3, len(used_staff_numbers)))
+            for staff_position, staff_number in enumerate(used_staff_numbers):
+                with clef_columns[staff_position % len(clef_columns)]:
+                    selected_clef = st.selectbox(
+                        f"Khóa nhạc · khuông {staff_number}",
+                        list(clef_labels.keys()),
+                        key=f"omr_clef_{music_key}_{staff_number}",
+                    )
+                    if clef_labels[selected_clef] is not None:
+                        clefs_for_export[staff_number] = clef_labels[selected_clef]
+
+        time_options = [
+            "— Chưa xác định —", "Không ghi nhịp", "2/4", "3/4", "4/4",
+            "2/2", "3/8", "6/8", "9/8", "12/8",
+        ]
+        selected_time = st.selectbox(
+            "Nhịp (áp dụng toàn bản; chọn 'Không ghi nhịp' nếu nguồn không có)",
+            time_options,
+            key=f"omr_time_{music_key}",
+        )
+        time_value = (
+            None if selected_time in {"— Chưa xác định —", "Không ghi nhịp"}
+            else TimeSignature(*[int(value) for value in selected_time.split("/")], symbol=selected_time)
+        )
+        key_options = [
+            "— Chưa xác định —", "Không ghi hóa biểu", "0 · Không thăng/giáng",
+            "1 thăng", "2 thăng", "3 thăng", "4 thăng", "5 thăng", "6 thăng", "7 thăng",
+            "1 giáng", "2 giáng", "3 giáng", "4 giáng", "5 giáng", "6 giáng", "7 giáng",
+        ]
+        selected_key = st.selectbox(
+            "Hóa biểu (áp dụng toàn bản; chọn 'Không ghi hóa biểu' nếu nguồn không có)",
+            key_options,
+            key=f"omr_key_{music_key}",
+        )
+        if selected_key in {"— Chưa xác định —", "Không ghi hóa biểu"}:
+            key_value = None
+        elif selected_key == "0 · Không thăng/giáng":
+            key_value = KeySignature(0, "major")
+        else:
+            key_count = int(selected_key.split()[0])
+            key_value = KeySignature(key_count if "thăng" in selected_key else -key_count, "major")
+
+        selected_key_mode = st.selectbox(
+            "Kiểu hóa biểu",
+            ["major", "minor"],
+            key=f"omr_key_mode_{music_key}",
+            help="Đây là mode của hóa biểu trong MusicXML, không tự suy ra từ giai điệu.",
+        )
+        if key_value is not None:
+            key_value = KeySignature(key_value.fifths, selected_key_mode)
+
+        time_reviewed = selected_time != "— Chưa xác định —"
+        key_reviewed = selected_key != "— Chưa xác định —"
+        lyrics_reviewed = st.checkbox(
+            "Đã đối chiếu tất cả lời ca: mọi âm tiết được gắn event ID hoặc nguồn thực sự không có lời.",
+            key=f"omr_lyrics_reviewed_{music_key}",
+        )
+        chords_reviewed = st.checkbox(
+            "Đã đối chiếu tất cả hợp âm: mọi hợp âm được gắn event ID hoặc nguồn thực sự không có hợp âm.",
+            key=f"omr_chords_reviewed_{music_key}",
+        )
+
+        if st.button(
+            "Tạo MusicXML 4.0 từ OMR đã kiểm duyệt",
+            type="primary",
+            key=f"build_musicxml_from_omr_{music_key}",
+        ):
+            try:
+                lyric_anchors = []
+                for row in lyric_editor.to_dict(orient="records"):
+                    text_value = str(row.get("syllable", "")).strip()
+                    event_values = str(row.get("event_ids", "")).strip()
+                    if not text_value and not event_values:
+                        continue
+                    if not text_value or not event_values:
+                        raise ValueError("Mỗi âm tiết lời ca cần có nội dung và event ID.")
+                    event_ids = tuple(value.strip() for value in event_values.split(",") if value.strip())
+                    lyric_anchors.append(LyricAnchor(
+                        text=text_value,
+                        verse_number=int(row.get("verse", 1)),
+                        event_ids=event_ids,
+                        syllabic=str(row.get("syllabic", "single")),
+                    ))
+
+                chord_anchors = []
+                for row in chord_editor.to_dict(orient="records"):
+                    chord_text = str(row.get("chord", "")).strip()
+                    event_id = str(row.get("event_id", "")).strip()
+                    if not chord_text and not event_id:
+                        continue
+                    if not chord_text or not event_id:
+                        raise ValueError("Mỗi hợp âm cần ký hiệu và một event ID neo.")
+                    if "," in event_id:
+                        raise ValueError("Mỗi hợp âm chỉ được neo vào một event ID.")
+                    chord_anchors.append(ChordAnchor(chord_text, event_id))
+
+                with st.spinner("Đang kiểm tra event đã xác nhận, anchor lời/hợp âm và tạo MusicXML..."):
+                    bridged_score = build_score_from_reviewed_music(
+                        music_artifact,
+                        title=score_title,
+                        composer=score_composer,
+                        part_name=score_part_name,
+                        clefs=clefs_for_export,
+                        time_signature=time_value,
+                        key_signature=key_value,
+                        time_signature_reviewed=time_reviewed,
+                        key_signature_reviewed=key_reviewed,
+                        lyric_anchors=tuple(lyric_anchors),
+                        chord_anchors=tuple(chord_anchors),
+                        lyrics_reviewed=lyrics_reviewed,
+                        chords_reviewed=chords_reviewed,
+                        source_name=uploaded.name,
+                        reviewer_id=music_reviewer,
+                    )
+                    bridged_musicxml = export_musicxml(bridged_score)
+                    # Re-import once to verify that the generated interchange is readable.
+                    verified_score = import_musicxml(bridged_musicxml)
+                    if len(verified_score.measures) != len(bridged_score.measures):
+                        raise MusicXMLCodecError("MusicXML round-trip changed the measure count.")
+                st.session_state["canonical_score"] = bridged_score
+                st.session_state["canonical_musicxml_bytes"] = bridged_musicxml
+                st.session_state["canonical_musicxml_sha256"] = sha256(bridged_musicxml).hexdigest()
+                st.session_state["canonical_musicxml_name"] = uploaded.name.rsplit(".", 1)[0] + "_ScoreFlow.musicxml"
+                st.session_state["canonical_musicxml_bridge_attestations"] = {
+                    "lyrics_reviewed": lyrics_reviewed,
+                    "chords_reviewed": chords_reviewed,
+                }
+                st.session_state.pop("canonical_score_render", None)
+                st.session_state.pop("canonical_musicxml_review_attested", None)
+                st.session_state.pop("canonical_musicxml_reviewer", None)
+                st.success("Đã tạo MusicXML 4.0 và kiểm tra khả năng đọc lại. Tiếp tục ở Bước 4 để Semantic QA và render vector PDF.")
+                st.rerun()
+            except (MusicXMLBridgeError, MusicXMLCodecError, ValueError, TypeError, ZeroDivisionError) as exc:
+                st.error(f"Chưa thể tạo MusicXML an toàn: {exc}")
+
     st.subheader("Bước 3 · Tải PDF trình chiếu 16:9")
-    st.caption("Đầu ra này được tạo trực tiếp từ trang nguồn; không cần OCR, OMR hoặc MusicXML.")
-    st.info(
-        "Kết quả này giữ nguyên hình ảnh từng trang và căn vào khung 16:9. "
-        "Bạn có thể tải file ngay cả khi chưa chạy OCR/OMR. "
-        "Đây không phải bản tái khắc vector."
+    st.caption("Xuất trực tiếp từ ảnh nguồn; không cần OCR, OMR hoặc MusicXML.")
+    presentation_mode = st.radio(
+        "Cách bố trí slide",
+        [
+            "Giữ nguyên trang nguồn · 1 slide/trang",
+            "Tách theo hệ thống khuông · 1 hệ thống/slide",
+        ],
+        horizontal=False,
+        key="presentation_export_mode",
     )
+    if presentation_mode.startswith("Tách theo"):
+        st.info(
+            "ScoreFlow dùng vị trí hình học của các nhóm khuông để tách trang. "
+            "Không di chuyển, thêm, xóa hay nhận dạng lại nốt nhạc. "
+            "Nếu bản nhiều bè bị tách sai cụm, hãy quay lại chế độ giữ nguyên trang."
+        )
+    else:
+        st.info(
+            "Giữ nguyên toàn bộ hình ảnh từng trang và căn vào khung 16:9. "
+            "Đây là bản trình chiếu bảo toàn ảnh, không phải bản tái khắc vector."
+        )
     try:
-        presentation_pdf = export_source_preserving_pdf(analysis)
+        if presentation_mode.startswith("Tách theo"):
+            presentation_pdf = export_staff_systems_presentation_pdf(analysis)
+            suffix = "_ScoreFlow_16x9_Systems.pdf"
+        else:
+            presentation_pdf = export_source_preserving_pdf(analysis)
+            suffix = "_ScoreFlow_16x9.pdf"
+        output_page_count = count_pdf_pages(presentation_pdf)
     except PresentationExportError as exc:
         st.error(f"Không thể xuất PDF: {exc}")
     else:
-        output_name = uploaded.name.rsplit(".", 1)[0] + "_ScoreFlow_16x9.pdf"
-        st.success(f"Đã tạo PDF trình chiếu: {len(analysis.pages)} trang · tỷ lệ 16:9.")
-        st.caption("Xem trước trang đầu của file PDF kết quả:")
+        output_name = uploaded.name.rsplit(".", 1)[0] + suffix
+        st.success(
+            f"Đã tạo PDF trình chiếu: {output_page_count} slide · tỷ lệ 16:9."
+        )
+        st.caption("Xem trước slide đầu của file PDF kết quả:")
         try:
             preview_png = render_pdf_preview(presentation_pdf)
-            show_image_preview(preview_png, "PDF đầu ra · trang 1 · 16:9")
+            show_image_preview(preview_png, "PDF đầu ra · slide 1 · 16:9")
         except PresentationExportError as exc:
             st.warning(f"PDF đã được tạo nhưng không thể dựng ảnh xem trước: {exc}")
         # Preview failure must never hide a valid, downloadable PDF.
@@ -590,15 +1034,16 @@ st.caption(
     "PDF xuất từ ảnh nguồn phía trên là luồng bảo toàn ảnh riêng, không phải bản tái khắc."
 )
 score_xml_upload = st.file_uploader(
-    "Tải MusicXML đã kiểm duyệt",
+    "Tải MusicXML đã kiểm duyệt (hoặc tạo từ OMR ở phần trên)",
     type=["musicxml", "xml"],
     accept_multiple_files=False,
     key="canonical_musicxml_upload",
     help=(
-        "Profile hiện hỗ trợ MusicXML 4.0 score-partwise, một part. "
-        "Dữ liệu ngoài profile sẽ bị từ chối để tránh mất ngữ nghĩa."
+        "Có thể nạp MusicXML từ bên ngoài hoặc sử dụng MusicXML được tạo từ OMR đã kiểm duyệt ở trên. "
+        "Profile hiện hỗ trợ MusicXML 4.0 score-partwise, một part."
     ),
 )
+score_xml_hash = st.session_state.get("canonical_musicxml_sha256")
 if score_xml_upload is not None:
     score_xml_bytes = score_xml_upload.getvalue()
     score_xml_hash = sha256(score_xml_bytes).hexdigest()
@@ -608,12 +1053,15 @@ if score_xml_upload is not None:
         st.session_state.pop("canonical_musicxml_review_attested", None)
         st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state["canonical_musicxml_sha256"] = score_xml_hash
+        st.session_state["canonical_musicxml_bytes"] = score_xml_bytes
+        st.session_state["canonical_musicxml_name"] = score_xml_upload.name
 
     if st.button("Đọc và kiểm tra MusicXML", key="load_canonical_musicxml"):
         try:
             with st.spinner("Đang nạp MusicXML vào canonical domain model..."):
                 score = import_musicxml(score_xml_bytes)
                 st.session_state["canonical_score"] = score
+                st.session_state["canonical_musicxml_bytes"] = score_xml_bytes
                 st.session_state.pop("canonical_score_render", None)
         except UnsupportedMusicXMLFeature as exc:
             st.session_state.pop("canonical_score", None)
@@ -624,6 +1072,16 @@ if score_xml_upload is not None:
         except (ValueError, TypeError, OSError) as exc:
             st.session_state.pop("canonical_score", None)
             st.error(f"Không thể nạp MusicXML: {exc}")
+
+canonical_musicxml_bytes = st.session_state.get("canonical_musicxml_bytes")
+if canonical_musicxml_bytes:
+    st.download_button(
+        "Tải MusicXML 4.0 đã tạo / đã nạp",
+        data=canonical_musicxml_bytes,
+        file_name=st.session_state.get("canonical_musicxml_name", "ScoreFlow.musicxml"),
+        mime="application/vnd.recordare.musicxml+xml",
+        key="download_canonical_musicxml",
+    )
 
 canonical_score = st.session_state.get("canonical_score")
 if canonical_score is not None:
@@ -689,7 +1147,7 @@ if canonical_score is not None:
                 rendered_artifact.report["human_review_attestation"] = {
                     "confirmed": True,
                     "reviewer_id": reviewer_id.strip(),
-                    "musicxml_sha256": score_xml_hash,
+                    "musicxml_sha256": score_xml_hash or st.session_state.get("canonical_musicxml_sha256", ""),
                 }
                 rendered_artifact.report["release_ready"] = (
                     rendered_artifact.report["status"] == "PASS"
@@ -725,7 +1183,11 @@ if canonical_score is not None:
             "Trang đầu — Python-native vector engraving",
         )
         st.json(report)
-        base_name = score_xml_upload.name.rsplit(".", 1)[0] if score_xml_upload else "scoreflow"
+        source_musicxml_name = (
+            score_xml_upload.name if score_xml_upload
+            else st.session_state.get("canonical_musicxml_name", "scoreflow.musicxml")
+        )
+        base_name = source_musicxml_name.rsplit(".", 1)[0]
         st.download_button(
             pdf_label,
             data=rendered.pdf_bytes,
