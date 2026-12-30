@@ -1479,26 +1479,44 @@ process_score = st.session_state.get("canonical_score")
 process_render = st.session_state.get("canonical_score_render")
 process_source_map = st.session_state.get("source_layout_map_report")
 process_statuses = {
-    "source_metadata": "REVIEW" if process_text and any(
-        span.role in {TextRole.TITLE, TextRole.COMPOSER} for span in process_text.spans
-    ) else "NOT_CONNECTED",
-    "source_preprocess": "PASS" if analysis is not None else "PENDING",
+    "source_metadata": (
+        "PASS" if process_text and any(
+            span.role in {TextRole.TITLE, TextRole.COMPOSER}
+            and span.status is RecognitionStatus.CONFIRMED for span in process_text.spans
+        ) else
+        "REVIEW" if process_text and any(
+            span.role in {TextRole.TITLE, TextRole.COMPOSER} for span in process_text.spans
+        ) else "NOT_CONNECTED"
+    ),
+    "source_preprocess": (
+        "PENDING" if analysis is None else
+        "PASS" if analysis.staff_detection_status == "PASS" else "REVIEW"
+    ),
     "knowledge_research": "NOT_CONNECTED",
     "omr": (
         "PENDING" if process_music is None else
-        "PASS" if all(item.status is not RecognitionStatus.REVIEW for item in process_music.candidates)
-        else "REVIEW"
+        "PASS" if process_music.candidates and all(
+            item.status is not RecognitionStatus.REVIEW for item in process_music.candidates
+        ) else "REVIEW"
     ),
     "lyrics_ocr": (
         "PENDING" if process_text is None else
-        "PASS" if all(span.status is not RecognitionStatus.REVIEW for span in process_text.spans)
-        else "REVIEW"
+        "PASS" if process_text.spans and all(
+            span.status is not RecognitionStatus.REVIEW for span in process_text.spans
+        ) else "REVIEW"
     ),
     "omr_rest_reconciliation": "NOT_CONNECTED",
     "section_lyric_normalization": "NOT_CONNECTED",
     "source_metadata_apply": "NOT_CONNECTED",
     "chord_ocr": (
         "PENDING" if process_text is None else
+        "PASS" if any(
+            span.role is TextRole.CHORD and span.status is RecognitionStatus.CONFIRMED
+            for span in process_text.spans
+        ) and all(
+            span.status is not RecognitionStatus.REVIEW
+            for span in process_text.spans if span.role is TextRole.CHORD
+        ) else
         "REVIEW" if any(span.role is TextRole.CHORD for span in process_text.spans)
         else "NOT_CONNECTED"
     ),
@@ -1525,7 +1543,7 @@ process_statuses = {
         "PENDING" if process_render is None else
         process_render.report.get("pdf_visual_qa", {}).get("status", "REVIEW")
     ),
-    "independent_validator": "REVIEW",
+    "independent_validator": "NOT_CONNECTED",
     "knowledge_curator": "NOT_CONNECTED",
 }
 with st.expander("Process Log · Multi-Agent DAG (18 công đoạn)", expanded=False):
