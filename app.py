@@ -1495,6 +1495,7 @@ process_statuses = {
         else "NOT_CONNECTED"
     ),
     "typography_resolution": "NOT_CONNECTED",
+    "reconciliation": "NOT_CONNECTED",
     "layout": (
         "REVIEW" if process_score is None and st.session_state.get("unsupported_musicxml_bytes") else
         "PENDING" if process_score is None else
@@ -1665,8 +1666,9 @@ if package_artifacts:
 else:
     st.info("Chưa có đầu ra để đóng gói. Hãy phân tích nguồn hoặc nạp MusicXML trước.")
 
-with st.expander("Process Log · Multi-Agent DAG (18 công đoạn)", expanded=False):
+with st.expander("Process Log · Multi-Agent DAG (19 công đoạn)", expanded=False):
     st.caption(
+        "Text/Lyric, Chord và OMR chạy độc lập; reconciliation hiện chưa được nối thành worker tự động. "
         "Trạng thái dựa trên artifact thật trong phiên. NOT_CONNECTED nghĩa là worker "
         "chuyên biệt chưa được nối; không được coi là PASS."
     )
