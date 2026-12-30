@@ -255,8 +255,13 @@ class MusicXMLCodecTests(unittest.TestCase):
           <part-list><score-part id="P1"><part-name>A</part-name></score-part></part-list>
           <part id="P1"><measure number="1">"""
         suffix = """</measure></part></score-partwise>"""
+        mapped = import_musicxml(prefix + "<print new-system=\"yes\"/>" + suffix)
+        self.assertEqual(len(mapped.systems), 1)
+        self.assertEqual(mapped.systems[0].measure_ids, ("m1",))
         with self.assertRaises(UnsupportedMusicXMLFeature):
-            import_musicxml(prefix + "<print new-system=\"yes\"/>" + suffix)
+            import_musicxml(
+                prefix + "<print new-system=\"yes\"><system-layout/></print>" + suffix
+            )
         with self.assertRaises(UnsupportedMusicXMLFeature):
             import_musicxml(prefix + "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><stem>up</stem></note>" + suffix)
         with self.assertRaises(UnsupportedMusicXMLFeature):
