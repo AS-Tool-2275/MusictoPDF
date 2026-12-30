@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from hashlib import sha256
 import unittest
 
 from streamlit.testing.v1 import AppTest
+
+from scoreflow.domain.musicxml import import_musicxml
 
 
 MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -48,6 +51,43 @@ MUSICXML = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class StreamlitPhase5WorkflowTests(unittest.TestCase):
+    def test_existing_session_musicxml_is_reused_without_upload(self):
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        at = AppTest.from_file(str(app_path), default_timeout=60).run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+
+        # Simulate the result already stored by the reviewed OMR bridge in this session.
+        score = import_musicxml(MUSICXML)
+        at.session_state["canonical_score"] = score
+        at.session_state["canonical_musicxml_bytes"] = MUSICXML
+        at.session_state["canonical_musicxml_sha256"] = sha256(MUSICXML).hexdigest()
+        at.session_state["canonical_musicxml_name"] = "omr_bridge_score.musicxml"
+        at.session_state["canonical_musicxml_source"] = "omr_bridge"
+        at.session_state["canonical_musicxml_bridge_attestations"] = {
+            "lyrics_reviewed": True,
+            "chords_reviewed": True,
+        }
+        at.run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+        self.assertIn("canonical_score", at.session_state)
+        self.assertEqual(at.session_state["canonical_score"].title, "Phase 5 Streamlit smoke test")
+        self.assertTrue(any(
+            "Đã có MusicXML 4.0 tạo từ OMR" in item.value
+            for item in at.success
+        ))
+
+        # No uploaded file is needed to reach the existing human review gate.
+        self.assertIsNone(at.file_uploader(key="canonical_musicxml_upload").value)
+        self.assertTrue(at.button(key="render_canonical_score").disabled)
+
+        at.text_input(key="canonical_musicxml_reviewer").set_value("reviewer-session")
+        at.checkbox(key="canonical_musicxml_review_attested").set_value(True)
+        at.run()
+        at.button(key="render_canonical_score").click().run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+        self.assertIn("canonical_score_render", at.session_state)
+        self.assertTrue(at.session_state["canonical_score_render"].report["release_ready"])
+
     def test_musicxml_upload_review_gate_and_vector_pdf_download_flow(self):
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         at = AppTest.from_file(str(app_path), default_timeout=60).run()
