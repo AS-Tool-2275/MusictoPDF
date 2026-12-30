@@ -24,7 +24,7 @@ class LayoutControllerTests(unittest.TestCase):
             title="test",
             measures=(Measure("m1", "1", (NoteEvent("e1", Duration(1), Pitch("C", 4)),)),),
             systems=(StaffSystem("s1", ("m1",), 1, 0),),
-            clefs={},
+            clefs={1: Clef(ClefSign.G, 2)},
         )
         result = build_layout_plan(score)
         self.assertEqual(result.status, "PASS")
