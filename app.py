@@ -552,7 +552,7 @@ if analysis is not None:
             mime="application/json",
         )
 
-    st.subheader("Bước 4 · Tải PDF trình chiếu 16:9")
+    st.subheader("Bước 3 · Tải PDF trình chiếu 16:9")
     st.caption("Đầu ra này được tạo trực tiếp từ trang nguồn; không cần OCR, OMR hoặc MusicXML.")
     st.info(
         "Kết quả này giữ nguyên hình ảnh từng trang và căn vào khung 16:9. "
@@ -582,10 +582,11 @@ if analysis is not None:
         )
 
 st.divider()
-st.subheader("Bước 5 · Tái khắc PDF vector 16:9 — cần MusicXML đã kiểm duyệt")
+st.subheader("Bước 4 · Tái khắc PDF vector 16:9 — cần MusicXML đã kiểm duyệt")
 st.caption(
     "Nạp MusicXML 4.0 đã được kiểm duyệt để dàn trang và tái khắc thành PDF vector. "
     "Đầu ra giữ nguyên các event, pitch, duration, lyric và quan hệ notation trong canonical score. "
+    "OMR JSON là dữ liệu ứng viên, chưa phải MusicXML; cần chuyển đổi và kiểm duyệt riêng trước khi nạp. "
     "PDF xuất từ ảnh nguồn phía trên là luồng bảo toàn ảnh riêng, không phải bản tái khắc."
 )
 score_xml_upload = st.file_uploader(
