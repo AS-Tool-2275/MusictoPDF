@@ -27,6 +27,11 @@ from .evaluation import (
 from .preview import render_music_overlay, render_text_overlay
 from .review import TextReviewDecision, apply_text_reviews
 from .music_review import MusicReviewDecision, apply_music_reviews
+from .reconciliation import (
+    AnchorProposal,
+    AnchorProposalArtifact,
+    propose_anchor_reconciliation,
+)
 from .musicxml_bridge import (
     ChordAnchor, LyricAnchor, MusicXMLBridgeError, build_score_from_reviewed_music,
 )
@@ -43,6 +48,9 @@ from .music_agent import (
 )
 
 __all__ = [
+    "AnchorProposal",
+    "AnchorProposalArtifact",
+    "propose_anchor_reconciliation",
     "AgentRunResult",
     "AgentStatus",
     "MusicRecognitionArtifact",
