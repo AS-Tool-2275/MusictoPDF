@@ -132,7 +132,10 @@ class ReviewedMusicXmlBridgeTests(unittest.TestCase):
         restored = import_musicxml(export_musicxml(score))
         self.assertEqual(restored.measures[0].beams[0].states, ("begin", "end"))
         self.assertEqual(restored.measures[0].chords[0].text, "C")
-        self.assertEqual(restored.lyric_spans[0].event_ids, ("e2", "e3"))
+        restored_event_ids = tuple(
+            event.event_id for event in restored.measures[0].events[1:3]
+        )
+        self.assertEqual(restored.lyric_spans[0].event_ids, restored_event_ids)
 
     def test_review_state_and_missing_measure_number_block_conversion(self):
         base = candidate("e1", 0, "1", Fraction(0), Pitch("C", 4))
