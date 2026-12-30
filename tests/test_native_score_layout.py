@@ -6,7 +6,7 @@ from fractions import Fraction
 import unittest
 
 from scoreflow.domain.models import (
-    Clef, ClefSign, Duration, KeySignature, LyricSyllable, Measure, NoteEvent,
+    ChordSymbol, Clef, ClefSign, Duration, KeySignature, LyricSyllable, Measure, NoteEvent,
     Pitch, ScoreDocument, TimeSignature, VerseTextLine, StaffSystem,
 )
 from scoreflow.layout.score_layout import ScoreLayoutConfig, ScoreLayoutError, layout_score
