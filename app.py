@@ -37,7 +37,12 @@ from scoreflow.domain.musicxml import (
     import_musicxml,
 )
 from scoreflow.domain.validation import validate_score
-from scoreflow.presentation import PresentationExportError, export_source_preserving_pdf, render_pdf_preview
+from scoreflow.presentation import (
+    PresentationExportError,
+    export_source_preserving_pdf,
+    render_pdf_preview,
+    render_image_preview_html,
+)
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -55,6 +60,16 @@ st.caption("Quy trình được chia thành các bước rõ ràng. Bạn có th
 def get_text_agent(device: str) -> PaddleTextRecognitionAgent:
     config = TextRecognitionAgentConfig(ocr=PaddleTextOCRConfig(device=device))
     return PaddleTextRecognitionAgent(config=config)
+
+
+def show_image_preview(image_bytes: bytes, caption: str) -> bool:
+    """Render a responsive preview without depending on Streamlit's media URL."""
+    try:
+        st.html(render_image_preview_html(image_bytes, caption))
+        return True
+    except PresentationExportError as exc:
+        st.warning(f"Không thể hiển thị ảnh xem trước ({caption}): {exc}")
+        return False
 
 
 st.markdown(
@@ -120,7 +135,7 @@ if analysis is not None:
     for page in analysis.pages:
         with st.expander(f"Trang {page.source_page_number} — {len(page.staff_groups)} nhóm khuông",
                          expanded=(page.page_index == 0)):
-            st.image(page.png_bytes, caption=f"Raster trang {page.source_page_number}")
+            show_image_preview(page.png_bytes, f"Raster trang {page.source_page_number}")
             st.write({
                 "Kích thước ảnh": f"{page.pixel_width} × {page.pixel_height}",
                 "DPI": page.dpi,
@@ -250,10 +265,9 @@ if analysis is not None:
         st.markdown("**Xem bằng chứng trên trang nguồn**")
         for page in analysis.pages:
             overlay = render_text_overlay(page, text_artifact)
-            st.image(
+            show_image_preview(
                 overlay,
-                caption=f"Trang {page.source_page_number} — polygon OCR và vai trò",
-                use_container_width=True,
+                f"Trang {page.source_page_number} — polygon OCR và vai trò",
             )
         st.download_button(
             "Tải báo cáo Text Recognition JSON",
@@ -293,10 +307,25 @@ if analysis is not None:
         "Hoặc chạy HOMR CLI trong môi trường Python độc lập. "
         "ScoreFlow chỉ gọi executable bên ngoài; không cài HOMR vào core runtime."
     )
-    if st.button("Chạy HOMR OMR (môi trường độc lập)", key="run_homr_backend"):
+    homr_executable = os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "homr").strip() or "homr"
+    homr_engine = HomrMusicRecognitionEngine(HomrConfig(executable=homr_executable))
+    homr_path = homr_engine.resolve_executable()
+    homr_available = homr_path is not None
+    if homr_available:
+        st.success(f"HOMR sẵn sàng: `{homr_path}`")
+    else:
+        st.info(
+            f"HOMR chưa khả dụng trong môi trường này (đang tìm `{homr_executable}`). "
+            "Nút chạy đã được khóa. Bạn vẫn có thể nạp OMR JSON ở phía trên; "
+            "việc xuất PDF trình chiếu không phụ thuộc HOMR."
+        )
+    if st.button(
+        "Chạy HOMR OMR (môi trường độc lập)",
+        key="run_homr_backend",
+        disabled=not homr_available,
+        help=None if homr_available else "Cấu hình SCOREFLOW_HOMR_EXECUTABLE trỏ đến HOMR CLI trong môi trường Python độc lập.",
+    ):
         try:
-            executable = os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "homr")
-            homr_engine = HomrMusicRecognitionEngine(HomrConfig(executable=executable))
             with st.spinner("HOMR đang nhận diện từng trang; có thể mất vài phút..."):
                 homr_artifact = MusicRecognitionAgent(homr_engine).recognize(analysis)
             st.session_state["music_recognition_artifact"] = homr_artifact
@@ -305,7 +334,7 @@ if analysis is not None:
                 "Tất cả vẫn ở REVIEW."
             )
         except HomrExecutionError as exc:
-            st.error(f"HOMR chưa chạy được: {exc}")
+            st.error(f"HOMR đã tìm thấy nhưng không thể hoàn tất: {exc}")
         except (ValueError, TypeError, OSError) as exc:
             st.error(f"Music Recognition Agent không thể hoàn tất với HOMR: {exc}")
 
@@ -495,11 +524,18 @@ if analysis is not None:
     )
     try:
         presentation_pdf = export_source_preserving_pdf(analysis)
+    except PresentationExportError as exc:
+        st.error(f"Không thể xuất PDF: {exc}")
+    else:
         output_name = uploaded.name.rsplit(".", 1)[0] + "_ScoreFlow_16x9.pdf"
         st.success(f"Đã tạo PDF trình chiếu: {len(analysis.pages)} trang · tỷ lệ 16:9.")
         st.caption("Xem trước trang đầu của file PDF kết quả:")
-        preview_png = render_pdf_preview(presentation_pdf)
-        st.image(preview_png, caption="PDF đầu ra · trang 1 · 16:9", output_format="PNG", use_container_width=True)
+        try:
+            preview_png = render_pdf_preview(presentation_pdf)
+            show_image_preview(preview_png, "PDF đầu ra · trang 1 · 16:9")
+        except PresentationExportError as exc:
+            st.warning(f"PDF đã được tạo nhưng không thể dựng ảnh xem trước: {exc}")
+        # Preview failure must never hide a valid, downloadable PDF.
         st.download_button(
             "Tải PDF trình chiếu 16:9",
             data=presentation_pdf,
@@ -507,8 +543,6 @@ if analysis is not None:
             mime="application/pdf",
             type="primary",
         )
-    except PresentationExportError as exc:
-        st.error(f"Không thể xuất PDF: {exc}")
 
 st.divider()
 st.subheader("Bước 5 · Tái khắc PDF vector 16:9 — cần MusicXML đã kiểm duyệt")
@@ -648,11 +682,9 @@ if canonical_score is not None:
                 "File có watermark REVIEW và không được đánh dấu release-ready."
             )
             pdf_label = "Tải PDF preview REVIEW 16:9"
-        st.image(
+        show_image_preview(
             rendered.preview_png,
-            caption="Trang đầu — Python-native vector engraving",
-            output_format="PNG",
-            use_container_width=True,
+            "Trang đầu — Python-native vector engraving",
         )
         st.json(report)
         base_name = score_xml_upload.name.rsplit(".", 1)[0] if score_xml_upload else "scoreflow"
@@ -696,7 +728,7 @@ try:
         flag_scale = st.selectbox("Tỷ lệ hiển thị", [1.0, 1.25, 1.5, 2.0], index=0, key="flag_scale")
     flag_renderer = FlagRenderer()
     flag_png = flag_renderer.render_png(flag_staff_space, flag_scale)
-    st.image(flag_png, caption="Bravura SMuFL flags — stem hướng lên và hướng xuống", output_format="PNG", use_container_width=True)
+    show_image_preview(flag_png, "Bravura SMuFL flags — stem hướng lên và hướng xuống")
     st.download_button(
         "Tải ảnh kiểm tra PNG",
         data=flag_png,

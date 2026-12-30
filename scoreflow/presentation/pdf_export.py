@@ -5,6 +5,8 @@ onto a widescreen slide so no pitch, duration, lyric, or notation is inferred.
 """
 from __future__ import annotations
 
+import base64
+from html import escape
 from io import BytesIO
 
 from PIL import Image
@@ -22,6 +24,57 @@ DEFAULT_DPI = 144
 
 class PresentationExportError(ValueError):
     """The analyzed source cannot be exported as a presentation PDF."""
+
+
+def render_image_preview_html(
+    image_bytes: bytes,
+    caption: str,
+    *,
+    max_dimension: int = 1600,
+) -> str:
+    """Build a self-contained, sanitized-HTML-friendly image preview.
+
+    Streamlit's media endpoint can fail to load on some proxied/mobile sessions.
+    This helper embeds a bounded JPEG preview as a data URI, avoiding a separate
+    media request. The original source bytes are never modified or used for export.
+    """
+    if not isinstance(image_bytes, bytes) or not image_bytes:
+        raise PresentationExportError("Không có dữ liệu ảnh để xem trước.")
+    if not isinstance(caption, str):
+        raise PresentationExportError("Chú thích ảnh xem trước không hợp lệ.")
+    if not 320 <= max_dimension <= 4096:
+        raise PresentationExportError("Kích thước ảnh xem trước không hợp lệ.")
+
+    try:
+        with Image.open(BytesIO(image_bytes)) as source:
+            source.load()
+            preview = source.convert("RGB")
+        preview.thumbnail(
+            (max_dimension, max_dimension),
+            Image.Resampling.LANCZOS,
+        )
+        buffer = BytesIO()
+        preview.save(
+            buffer,
+            format="JPEG",
+            quality=88,
+            optimize=True,
+            progressive=True,
+        )
+    except (OSError, ValueError) as exc:
+        raise PresentationExportError("Không thể giải mã ảnh xem trước.") from exc
+
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    safe_caption = escape(caption, quote=True)
+    return (
+        '<figure style="margin:0;width:100%;display:flex;flex-direction:column;'
+        'align-items:center;gap:.5rem;">'
+        f'<img src="data:image/jpeg;base64,{encoded}" alt="{safe_caption}" '
+        'style="display:block;max-width:100%;max-height:72vh;width:auto;'
+        'height:auto;object-fit:contain;margin:0 auto;">'
+        f'<figcaption style="text-align:center;color:#808495;font-size:.9rem;">'
+        f'{safe_caption}</figcaption></figure>'
+    )
 
 
 def _fit_page(

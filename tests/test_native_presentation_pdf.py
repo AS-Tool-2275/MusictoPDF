@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from io import BytesIO
+import base64
+import re
 import unittest
 
 import pymupdf
@@ -11,6 +13,7 @@ from scoreflow.presentation import (
     PresentationExportError,
     export_source_preserving_pdf,
     render_pdf_preview,
+    render_image_preview_html,
 )
 from scoreflow.source import analyze_source
 
@@ -72,6 +75,23 @@ class PresentationPdfTests(unittest.TestCase):
     def test_pdf_preview_rejects_invalid_payload(self):
         with self.assertRaises(PresentationExportError):
             render_pdf_preview(b"not a pdf")
+
+    def test_inline_image_preview_is_self_contained_and_decodable(self):
+        source = png_page(size=(1800, 900), color="navy")
+        markup = render_image_preview_html(source, 'Trang 1 <bản nhạc>')
+        self.assertIn("data:image/jpeg;base64,", markup)
+        self.assertIn("Trang 1 &lt;bản nhạc&gt;", markup)
+        match = re.search(r'data:image/jpeg;base64,([^"]+)', markup)
+        self.assertIsNotNone(match)
+        payload = base64.b64decode(match.group(1))
+        with Image.open(BytesIO(payload)) as image:
+            self.assertEqual(image.format, "JPEG")
+            self.assertLessEqual(max(image.size), 1600)
+            self.assertEqual(image.size, (1600, 800))
+
+    def test_inline_image_preview_rejects_invalid_image_bytes(self):
+        with self.assertRaises(PresentationExportError):
+            render_image_preview_html(b"not an image", "Invalid")
 
 
 if __name__ == "__main__":

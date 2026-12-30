@@ -175,6 +175,13 @@ class HomrMusicXmlAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             HomrConfig(timeout_seconds=0)
 
+    def test_resolve_executable_reports_homr_readiness(self):
+        engine = HomrMusicRecognitionEngine(HomrConfig(executable="homr"))
+        with patch("scoreflow.recognition.homr_engine.shutil.which", return_value="/isolated/bin/homr"):
+            self.assertEqual(engine.resolve_executable(), "/isolated/bin/homr")
+        with patch("scoreflow.recognition.homr_engine.shutil.which", return_value=None):
+            self.assertIsNone(engine.resolve_executable())
+
     def test_engine_invokes_isolated_cli_and_parses_its_output(self):
         page = make_page()
         xml = """<score-partwise><part id="P1"><measure number="1">
