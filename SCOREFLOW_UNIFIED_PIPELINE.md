@@ -1,22 +1,23 @@
 # ScoreFlow — Python-native unified pipeline
 
-Status: Python-native foundation, Source Analyzer, independent recognition
-contracts, optional Vietnamese OCR adapter, and the first Text-First layout
-module are implemented. Actual OMR inference, full semantic reconciliation,
-native vector engraving, and end-to-end PDF release remain unimplemented.
+Status: source analysis, review-first text/music recognition contracts, optional OCR,
+optional isolated HOMR CPU execution, source-preserving and staff-system presentation
+PDFs, reviewed-OMR-to-MusicXML bridge, canonical MusicXML 4.0 codec, semantic validation,
+text-first layout and Python-native vector PDF renderer are implemented. Live OCR/OMR
+accuracy and Streamlit Community Cloud resource acceptance remain separate release gates.
 
 ## Governing architecture
 
-Only Python-native components are allowed in the active runtime. Verovio is
-not a renderer, fallback, or runtime dependency. Previous implementation
-artifacts remain on the Git archive branch and are not part of the active app.
+Only Python-native components are part of the active renderer/runtime. Verovio,
+MuseScore, LilyPond and Audiveris are not used by the active app.
 
 ### 1. Source Analyzer
-- Accept PDF, PNG, JPEG, and TIFF.
-- Validate signatures and enforce upload, page/frame, and pixel limits.
+
+- Accept PDF, PNG, JPEG and TIFF.
+- Validate signatures and enforce upload, page/frame and pixel limits.
 - Preserve original bytes and SHA-256.
 - Rasterize PDF pages at controlled DPI; do not resize raster-image inputs.
-- Record per-page image hashes, geometry, and conservative staff candidates.
+- Record per-page image hashes, geometry and conservative staff candidates.
 - Staff candidates are geometric evidence only, not recognized music.
 
 ### 2. Independent recognition agents
@@ -25,95 +26,106 @@ Both agents consume the same immutable source pages and produce independent,
 source-linked artifacts.
 
 **Text Recognition**
-- Vietnamese OCR candidate: optional PaddleOCR 3.8.0 / PP-OCRv6 adapter.
-- Preserve exact recognized strings, confidence, polygons, page identity, and
-  source hashes.
-- Do not autocorrect Vietnamese or guess whether a span is lyric, chord, title,
-  verse marker, or composer. Unclassified output remains UNKNOWN/REVIEW.
+- Optional Vietnamese OCR adapter: PaddleOCR 3.8.0 / PP-OCRv6.
+- Preserve recognized strings, confidence, polygons, page identity and source hashes.
+- Role classification is only a suggestion. Unclassified output remains UNKNOWN/REVIEW.
+- No automatic Vietnamese correction or inferred lyric/chord/title assignment is promoted
+  to CONFIRMED.
 
 **Music Recognition**
-- Contract exists for note/rest candidates, pitch, exact rational duration,
-  staff, voice, confidence, and source evidence.
-- A production OMR inference engine has not been selected.
-- No candidate may silently invent missing notes, rests, pitch, or duration.
+- Accept ScoreFlow Music OMR JSON v1 from a compatible external engine.
+- Optionally call HOMR through an installed CLI or a pinned CPU package in an isolated
+  uv tool environment. HOMR is not installed into the core ScoreFlow Python environment.
+- Preserve rational pitch, duration and onset, source page evidence, voice/staff,
+  accidental, tie, beam, chord-tone and measure hypotheses where available.
+- HOMR imgpos is an approximate attention point, not an exact notehead bounding box.
+  HOMR does not provide calibrated per-symbol confidence in the adapter; 0.0 denotes
+  unknown confidence, not a measured low confidence.
+- Every recognized event starts in REVIEW. No event is silently repaired or confirmed.
 
-The first review-only text classifier uses staff-relative geometry to suggest lyric/chord roles; it never confirms these roles automatically. Title, composer, and section-label classification remain open. The agents never mutate each other's artifacts. Their outputs can be joined
-only when both refer to the same source hash.
+### 3. Human review and OMR-to-MusicXML bridge
 
-### 3. Semantic reconciliation
+The Streamlit OMR editor allows the reviewer to correct or confirm pitch, exact
+quarter-note duration, rest/chord-tone status, measure number, notated type, dots,
+printed accidental and tie state. Source evidence remains attached to every event.
 
-The reconciler will associate text and note candidates using source page,
-system/staff identity, source order, and measured geometry. It must preserve
-unresolved alternatives as REVIEW. Lyric syllabification, chord identity,
-measure interpretation, and note-to-syllable links must not be guessed.
+The bridge creates a canonical one-part score only when:
+- every candidate is CONFIRMED or REJECTED; no unresolved REVIEW candidate remains;
+- each confirmed event has exact duration and, for pitched notes, exact pitch;
+- each confirmed event has an explicit measure number;
+- every used staff has an explicitly selected clef;
+- meter and key are explicitly confirmed as score-wide defaults or explicitly absent;
+- lyric syllables/melismas and chord symbols are explicitly anchored to confirmed event IDs,
+  or the reviewer confirms that the source contains none;
+- beam/chord/tie structure is representable and canonical Semantic QA does not FAIL.
 
-### 4. Text-First Layout — first core module implemented
+The bridge exports MusicXML 4.0 and imports it again before storing the result in the
+Streamlit session. The MusicXML is downloadable and can continue directly to vector
+engraving.
 
-The first layout module is in `scoreflow/layout/text_first.py`.
+Current bridge profile: one MusicXML part, with staff assignments represented inside
+that part; meter and key defaults apply to the score. Mid-score meter/key changes,
+multiple independent parts, duplicate measure labels across pages, incomplete beams,
+unanchored lyrics/chords and unsupported notation fail closed. These cases must be
+resolved or supplied as reviewed MusicXML through the import path.
 
-For each verse:
-1. Gather the recognized lyric tokens for every source system in reading order.
-2. Keep token identity, source order, syllabic value, and melisma extender.
-3. Measure every token using the actual font file and its glyph metrics.
-4. Place the text left-to-right at a fixed 31 px font size with a consistent
-   inter-token gap.
-5. Check each line against its available width. If it cannot fit, return a
-   layout error/REVIEW. Never shrink, overlap, wrap, or rewrite the lyric
-   silently.
-6. Place the verse separator 20 px below the lowest text extent.
-7. After all system lines of the current verse have a PASS text layout,
-   authorize notes for that verse; then proceed to the next verse.
+### 4. Presentation PDF — Step 3
 
-This module does not yet decide lyric syllables from raw OCR phrases, infer
-source system top coordinates, or map tokens to note events. Those are explicit
-inputs from upstream recognition/reconciliation. It is a geometry engine, not
-an OCR classifier.
+Two independent source-preserving output modes are available:
+- One 16:9 slide per original source page. The page is fitted intact and proportionally.
+- One 16:9 slide per conservatively detected staff system. Crops use staff geometry only;
+  the source notation is neither re-recognized nor re-engraved. Pages without staff
+  candidates fall back to full-page mode.
 
-### 5. Note placement
+The staff-system mode may group adjacent staves into a system. Users must inspect the
+preview and switch to full-page mode if grouping is unsuitable, especially for unusual
+multi-staff layouts. It is not a semantic score reflow engine.
 
-After the complete text layout for the expected verses is PASS:
-- Place confirmed note/rest events against verified musical anchors.
-- Preserve exact pitch, rational duration, event order, ties, slurs,
-  accidentals, beams, tuplets, repeats, voice/staff assignments, and measure
-  structure.
-- Layout may move graphical objects only. It may not alter musical meaning.
-- Do not add notes/rests to fill incomplete measures.
+### 5. Canonical score validation and vector engraving — Step 4
 
-### 6. Verse composition and native vector output
+The MusicXML import path and the OMR bridge both feed the same canonical score model.
+The vector renderer:
+- validates supported note/rest, clef, key/time, accidental, dot, beam, tuplet, tie,
+  slur, chord, repeat/ending and anchored-lyric semantics;
+- lays out lyric text using measured font metrics and explicit anchors;
+- preserves exact event pitch, duration and onset;
+- fails closed when notation is unsupported, text overflows or semantic checks fail;
+- renders 16:9 vector PDF pages with selectable text.
 
-Compose the score using the validated text rows and note geometry. Implement a
-Python-native vector renderer for staff lines, clefs, noteheads, stems, beams,
-rests, accidentals, ties/slurs, lyrics, chords, and page/system breaks. The
-renderer is not implemented yet; no PDF is labeled release-ready.
+A named human review attestation is required before the render action is enabled.
+Semantic QA PASS can produce a release-ready result within the validator's implemented
+rules. REVIEW produces a watermarked preview only. FAIL blocks PDF output. The user must
+visually compare the result with the source before performance, printing or distribution.
 
-Target output: 16:9 widescreen projection, with legible lyrics and collision-
-free spacing.
+### 6. Independent release gates
 
-### 7. Independent release gate
-
-- Confirm source-to-output event-signature equivalence.
-- Verify lyric/chord completeness and evidence mapping.
-- Check text collisions, line overflow, clipping, staff geometry, and page
-  boundaries independently of the renderer.
-- Keep uncertain symbols in REVIEW.
-- Deliver PDF, canonical semantic artifact, layout manifest, and validation
-  report only after all release gates pass.
+- Unit tests and AppTests cover the deterministic application contracts.
+- Live OCR/OMR accuracy needs a representative human-labelled score corpus; CI fixtures
+  do not measure recognition accuracy.
+- Cloud smoke tests must verify package/model downloads, available memory/disk, execution
+  timeout, mobile previews and output downloads.
+- OMR candidates remain REVIEW until a human verifies source pitch, rhythm, measure,
+  lyric and chord relationships.
+- Deliverables from vector engraving include PDF and an engraving QA JSON report.
+  MusicXML from the OMR bridge is also downloadable for independent review.
 
 ## Implementation state
 
 | Component | State |
 |---|---|
 | Python-native Streamlit shell | Implemented |
-| Source validation and rasterization | Implemented; CI validated |
-| Staff-group geometry candidates | Implemented; geometry only |
-| Independent text/music artifact contracts | Implemented; CI validated |
-| Optional Vietnamese PaddleOCR adapter | Implemented; fake-pipeline CI; live model accuracy unverified |
-| Production OMR inference | Not selected / not implemented |
-| Semantic classification and reconciliation | Not implemented |
-| Text-first fixed-31px layout core | Implemented; CI validation pending |
-| Lyric-to-note allocation | Not implemented |
-| Note engraving | Not implemented |
-| Python-native vector renderer | Not implemented |
-| End-to-end PDF and musical QA | Not implemented |
+| Source validation, rasterization and hashes | Implemented; CI tested |
+| Staff-group geometry candidates | Implemented; geometric evidence only |
+| Text OCR adapter and review workflow | Implemented; live model/corpus accuracy unverified |
+| Music OMR JSON contract and review workflow | Implemented; engine-dependent |
+| HOMR isolated CPU launcher | Implemented; requires uv and runtime download; Cloud resource acceptance pending |
+| Reviewed OMR-to-MusicXML bridge | Implemented for the strict one-part profile; fail-closed |
+| MusicXML 4.0 canonical import/export | Implemented for supported profile |
+| Semantic validation | Implemented for the current validator rules |
+| Source-preserving 16:9 presentation PDF | Implemented |
+| Staff-system 16:9 presentation PDF | Implemented; visual review required |
+| Text-first and anchored score layout | Implemented for supported profile |
+| Python-native vector renderer | Implemented for supported profile; visual acceptance required |
+| End-to-end automatic arbitrary-PDF OMR accuracy | Not claimed; requires live engine, human review and corpus validation |
 
-No previous Verovio runtime or layout code is imported by this pipeline.
+No active renderer relies on the previous Verovio runtime.
