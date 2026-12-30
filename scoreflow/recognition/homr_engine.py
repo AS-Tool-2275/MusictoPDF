@@ -44,6 +44,8 @@ class HomrConfig:
     executable: str = "homr"
     timeout_seconds: int = 900
     attention_radius_px: int = 5
+    uv_python: str = "3.12"
+    uv_package_spec: str = "homr[cpu]==1.0.0"
 
     def __post_init__(self) -> None:
         if not self.executable.strip():
@@ -52,6 +54,10 @@ class HomrConfig:
             raise ValueError("timeout_seconds must be positive")
         if self.attention_radius_px < 1:
             raise ValueError("attention_radius_px must be positive")
+        if not self.uv_python.strip():
+            raise ValueError("uv_python must not be empty")
+        if not self.uv_package_spec.strip():
+            raise ValueError("uv_package_spec must not be empty")
 
 
 def _tag(element: ET.Element) -> str:
@@ -350,18 +356,54 @@ class HomrMusicRecognitionEngine:
 
     def __init__(self, config: HomrConfig | None = None) -> None:
         self.config = config or HomrConfig()
-        self.engine_id = f"homr-cli:{Path(self.config.executable).name}"
+        launcher = Path(self.config.executable).name.lower()
+        if launcher in {"uv", "uv.exe", "uvx", "uvx.exe"}:
+            self.engine_id = f"homr-isolated:{self.config.uv_package_spec}"
+        else:
+            self.engine_id = f"homr-cli:{Path(self.config.executable).name}"
+
+    @property
+    def uses_uv(self) -> bool:
+        return Path(self.config.executable).name.lower() in {"uv", "uv.exe"}
+
+    @property
+    def uses_uvx(self) -> bool:
+        return Path(self.config.executable).name.lower() in {"uvx", "uvx.exe"}
 
     def resolve_executable(self) -> str | None:
-        """Return the executable path when the configured HOMR CLI is available."""
+        """Return the configured HOMR, uv or uvx launcher when it is available."""
         return shutil.which(self.config.executable)
+
+    def build_command(self, executable: str, image_path: Path) -> list[str]:
+        """Build a shell-free command for either direct HOMR or isolated CPU HOMR."""
+        if self.uses_uv:
+            return [
+                executable,
+                "tool", "run",
+                "--python", self.config.uv_python,
+                "--from", self.config.uv_package_spec,
+                "--isolated",
+                "homr",
+                str(image_path),
+            ]
+        if self.uses_uvx:
+            return [
+                executable,
+                "--python", self.config.uv_python,
+                "--from", self.config.uv_package_spec,
+                "--isolated",
+                "homr",
+                str(image_path),
+            ]
+        return [executable, str(image_path)]
 
     def recognize_page(self, page: PageAnalysis) -> MusicPageObservations:
         executable = self.resolve_executable()
         if executable is None:
             raise HomrExecutionError(
-                f"HOMR executable {self.config.executable!r} was not found. "
-                "Install HOMR in a separate Python 3.11+ environment and configure its executable path."
+                f"HOMR launcher {self.config.executable!r} was not found. "
+                "Install uv in the ScoreFlow runtime for isolated CPU mode, or configure "
+                "SCOREFLOW_HOMR_EXECUTABLE to a dedicated HOMR/uv launcher."
             )
         with tempfile.TemporaryDirectory(prefix="scoreflow-homr-") as temporary:
             workspace = Path(temporary)
@@ -369,7 +411,7 @@ class HomrMusicRecognitionEngine:
             image_path.write_bytes(page.png_bytes)
             try:
                 completed = subprocess.run(
-                    [executable, str(image_path)],
+                    self.build_command(executable, image_path),
                     cwd=workspace,
                     capture_output=True,
                     text=True,
