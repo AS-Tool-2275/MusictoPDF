@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Iterable
 
-from scoreflow.domain.models import Duration, Pitch
+from scoreflow.domain.models import Accidental, Duration, Pitch
 from scoreflow.recognition.contracts import (
     MusicRecognitionArtifact,
     NoteCandidate,
@@ -23,9 +23,24 @@ class MusicReviewDecision:
     is_rest: bool | None = None
     measure_number: str | None = None
     chord_tone: bool | None = None
+    accidental: Accidental | None = None
+    clear_accidental: bool = False
+    notated_type: str | None = None
+    dots: int | None = None
+    tie_start: bool | None = None
+    tie_stop: bool | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RecognitionStatus(self.status))
+        if self.accidental is not None:
+            object.__setattr__(self, "accidental", Accidental(self.accidental))
+        if self.dots is not None and not 0 <= self.dots <= 4:
+            raise ValueError("dots must be between 0 and 4")
+        if self.notated_type is not None and self.notated_type.strip() and self.notated_type not in {
+            "maxima", "long", "breve", "whole", "half", "quarter", "eighth",
+            "16th", "32nd", "64th", "128th", "256th", "512th", "1024th",
+        }:
+            raise ValueError("Unsupported notated note type")
         if not self.event_id.strip():
             raise ValueError("event_id must not be empty")
         if not self.reviewer_id.strip():
@@ -76,8 +91,22 @@ def apply_music_reviews(
         if is_rest and pitch is not None:
             raise ValueError("a reviewed rest cannot carry a pitch")
         chord_tone = candidate.chord_tone if decision.chord_tone is None else decision.chord_tone
+        accidental = (
+            None if decision.clear_accidental
+            else candidate.accidental if decision.accidental is None
+            else decision.accidental
+        )
+        notated_type = (
+            candidate.notated_type if decision.notated_type is None
+            else (decision.notated_type.strip() or None)
+        )
+        dots = candidate.dots if decision.dots is None else decision.dots
+        tie_start = candidate.tie_start if decision.tie_start is None else decision.tie_start
+        tie_stop = candidate.tie_stop if decision.tie_stop is None else decision.tie_stop
         if is_rest and chord_tone:
             raise ValueError("a reviewed rest cannot be a chord tone")
+        if is_rest and (accidental is not None or tie_start or tie_stop):
+            raise ValueError("clear accidental and tie markers before converting an event to a rest")
         reviewed.append(replace(
             candidate,
             pitch=pitch,
@@ -88,6 +117,11 @@ def apply_music_reviews(
             review_note=decision.note,
             measure_number=(candidate.measure_number if decision.measure_number is None else (decision.measure_number.strip() or None)),
             chord_tone=chord_tone,
+            accidental=accidental,
+            notated_type=notated_type,
+            dots=dots,
+            tie_start=tie_start,
+            tie_stop=tie_stop,
             engine_pitch=candidate.engine_pitch or candidate.pitch,
             engine_duration=candidate.engine_duration or candidate.duration,
         ))
