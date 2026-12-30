@@ -42,7 +42,7 @@ class SourceLayoutMapTests(unittest.TestCase):
             pages=(SimpleNamespace(
                 page_index=0, source_page_number=1, pixel_height=1000,
                 image_sha256=PAGE_HASH,
-                staff_groups=(_staff(1, 100), _staff(2, 300), _staff(3, 600)),
+                staff_groups=(_staff(1, 100), _staff(2, 600)),
             ),),
         )
         self.score = ScoreDocument(
