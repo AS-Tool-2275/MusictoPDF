@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from typing import Iterable
 
 from scoreflow.domain.models import Accidental, Duration, Pitch
@@ -29,9 +30,20 @@ class MusicReviewDecision:
     dots: int | None = None
     tie_start: bool | None = None
     tie_stop: bool | None = None
+    onset: Fraction | None = None
+    staff_index: int | None = None
+    voice: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RecognitionStatus(self.status))
+        if self.onset is not None:
+            object.__setattr__(self, "onset", Fraction(self.onset))
+            if self.onset < 0:
+                raise ValueError("onset must be non-negative")
+        if self.staff_index is not None and self.staff_index < 1:
+            raise ValueError("staff_index must be at least 1")
+        if self.voice is not None and not self.voice.strip():
+            raise ValueError("voice must not be empty when provided")
         if self.accidental is not None:
             object.__setattr__(self, "accidental", Accidental(self.accidental))
         if self.dots is not None and not 0 <= self.dots <= 4:
@@ -103,6 +115,9 @@ def apply_music_reviews(
         dots = candidate.dots if decision.dots is None else decision.dots
         tie_start = candidate.tie_start if decision.tie_start is None else decision.tie_start
         tie_stop = candidate.tie_stop if decision.tie_stop is None else decision.tie_stop
+        onset = candidate.onset if decision.onset is None else decision.onset
+        staff_index = candidate.staff_index if decision.staff_index is None else decision.staff_index
+        voice = candidate.voice if decision.voice is None else decision.voice.strip()
         if is_rest and chord_tone:
             raise ValueError("a reviewed rest cannot be a chord tone")
         if is_rest and (accidental is not None or tie_start or tie_stop):
@@ -122,6 +137,9 @@ def apply_music_reviews(
             dots=dots,
             tie_start=tie_start,
             tie_stop=tie_stop,
+            onset=onset,
+            staff_index=staff_index,
+            voice=voice,
             engine_pitch=candidate.engine_pitch or candidate.pitch,
             engine_duration=candidate.engine_duration or candidate.duration,
         ))
