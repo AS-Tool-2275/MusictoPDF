@@ -504,7 +504,7 @@ if analysis is not None:
             )
         st.markdown("**Kiểm duyệt và hiệu chỉnh OMR**")
         st.caption(
-            "Pitch nhập dạng C4, F#4, Bb3, C##4 hoặc Bbb3; duration là số quarter-note units dạng phân số "
+            "Pitch nhập dạng C4, F#4, Bb3, C##4 hoặc Bbb3; onset và duration là phân số quarter-note units; khuông và voice có thể hiệu chỉnh. "
             "(ví dụ 1/2, 1, 3/2). Chỉ CONFIRMED khi đã đối chiếu ảnh nguồn và nhập đủ pitch/duration. "
             "Pitch vi cung hoặc giá trị ngoài profile sẽ bị giữ nguyên dạng cảnh báo và không được tự đổi sang nốt tự nhiên."
         )
