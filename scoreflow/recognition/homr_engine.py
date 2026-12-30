@@ -139,7 +139,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 if match:
                     if pending_position is not None:
                         warnings.append(
-                            f"Multiple HOMR imgpos comments appeared before a note in "
+                            f"OMR_INCOMPLETE: Multiple HOMR imgpos comments appeared before a note in "
                             f"measure {measure.get('number', '?')}; the last point was used."
                         )
                     pending_position = (int(match.group(1)), int(match.group(2)))
@@ -215,6 +215,16 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 last_onset_by_lane.clear()
                 continue
 
+            if kind == "barline":
+                has_repeat = any(_tag(child) in {"repeat", "ending"} for child in item)
+                bar_style = _child_text(item, "bar-style", "regular") or "regular"
+                if has_repeat or bar_style != "regular":
+                    unsupported_semantics.add(
+                        "UNSUPPORTED_SEMANTIC: Repeats, endings or non-regular barlines "
+                        f"in measure {measure.get('number', '?')} are not represented by the OMR bridge."
+                    )
+                continue
+
             if kind != "note":
                 unsupported_semantics.add(
                     "UNSUPPORTED_SEMANTIC: MusicXML measure element "
@@ -261,7 +271,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 onset = last_onset_by_lane.get(lane)
                 if onset is None:
                     warnings.append(
-                        f"Skipped orphan chord note in measure {measure.get('number', '?')}."
+                        f"OMR_INCOMPLETE: Skipped orphan chord note in measure {measure.get('number', '?')}."
                     )
                     pending_position = None
                     continue
@@ -300,7 +310,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                         ) from exc
 
             if rest and duration is None:
-                warnings.append(f"Skipped duration-less rest in measure {measure.get('number', '?')}.")
+                warnings.append(f"OMR_INCOMPLETE: Skipped duration-less rest in measure {measure.get('number', '?')}.")
                 pending_position = None
                 continue
             if not rest and pitch is None and duration is None:
@@ -309,7 +319,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
 
             if pending_position is None:
                 warnings.append(
-                    f"Skipped event without HOMR imgpos in measure {measure.get('number', '?')}."
+                    f"OMR_INCOMPLETE: Skipped event without HOMR imgpos in measure {measure.get('number', '?')}."
                 )
                 continue
 
@@ -318,7 +328,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
             accidental = _ACCIDENTALS.get(accidental_name or "")
             if accidental_name and accidental is None:
                 warnings.append(
-                    f"Unsupported accidental glyph {accidental_name!r} in "
+                    f"UNSUPPORTED_SEMANTIC: Unsupported accidental glyph {accidental_name!r} in "
                     f"measure {measure.get('number', '?')}; candidate remains REVIEW."
                 )
             ties = [node.get("type") for node in item if _tag(node) == "tie"]
@@ -337,7 +347,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 if state == "begin":
                     if group_id is not None:
                         warnings.append(
-                            f"Nested/unclosed beam at measure {measure.get('number', '?')}; "
+                            f"OMR_INCOMPLETE: Nested/unclosed beam at measure {measure.get('number', '?')}; "
                             "the affected beam remains review-only."
                         )
                         group_id = None
@@ -350,7 +360,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 elif state in {"continue", "end"}:
                     if group_id is None:
                         warnings.append(
-                            f"Beam {state} without begin in measure {measure.get('number', '?')}."
+                            f"OMR_INCOMPLETE: Beam {state} without begin in measure {measure.get('number', '?')}."
                         )
                         continue
                     if state == "end":
@@ -363,7 +373,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                     )
                 else:
                     warnings.append(
-                        f"Unsupported beam state {state!r} in measure {measure.get('number', '?')}."
+                        f"OMR_INCOMPLETE: Unsupported beam state {state!r} in measure {measure.get('number', '?')}."
                     )
                     continue
                 beam_observations.append((group_id, level, state))
@@ -393,7 +403,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
 
         for (staff, voice, level), group_id in open_beams.items():
             warnings.append(
-                f"Beam {group_id} in measure {measure.get('number', '?')} has no end marker; "
+                f"OMR_INCOMPLETE: Beam {group_id} in measure {measure.get('number', '?')} has no end marker; "
                 "vector export will require manual correction."
             )
 
