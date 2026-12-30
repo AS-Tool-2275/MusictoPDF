@@ -63,7 +63,7 @@ class StreamlitSourceAndHomrTests(unittest.TestCase):
             homr_button = app.button(key="run_homr_backend")
             self.assertTrue(homr_button.disabled)
             self.assertTrue(
-                any("HOMR chưa khả dụng" in element.value for element in app.info)
+                any("Không tìm thấy HOMR hoặc uv launcher" in element.value for element in app.info)
             )
             self.assertTrue(
                 any("Đã tạo PDF trình chiếu" in element.value for element in app.success)
