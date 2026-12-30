@@ -7,6 +7,7 @@ dropping source semantics. It uses only Python's standard XML library.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from fractions import Fraction
 from math import lcm
 from typing import Optional
@@ -396,6 +397,8 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     global_clefs: dict[int, Clef] = {}
     measures: list[Measure] = []
     systems: list[StaffSystem] = []
+    encoded_system_breaks: dict[int, bool] = {}
+    has_encoded_system_layout = False
     lyric_open: dict[int, dict] = {}
     pending_lyric_spans: list[tuple[int, dict]] = []
     slur_open: dict[tuple[int, int, str], str] = {}
@@ -641,9 +644,19 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
                 if times is not None:
                     repeat_times = times
                 endings.extend(marks)
-            elif tag in {"print", "sound", "direction", "figured-bass"}:
-                # System/page layout, tempo, dynamics, figured bass and playback
-                # are outside this semantic domain profile. Never drop them silently.
+            elif tag == "print":
+                if set(child.attrib) - {"new-system", "new-page"} or len(child):
+                    raise UnsupportedMusicXMLFeature(
+                        "Only MusicXML print new-system/new-page break attributes are modeled."
+                    )
+                new_system = child.get("new-system", "no")
+                new_page = child.get("new-page", "no")
+                if new_system not in {"yes", "no"} or new_page not in {"yes", "no"}:
+                    raise MusicXMLCodecError("MusicXML print break attributes must be yes/no.")
+                if new_system == "yes" or new_page == "yes":
+                    encoded_system_breaks[measure_index] = new_page == "yes"
+                has_encoded_system_layout = True
+            elif tag in {"sound", "direction", "figured-bass"}:
                 raise UnsupportedMusicXMLFeature(f"<{tag}> semantics are not yet modeled")
             else:
                 raise UnsupportedMusicXMLFeature(f"Unsupported measure element: <{tag}>")
@@ -685,13 +698,34 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
             tuplets=tuple(tuplet_groups), chords=tuple(chords), repeat_forward=repeat_forward,
             repeat_backward=repeat_backward, repeat_times=repeat_times, endings=tuple(endings),
         ))
-        systems.append(StaffSystem(
-            f"system-{measure_index+1}", (measure_id,), measure_index + 1, measure_index,
-            max([event.staff for event in events], default=1)
-        ))
 
     if not measures:
         raise MusicXMLCodecError("MusicXML part contains no measures")
+    if has_encoded_system_layout:
+        starts = [0] + [index for index in sorted(encoded_system_breaks) if index > 0]
+        starts = sorted(set(starts))
+        current_page = 1
+        current_order = 0
+        for system_index, start_index in enumerate(starts):
+            if system_index > 0 and encoded_system_breaks.get(start_index, False):
+                current_page += 1
+                current_order = 0
+            elif system_index > 0:
+                current_order += 1
+            end_index = starts[system_index + 1] if system_index + 1 < len(starts) else len(measures)
+            measure_ids = tuple(item.measure_id for item in measures[start_index:end_index])
+            staff_count = max(
+                (event.staff for measure in measures[start_index:end_index] for event in measure.events),
+                default=1,
+            )
+            system_id = f"musicxml-p{current_page}-s{current_order + 1}"
+            systems.append(StaffSystem(
+                system_id, measure_ids, current_page, current_order, staff_count
+            ))
+            for measure_index in range(start_index, end_index):
+                measures[measure_index] = replace(
+                    measures[measure_index], source_system_id=system_id
+                )
     if slur_open:
         raise MusicXMLCodecError("MusicXML contains slur starts without matching stops")
     if lyric_open:
@@ -709,7 +743,7 @@ def import_musicxml(xml_data: bytes | str, *, max_bytes: int = 20_000_000) -> Sc
     return ScoreDocument(
         title=title, composer=composer, part_id=part_id, part_name=part_name,
         source_sha256=source_hash, source_uri=source_uri, metadata=score_metadata,
-        measures=tuple(measures), systems=(), clefs=global_clefs,
+        measures=tuple(measures), systems=tuple(systems), clefs=global_clefs,
         slurs=tuple(score_slurs), lyric_spans=lyric_spans,
     )
 
@@ -759,6 +793,15 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
     for slur in all_slurs:
         slur_starts[slur.start_event_id].append(slur)
         slur_stops[slur.end_event_id].append(slur)
+    system_by_measure: dict[str, StaffSystem] = {}
+    if score.systems:
+        for system in score.systems:
+            for measure_id in system.measure_ids:
+                if measure_id in system_by_measure:
+                    raise MusicXMLCodecError("A measure belongs to more than one source system.")
+                system_by_measure[measure_id] = system
+        if set(system_by_measure) != {item.measure_id for item in score.measures}:
+            raise MusicXMLCodecError("Source system mapping must cover every measure before export.")
     for measure_index, measure in enumerate(score.measures):
         measure_node = ET.SubElement(part, "measure", {
             "number": measure.source_number or str(measure_index + 1),
@@ -782,6 +825,15 @@ def export_musicxml(score: ScoreDocument, *, pretty: bool = True) -> bytes:
                 ET.SubElement(clef_node, "line").text = str(clef.line)
                 if clef.octave_change:
                     ET.SubElement(clef_node, "clef-octave-change").text = str(clef.octave_change)
+
+        if measure_index > 0 and measure.measure_id in system_by_measure:
+            current_system = system_by_measure[measure.measure_id]
+            previous_system = system_by_measure[score.measures[measure_index - 1].measure_id]
+            if current_system.system_id != previous_system.system_id:
+                print_attributes = {"new-system": "yes"}
+                if current_system.source_page != previous_system.source_page:
+                    print_attributes["new-page"] = "yes"
+                ET.SubElement(measure_node, "print", print_attributes)
 
         # Export each voice/staff lane separately, using backup/forward to keep
         # the event onset timeline exact and independent.
