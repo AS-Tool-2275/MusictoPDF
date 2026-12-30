@@ -34,6 +34,10 @@ class StreamlitSourceAndHomrTests(unittest.TestCase):
         ):
             app = AppTest.from_file(str(app_path), default_timeout=60).run()
             self.assertFalse(app.exception, msg=str(app.exception))
+            app.file_uploader[0].set_value(("source.png", make_png(), "image/png"))
+            app.run()
+            app.button[0].click().run()
+            self.assertFalse(app.exception, msg=str(app.exception))
             launcher_button = app.button(key="run_homr_backend")
             self.assertFalse(launcher_button.disabled)
             self.assertIn("CPU cô lập", launcher_button.label)
