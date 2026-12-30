@@ -133,7 +133,10 @@ def _span_center_x(span) -> float:
 
 def _cluster_note_events(candidates: Iterable[NoteCandidate]) -> tuple[_EventGroup, ...]:
     ordered = sorted(
-        (item for item in candidates if not item.is_rest),
+        (
+            item for item in candidates
+            if not item.is_rest and item.status is not RecognitionStatus.REJECTED
+        ),
         key=lambda item: (
             item.evidence.page_index,
             item.staff_index,
@@ -243,7 +246,10 @@ def _align_lyric_line(spans, groups: tuple[_EventGroup, ...]) -> dict[str, tuple
     for i in range(n - 1, -1, -1):
         for j in range(m - 1, -1, -1):
             distance_ratio, _ = _match_quality(tokens[i], groups[j])
-            match_cost = distance_ratio + (0.75 if groups[j].ambiguity else 0.0) + costs[i + 1][j + 1]
+            match_cost = (
+                distance_ratio + (0.75 if groups[j].ambiguity else 0.0)
+                if distance_ratio <= 1.0 else skip_token_cost + skip_note_cost + 1.0
+            ) + costs[i + 1][j + 1]
             skip_token = skip_token_cost + costs[i + 1][j]
             skip_note = skip_note_cost + costs[i][j + 1]
             best = min(
