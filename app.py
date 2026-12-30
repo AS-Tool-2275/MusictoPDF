@@ -40,7 +40,7 @@ from scoreflow.engraving.font_manager import FontAssetError, validate_font_asset
 from scoreflow.engraving.flags import FlagRenderer
 from scoreflow.engraving.python_renderer import EngravingError, render_score_pdf
 from scoreflow.domain.models import (
-    Clef, ClefSign, Duration, KeySignature, LyricSpan, LyricSyllable, Pitch, TimeSignature,
+    Accidental, Clef, ClefSign, Duration, KeySignature, LyricSpan, LyricSyllable, Pitch, TimeSignature,
 )
 from scoreflow.domain.musicxml import (
     MusicXMLCodecError,
@@ -655,6 +655,16 @@ if analysis is not None:
                         "event_id": "",
                         "source_span": span.span_id,
                     })
+
+        if not default_lyric_rows:
+            default_lyric_rows = [{
+                "syllable": "", "verse": 1, "event_ids": "",
+                "syllabic": "single", "source_span": "",
+            }]
+        if not default_chord_rows:
+            default_chord_rows = [{
+                "chord": "", "event_id": "", "source_span": "",
+            }]
 
         with st.expander("1. Gắn lời ca vào nốt nhạc", expanded=True):
             st.caption(
