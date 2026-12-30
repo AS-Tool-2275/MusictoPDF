@@ -134,6 +134,7 @@ def invalidate_omr_generated_score() -> None:
         "canonical_musicxml_bridge_attestations",
         "canonical_musicxml_review_attested",
         "canonical_musicxml_reviewer",
+        "canonical_musicxml_source",
     ):
         st.session_state.pop(key, None)
 
@@ -145,7 +146,7 @@ st.markdown(
     1. **Phân tích nguồn:** kiểm tra trang, ảnh và vị trí khuông nhạc.
     2. **Nhận diện & kiểm duyệt:** OCR cho lời ca; OMR cho nốt nhạc (cần engine OMR tương thích).
     3. **Tải PDF trình chiếu 16:9:** có thể xuất trực tiếp từ PDF nguồn, không cần MusicXML.
-    4. **Tái khắc PDF vector:** tải MusicXML đã kiểm duyệt, chạy Semantic QA và xác nhận người kiểm duyệt.
+    4. **Tái khắc PDF vector:** tự dùng MusicXML đã tạo/nạp trong phiên; chỉ upload nếu muốn thay bằng file khác.
 
     **Lưu ý:** PDF trình chiếu giữ hình ảnh gốc; PDF vector là bản dàn trang lại từ MusicXML. Hiện app chưa tự chuyển PDF thành MusicXML hoàn chỉnh.
     """
@@ -178,6 +179,7 @@ if uploaded is not None:
         st.session_state.pop("canonical_musicxml_bridge_attestations", None)
         st.session_state.pop("canonical_musicxml_review_attested", None)
         st.session_state.pop("canonical_musicxml_reviewer", None)
+        st.session_state.pop("canonical_musicxml_source", None)
         st.session_state["selected_source_sha256"] = uploaded_sha256
 
     st.caption(f"Tệp đã chọn: {uploaded.name}")
@@ -967,6 +969,7 @@ if analysis is not None:
                 st.session_state["canonical_musicxml_bytes"] = bridged_musicxml
                 st.session_state["canonical_musicxml_sha256"] = sha256(bridged_musicxml).hexdigest()
                 st.session_state["canonical_musicxml_name"] = uploaded.name.rsplit(".", 1)[0] + "_ScoreFlow.musicxml"
+                st.session_state["canonical_musicxml_source"] = "omr_bridge"
                 st.session_state["canonical_musicxml_bridge_attestations"] = {
                     "lyrics_reviewed": lyrics_reviewed,
                     "chords_reviewed": chords_reviewed,
@@ -1032,23 +1035,42 @@ if analysis is not None:
         )
 
 st.divider()
-st.subheader("Bước 4 · Tái khắc PDF vector 16:9 — cần MusicXML đã kiểm duyệt")
+st.subheader("Bước 4 · Tái khắc PDF vector 16:9")
 st.caption(
-    "Nạp MusicXML 4.0 đã được kiểm duyệt để dàn trang và tái khắc thành PDF vector. "
+    "ScoreFlow tự dùng MusicXML đã tạo từ OMR hoặc đã nạp trước đó trong phiên làm việc. "
+    "Bạn không cần upload lại file. Chỉ mở phần thay thế khi muốn dùng một MusicXML khác. "
     "Đầu ra giữ nguyên các event, pitch, duration, lyric và quan hệ notation trong canonical score. "
-    "OMR JSON là dữ liệu ứng viên, chưa phải MusicXML; cần chuyển đổi và kiểm duyệt riêng trước khi nạp. "
-    "PDF xuất từ ảnh nguồn phía trên là luồng bảo toàn ảnh riêng, không phải bản tái khắc."
+    "OMR JSON vẫn chỉ là dữ liệu ứng viên; cần chuyển đổi và kiểm duyệt riêng trước khi tạo MusicXML. "
+    "PDF xuất từ ảnh nguồn ở Bước 3 là luồng bảo toàn ảnh riêng, không phải bản tái khắc."
 )
-score_xml_upload = st.file_uploader(
-    "Tải MusicXML đã kiểm duyệt (hoặc tạo từ OMR ở phần trên)",
-    type=["musicxml", "xml"],
-    accept_multiple_files=False,
-    key="canonical_musicxml_upload",
-    help=(
-        "Có thể nạp MusicXML từ bên ngoài hoặc sử dụng MusicXML được tạo từ OMR đã kiểm duyệt ở trên. "
-        "Profile hiện hỗ trợ MusicXML 4.0 score-partwise, một part."
-    ),
-)
+canonical_musicxml_bytes = st.session_state.get("canonical_musicxml_bytes")
+canonical_musicxml_name = st.session_state.get("canonical_musicxml_name", "ScoreFlow.musicxml")
+score_xml_upload = None
+if canonical_musicxml_bytes:
+    musicxml_source = st.session_state.get("canonical_musicxml_source")
+    if musicxml_source == "omr_bridge":
+        st.success("Đã có MusicXML 4.0 tạo từ OMR đã kiểm duyệt ở bước trên. Bước 4 sẽ sử dụng trực tiếp file này.")
+    else:
+        st.success(f"Đang sử dụng MusicXML trong phiên làm việc: {canonical_musicxml_name}")
+    st.caption("Bạn có thể tiếp tục Semantic QA và tái khắc ngay bên dưới.")
+    with st.expander("Thay bằng một file MusicXML khác (không bắt buộc)", expanded=False):
+        score_xml_upload = st.file_uploader(
+            "Chọn MusicXML thay thế",
+            type=["musicxml", "xml"],
+            accept_multiple_files=False,
+            key="canonical_musicxml_upload",
+            help="Chỉ dùng khi bạn muốn thay MusicXML hiện tại. Profile hỗ trợ MusicXML 4.0 score-partwise, một part.",
+        )
+else:
+    st.info("Chưa có MusicXML trong phiên. Tải file đã kiểm duyệt tại đây hoặc quay lại bước OMR để tạo MusicXML.")
+    score_xml_upload = st.file_uploader(
+        "Tải MusicXML đã kiểm duyệt",
+        type=["musicxml", "xml"],
+        accept_multiple_files=False,
+        key="canonical_musicxml_upload",
+        help="Hỗ trợ MusicXML 4.0 score-partwise, một part.",
+    )
+
 score_xml_hash = st.session_state.get("canonical_musicxml_sha256")
 if score_xml_upload is not None:
     score_xml_bytes = score_xml_upload.getvalue()
@@ -1058,9 +1080,11 @@ if score_xml_upload is not None:
         st.session_state.pop("canonical_score_render", None)
         st.session_state.pop("canonical_musicxml_review_attested", None)
         st.session_state.pop("canonical_musicxml_reviewer", None)
+        st.session_state.pop("canonical_musicxml_bridge_attestations", None)
         st.session_state["canonical_musicxml_sha256"] = score_xml_hash
         st.session_state["canonical_musicxml_bytes"] = score_xml_bytes
         st.session_state["canonical_musicxml_name"] = score_xml_upload.name
+        st.session_state["canonical_musicxml_source"] = "external_upload"
 
     if st.button("Đọc và kiểm tra MusicXML", key="load_canonical_musicxml"):
         try:
