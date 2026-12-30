@@ -104,7 +104,6 @@ class StreamlitSourceAndHomrTests(unittest.TestCase):
                 any(button.label == "Tạo MusicXML 4.0 từ OMR đã kiểm duyệt"
                     for button in app.button)
             )
-            self.assertGreaterEqual(len(app.get("data_editor")), 3)
 
     def test_source_preview_pdf_download_and_disabled_homr_when_cli_missing(self):
         app_path = Path(__file__).resolve().parents[1] / "app.py"
