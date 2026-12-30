@@ -232,8 +232,14 @@ if analysis is not None:
                 st.session_state["text_recognition_artifact"] = text_agent.recognize(analysis)
         except RuntimeError as exc:
             st.warning(
-                f"{exc} Cài runtime tùy chọn bằng lệnh: "
-                "`python -m pip install -r requirements-recognition.txt`."
+                f"{exc} Vietnamese OCR là runtime tùy chọn. Trong môi trường Python 3.11, "
+                "cài PaddlePaddle CPU trước, sau đó cài các dependency OCR:"
+            )
+            st.code(
+                "python -m pip install paddlepaddle==3.2.0 "
+                "-i https://www.paddlepaddle.org.cn/packages/stable/cpu/\n"
+                "python -m pip install -r requirements-recognition.txt",
+                language="bash",
             )
         except (ValueError, OSError) as exc:
             st.error(f"Text Recognition Agent không thể hoàn tất: {exc}")
