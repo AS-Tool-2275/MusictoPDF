@@ -24,7 +24,7 @@ from .evaluation import (
     TextRecognitionMatch,
     evaluate_text_recognition,
 )
-from .preview import render_text_overlay
+from .preview import render_music_overlay, render_text_overlay
 from .review import TextReviewDecision, apply_text_reviews
 from .music_review import MusicReviewDecision, apply_music_reviews
 from .musicxml_bridge import (
@@ -82,6 +82,7 @@ __all__ = [
     "classify_text_spans",
     "evaluate_text_recognition",
     "render_text_overlay",
+    "render_music_overlay",
     "apply_text_reviews",
     "apply_music_reviews",
     "evaluate_music_recognition",
