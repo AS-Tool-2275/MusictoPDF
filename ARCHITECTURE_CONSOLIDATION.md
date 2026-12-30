@@ -37,11 +37,15 @@ work. A stage marked NOT_CONNECTED is not a successful stage.
 9. **Renderer benchmark** — scoreflow.engraving.benchmark renders the same
    canonical score/MusicXML with Python-native and Verovio, reports timing/QA/
    semantic integrity, and does not select a winner automatically.
-10. **Output package** — scoreflow.output_package builds a traceable ZIP containing
+10. **Unsupported MusicXML preview** — when canonical import explicitly rejects a
+    source construct, app.py can offer a direct Verovio preview with a REVIEW watermark.
+    It is not loaded as a canonical score, does not pass semantic QA, and cannot be
+    promoted to release-ready. Invalid XML still fails.
+11. **Output package** — scoreflow.output_package builds a traceable ZIP containing
     available deliverables, recognition evidence, Process Log, layout map,
     benchmark and reports. A ZIP may be partial; the manifest lists hashes and
     blockers. Session artifacts remain available for sequential downloads.
-11. **Process Log / DAG** — scoreflow.pipeline.dag defines and validates the
+12. **Process Log / DAG** — scoreflow.pipeline.dag defines and validates the
     18-stage dependency graph. app.py derives statuses from observed artifacts.
     Missing workers are not marked PASS.
 
@@ -66,7 +70,7 @@ and watermark retained. Packaging a file does not upgrade its QA state.
   round-tripping.
 - Single layout-controller entry point and explicit fallback REVIEW status.
 - Actual-PDF checks plus migrated advanced raster/text-geometry QA.
-- Same-input Python-native / Verovio benchmark.
+- Same-input Python-native / Verovio benchmark and watermarked raw-source preview fallback.
 - Review-first Tesseract text adapter and preview-only OMR mask proposal.
 - 18-stage DAG validation and an evidence-backed Process Log.
 - Requirements for Verovio and advanced visual QA.
@@ -92,10 +96,18 @@ and watermark retained. Packaging a file does not upgrade its QA state.
 
 ## Validation evidence
 
-- GitHub Actions workflow ScoreFlow Python-native foundation, run #1094,
-  commit ed0604f6e6e3b7c7e59fce558d8011a7e6b1b8d2: dependency installation,
-  Python compilation and test suite all PASS.
+- GitHub Actions workflow ScoreFlow Python-native foundation, run #1102,
+  commit 3de593017c568a4bcd299db9783f3dac7e548189: dependency installation,
+  Python compilation and all 202 tests PASS.
 - The renderer benchmark unit fixture exercises both Python-native and Verovio.
+- HAC_Final.musicxml was located in the Library (71,547 bytes; SHA-256
+  22da91b23dbc702e1b5637f1f5c61cc94f0698ce529605f44a2b08cd68c23802). Static
+  structural inspection confirms that the current canonical importer still rejects
+  some source presentation/playback constructs in this file (lyric placement/font
+  attributes, system-layout details, direction/dynamics, measure tempo, and a hidden
+  offset harmony). The Verovio raw-source preview fallback is intended to provide a
+  watermarked REVIEW output for this gap; the actual HAC file has not yet been run
+  through that new fallback in CI or Streamlit Cloud.
 - A prior real-score artifact set for HAC_Final exists in the Library. Its
   previous PDF Visual QA status was REVIEW, with text collisions, tight word
   gaps, page overflow and staff/lyric and lyric/chord clearance findings. That
