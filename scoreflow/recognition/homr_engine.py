@@ -300,8 +300,12 @@ class HomrMusicRecognitionEngine:
         self.config = config or HomrConfig()
         self.engine_id = f"homr-cli:{Path(self.config.executable).name}"
 
+    def resolve_executable(self) -> str | None:
+        """Return the executable path when the configured HOMR CLI is available."""
+        return shutil.which(self.config.executable)
+
     def recognize_page(self, page: PageAnalysis) -> MusicPageObservations:
-        executable = shutil.which(self.config.executable)
+        executable = self.resolve_executable()
         if executable is None:
             raise HomrExecutionError(
                 f"HOMR executable {self.config.executable!r} was not found. "
