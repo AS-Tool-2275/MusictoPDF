@@ -94,6 +94,13 @@ A QA REVIEW result produces a watermarked preview; FAIL blocks PDF output.
 - scoreflow/engraving: Bravura SMuFL assets and Python-native vector renderer.
 - scoreflow/presentation: source-preserving and staff-system widescreen PDF export.
 
+### 5. Format trình chiếu 2027
+
+- Tham chiếu nghiệm thu: [docs/FORMAT_2027_ACCEPTANCE_VI.md](docs/FORMAT_2027_ACCEPTANCE_VI.md).
+- Canvas 16:9, lyric tiếng Việt Unicode lớn/rõ, chord và section label có anchor, hỗ trợ nhiều verse và nhiều staff trong một system.
+- Số system mỗi trang được quyết định theo chiều cao thực và số lane lời; không khóa cứng bốn system/trang.
+- Luồng Text/Lyric OCR, Chord OCR và OMR chạy độc lập; chỉ ghép tại reconciliation. Candidate chưa được xác minh vẫn ở REVIEW.
+
 ## Run locally
 
 Python 3.11 is the tested ScoreFlow runtime.
