@@ -1302,6 +1302,7 @@ if canonical_score is not None:
                     and bool(reviewer_id.strip())
                     and visual_qa.get("release_ready") is True
                     and source_layout_pass
+                    and rendered_artifact.report.get("layout_status") == "PASS"
                 )
                 if not visual_qa.get("release_ready"):
                     rendered_artifact.report.setdefault("release_blockers", []).append(
@@ -1310,6 +1311,10 @@ if canonical_score is not None:
                 if not source_layout_pass:
                     rendered_artifact.report.setdefault("release_blockers", []).append(
                         "Source Layout Map is REVIEW; source-system layout is not verified."
+                    )
+                if rendered_artifact.report.get("layout_status") != "PASS":
+                    rendered_artifact.report.setdefault("release_blockers", []).append(
+                        "Layout authority is REVIEW; no verified source-system break map is available."
                     )
                 rendered_artifact.report["preview_only"] = not rendered_artifact.report["release_ready"]
                 st.session_state["canonical_score_render"] = rendered_artifact
@@ -1439,6 +1444,7 @@ if package_artifacts:
         package_gates["pdf_visual_qa"] = rendered.report.get("pdf_visual_qa", {}).get("status") == "PASS"
         source_map_status = rendered.report.get("source_layout_map", {}).get("status")
         package_gates["source_layout_map"] = source_map_status in {"PASS", "NOT_REQUIRED"}
+        package_gates["layout_authority"] = rendered.report.get("layout_status") == "PASS"
         if not rendered.report.get("release_ready"):
             package_blockers.append("Vector PDF is not release-ready.")
     else:
