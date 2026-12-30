@@ -440,7 +440,12 @@ if analysis is not None:
         for item in music_artifact.candidates:
             pitch_value = ""
             if item.pitch is not None:
-                accidental = "#" if item.pitch.alter == 1 else "b" if item.pitch.alter == -1 else ""
+                accidental = (
+                    "##" if item.pitch.alter == 2 else
+                    "bb" if item.pitch.alter == -2 else
+                    "#" if item.pitch.alter == 1 else
+                    "b" if item.pitch.alter == -1 else ""
+                )
                 pitch_value = f"{item.pitch.step}{accidental}{item.pitch.octave}"
             duration_value = (
                 "" if item.duration is None else
@@ -460,6 +465,7 @@ if analysis is not None:
                 "onset": f"{item.onset.numerator}/{item.onset.denominator}",
                 "notated_type": item.notated_type or "",
                 "dots": item.dots,
+                "accidental": "" if item.accidental is None else item.accidental.value,
                 "tie_start": item.tie_start,
                 "tie_stop": item.tie_stop,
                 "beams": json.dumps(
@@ -496,16 +502,23 @@ if analysis is not None:
                 "staff": st.column_config.NumberColumn("Khuông", disabled=True),
                 "measure": st.column_config.TextColumn("Ô nhịp · cần xác nhận"),
                 "onset": st.column_config.TextColumn("Onset", disabled=True),
-                "notated_type": st.column_config.TextColumn("Loại nốt", disabled=True),
-                "dots": st.column_config.NumberColumn("Chấm", disabled=True),
-                "tie_start": st.column_config.CheckboxColumn("Tie start", disabled=True),
-                "tie_stop": st.column_config.CheckboxColumn("Tie stop", disabled=True),
+                "notated_type": st.column_config.SelectboxColumn(
+                    "Loại nốt", options=["", "maxima", "long", "breve", "whole", "half",
+                                          "quarter", "eighth", "16th", "32nd", "64th"],
+                    required=False,
+                ),
+                "dots": st.column_config.NumberColumn("Chấm", min_value=0, max_value=4, step=1),
+                "accidental": st.column_config.SelectboxColumn(
+                    "Dấu hóa", options=["", "flat", "natural", "sharp", "double-flat", "double-sharp"],
+                    required=False,
+                ),
+                "tie_start": st.column_config.CheckboxColumn("Tie bắt đầu"),
+                "tie_stop": st.column_config.CheckboxColumn("Tie kết thúc"),
                 "beams": st.column_config.TextColumn("Beam evidence", disabled=True),
                 "bbox": st.column_config.TextColumn("Bằng chứng bbox", disabled=True),
                 "review_note": st.column_config.TextColumn("Ghi chú"),
             },
-            disabled=["event_id", "confidence", "page", "staff", "onset", "notated_type", "dots",
-                      "tie_start", "tie_stop", "beams", "bbox"],
+            disabled=["event_id", "confidence", "page", "staff", "onset", "beams", "bbox"],
         )
         if st.button("Lưu kiểm duyệt OMR", key="save_music_review"):
             try:
@@ -523,27 +536,43 @@ if analysis is not None:
                     note = str(row.get("review_note", "")).strip() or None
                     pitch = None
                     duration = None
+                    accidental_map = {
+                        "": None,
+                        "flat": Accidental.FLAT,
+                        "natural": Accidental.NATURAL,
+                        "sharp": Accidental.SHARP,
+                        "double-flat": Accidental.DOUBLE_FLAT,
+                        "double-sharp": Accidental.DOUBLE_SHARP,
+                    }
+                    accidental_value = str(row.get("accidental", "")).strip()
+                    if accidental_value not in accidental_map:
+                        raise ValueError(f"{event_id}: dấu hóa không được hỗ trợ.")
+                    reviewed_accidental = accidental_map[accidental_value]
+                    notated_type = str(row.get("notated_type", "")).strip()
+                    dots = int(row.get("dots", 0) or 0)
+                    tie_start = bool(row.get("tie_start", False))
+                    tie_stop = bool(row.get("tie_stop", False))
                     if status is RecognitionStatus.CONFIRMED:
                         if not is_rest:
-                            match = re.fullmatch(r"([A-G])([#b]?)([0-9]+)", pitch_text)
+                            match = re.fullmatch(r"([A-G])([#b]{0,2})([0-9]+)", pitch_text)
                             if not match:
-                                raise ValueError(f"{event_id}: pitch phải có dạng C4, F#4 hoặc Bb3.")
+                                raise ValueError(
+                                    f"{event_id}: pitch phải có dạng C4, F#4, Bb3, C##4 hoặc Bbb3."
+                                )
                             step, accidental_text, octave_text = match.groups()
-                            alter = Fraction(1 if accidental_text == "#" else -1 if accidental_text == "b" else 0)
-                            pitch = Pitch(step, int(octave_text), alter)
+                            alter_map = {"": 0, "#": 1, "b": -1, "##": 2, "bb": -2}
+                            pitch = Pitch(step, int(octave_text), Fraction(alter_map[accidental_text]))
                         try:
                             duration = Duration(Fraction(duration_text))
                         except (ValueError, ZeroDivisionError) as exc:
                             raise ValueError(f"{event_id}: duration phải là phân số dương hợp lệ.") from exc
                     else:
                         if pitch_text:
-                            match = re.fullmatch(r"([A-G])([#b]?)([0-9]+)", pitch_text)
+                            match = re.fullmatch(r"([A-G])([#b]{0,2})([0-9]+)", pitch_text)
                             if match:
                                 step, accidental_text, octave_text = match.groups()
-                                pitch = Pitch(
-                                    step, int(octave_text),
-                                    Fraction(1 if accidental_text == "#" else -1 if accidental_text == "b" else 0),
-                                )
+                                alter_map = {"": 0, "#": 1, "b": -1, "##": 2, "bb": -2}
+                                pitch = Pitch(step, int(octave_text), Fraction(alter_map[accidental_text]))
                         if duration_text:
                             try:
                                 duration = Duration(Fraction(duration_text))
@@ -557,6 +586,11 @@ if analysis is not None:
                         or note != original.review_note
                         or measure_number != original.measure_number
                         or chord_tone != original.chord_tone
+                        or reviewed_accidental != original.accidental
+                        or notated_type != (original.notated_type or "")
+                        or dots != original.dots
+                        or tie_start != original.tie_start
+                        or tie_stop != original.tie_stop
                     )
                     if changed:
                         decisions.append(MusicReviewDecision(
@@ -569,6 +603,12 @@ if analysis is not None:
                             is_rest=is_rest,
                             measure_number=measure_number,
                             chord_tone=chord_tone,
+                            accidental=reviewed_accidental,
+                            clear_accidental=not bool(accidental_value),
+                            notated_type=notated_type,
+                            dots=dots,
+                            tie_start=tie_start,
+                            tie_stop=tie_stop,
                         ))
                 if not decisions:
                     st.warning("Chưa có ứng viên OMR nào thay đổi.")
