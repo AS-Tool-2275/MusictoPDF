@@ -204,9 +204,6 @@ if uploaded is not None:
         st.session_state.pop("canonical_musicxml_source", None)
         st.session_state.pop("presentation_pdf_bytes", None)
         st.session_state.pop("presentation_pdf_name", None)
-    st.session_state.pop("presentation_vector_audit_report", None)
-    st.session_state.pop("_vector_profile", None)
-    st.session_state.pop("_vector_profile_sha256", None)
         st.session_state.pop("presentation_vector_audit_report", None)
         st.session_state.pop("_vector_profile", None)
         st.session_state.pop("_vector_profile_sha256", None)
@@ -230,6 +227,9 @@ else:
     st.session_state.pop("music_recognition_artifact", None)
     st.session_state.pop("presentation_pdf_bytes", None)
     st.session_state.pop("presentation_pdf_name", None)
+    st.session_state.pop("presentation_vector_audit_report", None)
+    st.session_state.pop("_vector_profile", None)
+    st.session_state.pop("_vector_profile_sha256", None)
     st.session_state.pop("source_layout_mapping", None)
     st.session_state.pop("source_layout_map_report", None)
     st.session_state.pop("legacy_omr_mask_pages", None)
@@ -1185,16 +1185,18 @@ if analysis is not None:
             "Không di chuyển, thêm, xóa hay nhận dạng lại nốt nhạc. "
             "Nếu bản nhiều bè bị tách sai cụm, hãy quay lại chế độ giữ nguyên trang."
         )
+    elif presentation_mode.startswith("Giữ notation vector"):
+        st.info(
+            "Giữ nguyên nội dung PDF dạng vector trên từng slide 16:9. "
+            "Chế độ này không tái dàn lại lời/hợp âm và không tạo MusicXML."
+        )
     else:
         st.info(
             "Giữ nguyên toàn bộ hình ảnh từng trang và căn vào khung 16:9. "
             "Đây là bản trình chiếu bảo toàn ảnh, không phải bản tái khắc vector."
         )
-    if presentation_mode.startswith("Giữ notation vector"):
-        st.info(
-            "Giữ nguyên nội dung PDF dạng vector trên từng slide 16:9. "
-            "Chế độ này không tái dàn lại lời/hợp âm và không tạo MusicXML."
-        )
+    if not presentation_mode.startswith("Giữ notation vector"):
+        st.session_state.pop("presentation_vector_audit_report", None)
     try:
         if presentation_mode.startswith("Giữ notation vector"):
             presentation_pdf = export_vector_preserving_pdf(
