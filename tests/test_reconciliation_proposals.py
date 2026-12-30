@@ -150,25 +150,35 @@ class ReconciliationProposalTests(unittest.TestCase):
         self.assertEqual(proposal.event_ids, ())
         self.assertIn("ambiguous", proposal.reason.lower())
 
-    def test_missing_verse_or_line_identity_stays_unresolved(self):
+    def test_missing_line_identity_stays_unresolved(self):
         text = TextRecognitionArtifact(
             SOURCE, "text-test",
-            (
-                text_span("t1", "Hồng", 0.20, line_index=None),
-                text_span("t2", "ân", 0.48, verse_number=None),
-            ),
+            (text_span("t1", "Hồng", 0.20, line_index=None),),
         )
         music = MusicRecognitionArtifact(
             SOURCE, "music-test",
-            (
-                note_candidate("e1", 0.21, 0, onset=Fraction(0)),
-                note_candidate("e2", 0.49, 1, onset=Fraction(1)),
-            ),
+            (note_candidate("e1", 0.21, 0, onset=Fraction(0)),),
         )
 
-        proposals = propose_anchor_reconciliation(text, music).proposals
-        self.assertTrue(all(item.event_ids == () for item in proposals))
-        self.assertTrue(all(item.status is RecognitionStatus.REVIEW for item in proposals))
+        proposal = propose_anchor_reconciliation(text, music).proposals[0]
+        self.assertEqual(proposal.event_ids, ())
+        self.assertEqual(proposal.status, RecognitionStatus.REVIEW)
+
+    def test_missing_verse_number_keeps_line_based_proposal_review_only(self):
+        text = TextRecognitionArtifact(
+            SOURCE, "text-test",
+            (text_span("t1", "Hồng", 0.20, verse_number=None, line_index=0),),
+        )
+        music = MusicRecognitionArtifact(
+            SOURCE, "music-test",
+            (note_candidate("e1", 0.21, 0, onset=Fraction(0)),),
+        )
+
+        proposal = propose_anchor_reconciliation(text, music).proposals[0]
+        self.assertEqual(proposal.event_ids, ("e1",))
+        self.assertIsNone(proposal.verse_number)
+        self.assertEqual(proposal.status, RecognitionStatus.REVIEW)
+        self.assertIn("verse number is unconfirmed", proposal.reason)
 
     def test_mismatched_page_image_hash_blocks_all_page_anchors(self):
         text = TextRecognitionArtifact(
