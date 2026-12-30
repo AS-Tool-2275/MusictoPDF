@@ -21,6 +21,7 @@ from scoreflow.recognition import (
     PaddleTextRecognitionAgent,
     TextRecognitionAgentConfig,
     RecognitionStatus,
+    TextRecognitionArtifact,
     TextRole,
     TextReviewDecision,
     apply_text_reviews,
@@ -72,6 +73,7 @@ from scoreflow.engraving.benchmark import (
     render_musicxml_source_preview,
 )
 from scoreflow.pipeline.dag import session_process_log
+from scoreflow.recognition.reconciliation import propose_anchor_reconciliation
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -810,28 +812,86 @@ if analysis is not None:
         st.caption(
             "Luồng này chuyển các event CONFIRMED sang canonical score. "
             "Mỗi event phải có ô nhịp, cao độ/trường độ chính xác và khóa nhạc của từng khuông. "
-            "Lời ca/hợp âm được gắn thủ công theo event ID; hệ thống không tự đoán vị trí."
+            "ScoreFlow đề xuất anchor lời/hợp âm dựa trên bằng chứng hình học cùng trang/khuông; "
+            "mọi đề xuất vẫn ở REVIEW và phải được đối chiếu trước khi tạo MusicXML."
         )
         confirmed_text_artifact = st.session_state.get("text_recognition_artifact")
         default_lyric_rows = []
         default_chord_rows = []
+        anchor_proposal_artifact = None
+        proposal_by_span = {}
+        if confirmed_text_artifact is not None and music_artifact is not None:
+            confirmed_anchor_spans = tuple(
+                span for span in confirmed_text_artifact.spans
+                if span.status is RecognitionStatus.CONFIRMED
+                and span.role in {TextRole.LYRIC, TextRole.CHORD}
+            )
+            if confirmed_anchor_spans:
+                try:
+                    confirmed_anchor_text = TextRecognitionArtifact(
+                        source_sha256=confirmed_text_artifact.source_sha256,
+                        producer_id=confirmed_text_artifact.producer_id,
+                        spans=confirmed_anchor_spans,
+                    )
+                    anchor_proposal_artifact = propose_anchor_reconciliation(
+                        confirmed_anchor_text, music_artifact
+                    )
+                    proposal_by_span = {
+                        item.span_id: item
+                        for item in anchor_proposal_artifact.proposals
+                    }
+                    st.session_state["anchor_proposal_artifact"] = anchor_proposal_artifact
+                except ValueError as exc:
+                    st.warning(f"Không thể đề xuất anchor từ bằng chứng nguồn: {exc}")
+                    st.session_state.pop("anchor_proposal_artifact", None)
         if confirmed_text_artifact is not None:
             for span in confirmed_text_artifact.spans:
                 if span.status is not RecognitionStatus.CONFIRMED:
                     continue
+                proposal = proposal_by_span.get(span.span_id)
+                suggested_event_id = (
+                    proposal.proposed_event_id
+                    if proposal is not None and proposal.proposed_event_id is not None
+                    else ""
+                )
+                proposal_status = (
+                    "REVIEW" if proposal is not None and proposal.event_ids
+                    else "UNRESOLVED"
+                )
+                proposal_confidence = (
+                    round(proposal.confidence, 3) if proposal is not None else 0.0
+                )
+                proposal_reason = (
+                    proposal.reason if proposal is not None
+                    else "Chưa có đề xuất anchor; cần kiểm tra thủ công."
+                )
                 if span.role is TextRole.LYRIC:
-                    for token in span.text.split():
+                    tokens = span.text.split()
+                    for token_index, token in enumerate(tokens):
+                        # One source OCR box containing multiple syllables is not
+                        # assigned to multiple notes by positional guesswork.
+                        event_ids_value = (
+                            suggested_event_id
+                            if len(tokens) == 1 and proposal_status == "REVIEW"
+                            else ""
+                        )
                         default_lyric_rows.append({
                             "syllable": token,
                             "verse": span.verse_number or 1,
-                            "event_ids": "",
+                            "event_ids": event_ids_value,
                             "syllabic": span.syllabic or "single",
+                            "anchor_status": proposal_status,
+                            "anchor_confidence": proposal_confidence,
+                            "anchor_reason": proposal_reason,
                             "source_span": span.span_id,
                         })
                 elif span.role is TextRole.CHORD:
                     default_chord_rows.append({
                         "chord": span.text,
-                        "event_id": "",
+                        "event_id": suggested_event_id if proposal_status == "REVIEW" else "",
+                        "anchor_status": proposal_status,
+                        "anchor_confidence": proposal_confidence,
+                        "anchor_reason": proposal_reason,
                         "source_span": span.span_id,
                     })
 
@@ -847,9 +907,9 @@ if analysis is not None:
 
         with st.expander("1. Gắn lời ca vào nốt nhạc", expanded=True):
             st.caption(
-                "OCR đã CONFIRMED được tách thành các âm tiết gợi ý theo khoảng trắng. "
-                "Bạn phải kiểm tra từng dòng và nhập event ID; nhiều ID phân cách bằng dấu phẩy "
-                "được dùng khi một âm tiết ngân qua nhiều nốt."
+                "Các anchor được đề xuất theo thứ tự trái→phải và hiển thị confidence/lý do. "
+                "REVIEW không phải xác nhận. Box OCR chứa nhiều âm tiết, melisma, hoặc trường hợp "
+                "không rõ verse/system phải được gắn event ID thủ công; nhiều ID phân cách bằng dấu phẩy."
             )
             lyric_editor = st.data_editor(
                 default_lyric_rows,
@@ -864,12 +924,18 @@ if analysis is not None:
                     "syllabic": st.column_config.SelectboxColumn(
                         "Kiểu âm tiết", options=["single", "begin", "middle", "end"], required=True
                     ),
+                    "anchor_status": st.column_config.TextColumn("Anchor status", disabled=True),
+                    "anchor_confidence": st.column_config.NumberColumn("Anchor confidence", disabled=True, format="%.3f"),
+                    "anchor_reason": st.column_config.TextColumn("Lý do đề xuất", disabled=True),
                     "source_span": st.column_config.TextColumn("OCR span", disabled=True),
                 },
             )
 
         with st.expander("2. Gắn hợp âm vào nốt nhạc", expanded=False):
-            st.caption("Mỗi hợp âm cần một event ID làm điểm neo. Hợp âm chưa được gắn sẽ không được xuất.")
+            st.caption(
+                "Hợp âm được đề xuất anchor gần nhất trên cùng trang/khuông. "
+                "Đề xuất vẫn ở REVIEW; trường hợp có nhiều notehead đồng vị trí cần chọn thủ công."
+            )
             chord_editor = st.data_editor(
                 default_chord_rows,
                 key=f"omr_chord_anchor_editor_{music_key}",
@@ -879,6 +945,9 @@ if analysis is not None:
                 column_config={
                     "chord": st.column_config.TextColumn("Ký hiệu hợp âm", required=True),
                     "event_id": st.column_config.TextColumn("Event ID neo"),
+                    "anchor_status": st.column_config.TextColumn("Anchor status", disabled=True),
+                    "anchor_confidence": st.column_config.NumberColumn("Anchor confidence", disabled=True, format="%.3f"),
+                    "anchor_reason": st.column_config.TextColumn("Lý do đề xuất", disabled=True),
                     "source_span": st.column_config.TextColumn("OCR span", disabled=True),
                 },
             )
@@ -1495,7 +1564,10 @@ process_statuses = {
         else "NOT_CONNECTED"
     ),
     "typography_resolution": "NOT_CONNECTED",
-    "reconciliation": "NOT_CONNECTED",
+    "reconciliation": (
+        "REVIEW" if st.session_state.get("anchor_proposal_artifact") is not None
+        else "NOT_CONNECTED"
+    ),
     "layout": (
         "REVIEW" if process_score is None and st.session_state.get("unsupported_musicxml_bytes") else
         "PENDING" if process_score is None else
@@ -1559,6 +1631,16 @@ if music_for_package is not None:
         "data": json.dumps(music_for_package.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"),
         "mime": "application/json",
         "role": "music_recognition_evidence",
+    })
+anchor_proposals_for_package = st.session_state.get("anchor_proposal_artifact")
+if anchor_proposals_for_package is not None:
+    package_artifacts.append({
+        "file_name": "anchor_proposals.json",
+        "data": json.dumps(
+            anchor_proposals_for_package.to_dict(), ensure_ascii=False, indent=2
+        ).encode("utf-8"),
+        "mime": "application/json",
+        "role": "review_only_anchor_proposals",
     })
 if process_source_map:
     package_artifacts.append({
