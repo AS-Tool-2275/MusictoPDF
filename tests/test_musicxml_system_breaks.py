@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from fractions import Fraction
 
 from scoreflow.domain.models import Duration, Measure, NoteEvent, Pitch, ScoreDocument, StaffSystem
 from scoreflow.domain.musicxml import export_musicxml, import_musicxml
@@ -14,7 +15,7 @@ def make_score() -> ScoreDocument:
         measures=(
             Measure("m1", "1", (NoteEvent("e1", Duration(1), Pitch("C", 4)),)),
             Measure("m2", "2", (NoteEvent("e2", Duration(2), Pitch("D", 4)),)),
-            Measure("m3", "3", (NoteEvent("e3", Duration(1, 2), Pitch("E", 4)),)),
+            Measure("m3", "3", (NoteEvent("e3", Duration(Fraction(1, 2)), Pitch("E", 4)),)),
         ),
         systems=(
             StaffSystem("s1", ("m1", "m2"), 1, 0, 1),
