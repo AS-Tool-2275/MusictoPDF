@@ -775,6 +775,15 @@ if analysis is not None:
             key_count = int(selected_key.split()[0])
             key_value = KeySignature(key_count if "thăng" in selected_key else -key_count, "major")
 
+        selected_key_mode = st.selectbox(
+            "Kiểu hóa biểu",
+            ["major", "minor"],
+            key=f"omr_key_mode_{music_key}",
+            help="Đây là mode của hóa biểu trong MusicXML, không tự suy ra từ giai điệu.",
+        )
+        if key_value is not None:
+            key_value = KeySignature(key_value.fifths, selected_key_mode)
+
         time_reviewed = selected_time != "— Chưa xác định —"
         key_reviewed = selected_key != "— Chưa xác định —"
         lyrics_reviewed = st.checkbox(
