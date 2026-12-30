@@ -27,6 +27,9 @@ from .evaluation import (
 from .preview import render_text_overlay
 from .review import TextReviewDecision, apply_text_reviews
 from .music_review import MusicReviewDecision, apply_music_reviews
+from .musicxml_bridge import (
+    ChordAnchor, LyricAnchor, MusicXMLBridgeError, build_score_from_reviewed_music,
+)
 from .music_evaluation import MusicRecognitionEvaluation, evaluate_music_recognition
 from .json_music_engine import JSONMusicRecognitionEngine, MusicEnginePayloadError
 from .homr_engine import HomrConfig, HomrExecutionError, HomrMusicRecognitionEngine
@@ -43,6 +46,10 @@ __all__ = [
     "AgentRunResult",
     "AgentStatus",
     "MusicRecognitionArtifact",
+    "MusicXMLBridgeError",
+    "LyricAnchor",
+    "ChordAnchor",
+    "build_score_from_reviewed_music",
     "MusicMeasureCandidate",
     "MusicMeasureObservation",
     "MusicPageObservations",
