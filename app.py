@@ -459,6 +459,21 @@ if analysis is not None:
             "measure_candidate_count": music_summary["measure_candidate_count"],
             "warnings": music_summary["warnings"],
         })
+        st.markdown("**Bằng chứng vị trí OMR trên bản nhạc nguồn**")
+        st.caption(
+            "Mỗi khung mang event ID và trạng thái để bạn đối chiếu với bản nguồn. "
+            "Vị trí HOMR có thể chỉ là điểm chú ý xấp xỉ; hãy kiểm tra hình nốt thực tế."
+        )
+        for source_page in analysis.pages:
+            try:
+                music_overlay = render_music_overlay(source_page, music_artifact)
+                show_image_preview(
+                    music_overlay,
+                    f"Trang {source_page.source_page_number} — event ID và trạng thái OMR",
+                )
+            except ValueError as exc:
+                st.warning(f"Không thể dựng overlay OMR cho trang {source_page.source_page_number}: {exc}")
+
         if music_artifact.measure_candidates:
             st.markdown("**Cấu trúc measure / clef / key / meter — tất cả đang REVIEW**")
             st.dataframe(
