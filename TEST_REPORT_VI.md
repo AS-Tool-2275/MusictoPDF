@@ -2,8 +2,8 @@
 
 ## Latest completed CI run
 
-- Commit tested: `3eb1ad871efeea55996e5de95049612762c48f64`
-- GitHub Actions: https://github.com/AS-Tool-2275/MusictoPDF/actions/runs/52651411714
+- Commit tested: `15227fb382b5b26ef5b3482baf7690136acf7a29`
+- GitHub Actions: https://github.com/AS-Tool-2275/MusictoPDF/actions/runs/52651662099
 - Workflow result: **SUCCESS**
 - Dependency installation: PASS.
 - Python compile: PASS.
