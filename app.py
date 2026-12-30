@@ -67,7 +67,10 @@ from scoreflow.recognition.legacy_adapters import (
     propose_omr_masked_pages,
 )
 from scoreflow.engraving.pdf_visual_qa import inspect_rendered_pdf
-from scoreflow.engraving.benchmark import benchmark_renderers
+from scoreflow.engraving.benchmark import (
+    benchmark_renderers,
+    render_musicxml_source_preview,
+)
 from scoreflow.pipeline.dag import session_process_log
 
 st.set_page_config(
@@ -1155,6 +1158,10 @@ if score_xml_upload is not None:
     if st.session_state.get("canonical_musicxml_sha256") != score_xml_hash:
         st.session_state.pop("canonical_score", None)
         st.session_state.pop("canonical_score_render", None)
+        st.session_state.pop("unsupported_musicxml_bytes", None)
+        st.session_state.pop("unsupported_musicxml_name", None)
+        st.session_state.pop("direct_verovio_preview", None)
+        st.session_state.pop("direct_verovio_preview_report", None)
         st.session_state.pop("canonical_musicxml_review_attested", None)
         st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state.pop("canonical_musicxml_bridge_attestations", None)
@@ -1172,15 +1179,63 @@ if score_xml_upload is not None:
                 st.session_state["canonical_score"] = score
                 st.session_state["canonical_musicxml_bytes"] = score_xml_bytes
                 st.session_state.pop("canonical_score_render", None)
+                st.session_state.pop("unsupported_musicxml_bytes", None)
+                st.session_state.pop("unsupported_musicxml_name", None)
+                st.session_state.pop("direct_verovio_preview", None)
+                st.session_state.pop("direct_verovio_preview_report", None)
         except UnsupportedMusicXMLFeature as exc:
             st.session_state.pop("canonical_score", None)
-            st.error(f"MusicXML có ngữ nghĩa chưa được hỗ trợ; chưa tạo PDF: {exc}")
+            st.session_state["unsupported_musicxml_bytes"] = score_xml_bytes
+            st.session_state["unsupported_musicxml_name"] = score_xml_upload.name
+            st.error(f"MusicXML có ngữ nghĩa chưa được hỗ trợ trong canonical model: {exc}")
         except MusicXMLCodecError as exc:
             st.session_state.pop("canonical_score", None)
+            st.session_state.pop("unsupported_musicxml_bytes", None)
+            st.session_state.pop("direct_verovio_preview", None)
             st.error(f"MusicXML không hợp lệ: {exc}")
         except (ValueError, TypeError, OSError) as exc:
             st.session_state.pop("canonical_score", None)
             st.error(f"Không thể nạp MusicXML: {exc}")
+
+        unsupported_xml = st.session_state.get("unsupported_musicxml_bytes")
+        if unsupported_xml:
+            st.warning(
+                "Canonical ScoreFlow chưa mô hình hóa toàn bộ cấu trúc của file. "
+                "Có thể tạo bản xem trước trực tiếp bằng Verovio; bản này luôn REVIEW, "
+                "không thay thế semantic QA và không được gắn RELEASE_READY."
+            )
+            if st.button(
+                "Tạo Verovio source preview · REVIEW",
+                key="render_unsupported_musicxml_preview",
+            ):
+                try:
+                    with st.spinner("Đang render trực tiếp MusicXML gốc bằng Verovio..."):
+                        preview_pdf, preview_report = render_musicxml_source_preview(unsupported_xml)
+                        preview_qa = inspect_rendered_pdf(preview_pdf, expected_lyrics=())
+                        preview_report["pdf_visual_qa"] = preview_qa
+                        preview_report["release_ready"] = False
+                        st.session_state["direct_verovio_preview"] = preview_pdf
+                        st.session_state["direct_verovio_preview_report"] = preview_report
+                except (RuntimeError, ValueError, OSError) as exc:
+                    st.error(f"Verovio không thể tạo source preview: {exc}")
+            direct_preview = st.session_state.get("direct_verovio_preview")
+            direct_preview_report = st.session_state.get("direct_verovio_preview_report")
+            if direct_preview and direct_preview_report:
+                st.warning("Đây là source preview có watermark REVIEW; canonical semantic validation chưa chạy.")
+                st.json(direct_preview_report)
+                try:
+                    direct_preview_png = render_pdf_preview(direct_preview)
+                    show_image_preview(direct_preview_png, "Verovio direct source preview · REVIEW")
+                except PresentationExportError as exc:
+                    st.warning(f"Không thể xem trước trang đầu: {exc}")
+                safe_base = st.session_state.get("unsupported_musicxml_name", "source.musicxml").rsplit(".", 1)[0]
+                st.download_button(
+                    "Tải Verovio source preview · REVIEW",
+                    data=direct_preview,
+                    file_name=safe_base + "_Verovio_Source_REVIEW.pdf",
+                    mime="application/pdf",
+                    key="download_direct_verovio_source_preview",
+                )
 
 canonical_musicxml_bytes = st.session_state.get("canonical_musicxml_bytes")
 if canonical_musicxml_bytes:
@@ -1455,8 +1510,9 @@ process_statuses = {
         else "FAIL"
     ),
     "render_pdf": (
-        "PENDING" if process_render is None else
-        "PASS" if process_render.report.get("release_ready") else "REVIEW"
+        "PASS" if process_render is not None and process_render.report.get("release_ready") else
+        "REVIEW" if process_render is not None or st.session_state.get("direct_verovio_preview") else
+        "PENDING"
     ),
     "pdf_visual_qa": (
         "PENDING" if process_render is None else
@@ -1528,6 +1584,22 @@ if benchmark_report:
         "data": json.dumps(benchmark_report, ensure_ascii=False, indent=2).encode("utf-8"),
         "mime": "application/json",
         "role": "renderer_benchmark",
+    })
+direct_preview_for_package = st.session_state.get("direct_verovio_preview")
+direct_preview_report_for_package = st.session_state.get("direct_verovio_preview_report")
+if direct_preview_for_package:
+    package_artifacts.append({
+        "file_name": "Verovio_Source_REVIEW.pdf",
+        "data": direct_preview_for_package,
+        "mime": "application/pdf",
+        "role": "direct_source_review_preview",
+    })
+if direct_preview_report_for_package:
+    package_artifacts.append({
+        "file_name": "verovio_source_preview_report.json",
+        "data": json.dumps(direct_preview_report_for_package, ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "direct_source_preview_report",
     })
 if rendered is not None:
     package_artifacts.append({
