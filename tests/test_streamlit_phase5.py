@@ -86,7 +86,9 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         at.button(key="render_canonical_score").click().run()
         self.assertFalse(at.exception, msg=str(at.exception))
         self.assertIn("canonical_score_render", at.session_state)
-        self.assertTrue(at.session_state["canonical_score_render"].report["release_ready"])
+        self.assertFalse(at.session_state["canonical_score_render"].report["release_ready"])
+        self.assertTrue(at.session_state["canonical_score_render"].report["preview_only"])
+        self.assertEqual(at.session_state["canonical_score_render"].report["layout_status"], "REVIEW")
 
     def test_musicxml_upload_review_gate_and_vector_pdf_download_flow(self):
         app_path = Path(__file__).resolve().parents[1] / "app.py"
@@ -121,7 +123,9 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         self.assertIn("canonical_score_render", at.session_state)
         artifact = at.session_state["canonical_score_render"]
         self.assertTrue(artifact.pdf_bytes.startswith(b"%PDF-"))
-        self.assertTrue(artifact.report["release_ready"])
+        self.assertFalse(artifact.report["release_ready"])
+        self.assertTrue(artifact.report["preview_only"])
+        self.assertEqual(artifact.report["layout_status"], "REVIEW")
         self.assertEqual(artifact.report["page_ratio"], "16:9")
         self.assertEqual(artifact.report["human_review_attestation"]["reviewer_id"], "reviewer-test")
         self.assertTrue(artifact.report["human_review_attestation"]["confirmed"])
@@ -129,7 +133,7 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         download_buttons = at.get("download_button")
         self.assertGreaterEqual(len(download_buttons), 2)
         self.assertTrue(
-            any("Tải PDF bản nhạc vector 16:9" in button.label for button in download_buttons)
+            any("Tải PDF preview REVIEW 16:9" in button.label for button in download_buttons)
         )
         self.assertTrue(
             any("Tải báo cáo Engraving JSON" in button.label for button in download_buttons)
