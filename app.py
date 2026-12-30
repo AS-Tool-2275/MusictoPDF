@@ -9,6 +9,7 @@ import os
 from fractions import Fraction
 import json
 import re
+import shutil
 
 import streamlit as st
 from PIL import Image
@@ -378,29 +379,60 @@ if analysis is not None:
             st.error(f"Music Recognition Agent không thể hoàn tất: {exc}")
 
     st.caption(
-        "Hoặc chạy HOMR CLI trong môi trường Python độc lập. "
-        "ScoreFlow chỉ gọi executable bên ngoài; không cài HOMR vào core runtime."
+        "ScoreFlow ưu tiên HOMR CLI nếu đã được cấu hình; nếu chưa có, có thể chạy HOMR CPU qua uv "
+        "trong môi trường Python tách biệt. HOMR/model không được cài vào core NumPy/Pillow runtime."
     )
-    homr_executable = os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "homr").strip() or "homr"
+    configured_homr = os.environ.get("SCOREFLOW_HOMR_EXECUTABLE", "").strip()
+    if configured_homr:
+        homr_executable = configured_homr
+    elif shutil.which("homr"):
+        homr_executable = "homr"
+    elif shutil.which("uv"):
+        homr_executable = "uv"
+    elif shutil.which("uvx"):
+        homr_executable = "uvx"
+    else:
+        homr_executable = "homr"
     homr_engine = HomrMusicRecognitionEngine(HomrConfig(executable=homr_executable))
     homr_path = homr_engine.resolve_executable()
     homr_available = homr_path is not None
-    if homr_available:
-        st.success(f"HOMR sẵn sàng: `{homr_path}`")
+    if homr_available and (homr_engine.uses_uv or homr_engine.uses_uvx):
+        st.success(f"HOMR CPU sẵn sàng qua launcher cô lập: `{homr_path}`")
+        st.info(
+            "Lần chạy đầu sẽ tải HOMR CPU và model vào cache riêng. Thời gian chạy phụ thuộc "
+            "tốc độ tải, tài nguyên Cloud và số trang. Các event vẫn ở REVIEW."
+        )
+    elif homr_available:
+        st.success(f"HOMR CLI sẵn sàng: `{homr_path}`")
     else:
         st.info(
-            f"HOMR chưa khả dụng trong môi trường này (đang tìm `{homr_executable}`). "
-            "Nút chạy đã được khóa. Bạn vẫn có thể nạp OMR JSON ở phía trên; "
-            "việc xuất PDF trình chiếu không phụ thuộc HOMR."
+            "Không tìm thấy HOMR hoặc uv launcher trong môi trường này. Nút chạy đã bị khóa. "
+            "Bạn vẫn có thể nạp OMR JSON tương thích ở trên; PDF trình chiếu không phụ thuộc HOMR. "
+            "Có thể cấu hình SCOREFLOW_HOMR_EXECUTABLE nếu dùng launcher riêng."
         )
+    homr_button_label = (
+        "Chạy HOMR OMR · CPU cô lập"
+        if homr_engine.uses_uv or homr_engine.uses_uvx
+        else "Chạy HOMR OMR"
+    )
     if st.button(
-        "Chạy HOMR OMR (môi trường độc lập)",
+        homr_button_label,
         key="run_homr_backend",
         disabled=not homr_available,
-        help=None if homr_available else "Cấu hình SCOREFLOW_HOMR_EXECUTABLE trỏ đến HOMR CLI trong môi trường Python độc lập.",
+        help=(
+            "HOMR CPU chạy qua uv trong môi trường riêng; lần đầu có thể tải package/model."
+            if homr_engine.uses_uv or homr_engine.uses_uvx
+            else None if homr_available
+            else "Cài uv trong runtime hoặc cấu hình SCOREFLOW_HOMR_EXECUTABLE."
+        ),
     ):
         try:
-            with st.spinner("HOMR đang nhận diện từng trang; có thể mất vài phút..."):
+            spinner_text = (
+                "Đang chuẩn bị HOMR CPU cô lập và nhận diện từng trang; lần đầu có thể tải model..."
+                if homr_engine.uses_uv or homr_engine.uses_uvx
+                else "HOMR đang nhận diện từng trang; có thể mất vài phút..."
+            )
+            with st.spinner(spinner_text):
                 homr_artifact = MusicRecognitionAgent(homr_engine).recognize(analysis)
             st.session_state["music_recognition_artifact"] = homr_artifact
             invalidate_omr_generated_score()
