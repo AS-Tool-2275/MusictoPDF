@@ -37,7 +37,12 @@ from scoreflow.domain.musicxml import (
     import_musicxml,
 )
 from scoreflow.domain.validation import validate_score
-from scoreflow.presentation import (\n    PresentationExportError,\n    export_source_preserving_pdf,\n    render_pdf_preview,\n    render_image_preview_html,\n)
+from scoreflow.presentation import (
+    PresentationExportError,
+    export_source_preserving_pdf,
+    render_pdf_preview,
+    render_image_preview_html,
+)
 
 st.set_page_config(
     page_title="ScoreFlow",
