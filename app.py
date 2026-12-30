@@ -68,6 +68,7 @@ from scoreflow.recognition.legacy_adapters import (
 )
 from scoreflow.engraving.pdf_visual_qa import inspect_rendered_pdf
 from scoreflow.engraving.benchmark import benchmark_renderers
+from scoreflow.pipeline.dag import session_process_log
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -1438,6 +1439,72 @@ if package_artifacts:
         st.error(f"Không thể tạo gói đầu ra: {exc}")
 else:
     st.info("Chưa có đầu ra để đóng gói. Hãy phân tích nguồn hoặc nạp MusicXML trước.")
+
+process_text = st.session_state.get("text_recognition_artifact")
+process_music = st.session_state.get("music_recognition_artifact")
+process_score = st.session_state.get("canonical_score")
+process_render = st.session_state.get("canonical_score_render")
+process_source_map = st.session_state.get("source_layout_map_report")
+process_statuses = {
+    "source_metadata": "REVIEW" if process_text and any(
+        span.role in {TextRole.TITLE, TextRole.COMPOSER} for span in process_text.spans
+    ) else "NOT_CONNECTED",
+    "source_preprocess": "PASS" if analysis is not None else "PENDING",
+    "knowledge_research": "NOT_CONNECTED",
+    "omr": (
+        "PENDING" if process_music is None else
+        "PASS" if all(item.status is not RecognitionStatus.REVIEW for item in process_music.candidates)
+        else "REVIEW"
+    ),
+    "lyrics_ocr": (
+        "PENDING" if process_text is None else
+        "PASS" if all(span.status is not RecognitionStatus.REVIEW for span in process_text.spans)
+        else "REVIEW"
+    ),
+    "omr_rest_reconciliation": "NOT_CONNECTED",
+    "section_lyric_normalization": "NOT_CONNECTED",
+    "source_metadata_apply": "NOT_CONNECTED",
+    "chord_ocr": (
+        "PENDING" if process_text is None else
+        "REVIEW" if any(span.role is TextRole.CHORD for span in process_text.spans)
+        else "NOT_CONNECTED"
+    ),
+    "typography_resolution": "NOT_CONNECTED",
+    "layout": (
+        "PENDING" if process_score is None else
+        "PASS" if process_score.systems or (process_source_map and process_source_map.get("status") == "PASS")
+        else "REVIEW"
+    ),
+    "musicxml_qa": (
+        "PENDING" if process_score is None else validate_score(process_score).status
+    ),
+    "musicxml_theory_qa": "NOT_CONNECTED",
+    "musicxml_integrity_qa": (
+        "PENDING" if process_render is None else
+        "PASS" if process_render.report.get("semantic_hash_preserved") is True
+        else "FAIL"
+    ),
+    "render_pdf": (
+        "PENDING" if process_render is None else
+        "PASS" if process_render.report.get("release_ready") else "REVIEW"
+    ),
+    "pdf_visual_qa": (
+        "PENDING" if process_render is None else
+        process_render.report.get("pdf_visual_qa", {}).get("status", "REVIEW")
+    ),
+    "independent_validator": "REVIEW",
+    "knowledge_curator": "NOT_CONNECTED",
+}
+with st.expander("Process Log · Multi-Agent DAG (18 công đoạn)", expanded=False):
+    st.caption(
+        "Trạng thái dựa trên artifact thật trong phiên. NOT_CONNECTED nghĩa là worker "
+        "chuyên biệt chưa được nối; không được coi là PASS."
+    )
+    st.dataframe(
+        list(session_process_log(process_statuses)),
+        use_container_width=True,
+        hide_index=True,
+    )
 
 with st.sidebar:
     st.header("ScoreFlow")
