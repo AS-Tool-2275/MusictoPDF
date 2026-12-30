@@ -124,3 +124,10 @@ python -c "import paddle; print(paddle.__version__)"
 The verification command should print `3.2.0`. The optional requirements file also pins PaddlePaddle 3.2.0 and PaddleOCR 3.8.0; the first command ensures the CPU wheel is selected from Paddle's official index.
 
 For HOMR CPU in a local environment, the default app can use uv from requirements.txt. To use an existing executable, set SCOREFLOW_HOMR_EXECUTABLE before starting Streamlit.
+
+
+### Xuất PDF vector-preserving 16:9
+
+- Với PDF có font notation được nhận diện (Anastasia, Bravura, Maestro...), ứng dụng có thêm lựa chọn giữ nguyên nội dung vector và căn toàn trang vào canvas 16:9.
+- Vector Preservation Gate đối chiếu thứ tự glyph nhạc, text, vector-path inventory, image XObject và tỷ lệ trang trước khi cấp PASS.
+- Chế độ này không tái dàn lại lời/hợp âm, không tạo MusicXML và không thay thế pipeline OMR/OCR + reconciliation + semantic QA. Xem [docs/VECTOR_PDF_PRESERVATION_VI.md](docs/VECTOR_PDF_PRESERVATION_VI.md).

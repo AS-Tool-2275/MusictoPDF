@@ -13,6 +13,14 @@ from .pdf_export import (
     export_staff_systems_presentation_pdf,
     count_pdf_pages,
 )
+from .vector_preservation import (
+    VectorPreservationError,
+    VectorPreservationReport,
+    VectorPageAudit,
+    audit_vector_preservation,
+    export_vector_preserving_pdf,
+    inspect_vector_music_content,
+)
 
 __all__ = [
     "DEFAULT_DPI",
@@ -26,4 +34,10 @@ __all__ = [
     "render_image_preview_html",
     "export_staff_systems_presentation_pdf",
     "count_pdf_pages",
+    "VectorPreservationError",
+    "VectorPreservationReport",
+    "VectorPageAudit",
+    "audit_vector_preservation",
+    "export_vector_preserving_pdf",
+    "inspect_vector_music_content",
 ]

@@ -59,6 +59,10 @@ from scoreflow.presentation import (
     render_pdf_preview,
     export_staff_systems_presentation_pdf,
     count_pdf_pages,
+    export_vector_preserving_pdf,
+    inspect_vector_music_content,
+    audit_vector_preservation,
+    VectorPreservationError,
 )
 from scoreflow.output_package import build_output_package
 from scoreflow.source_layout_map import build_source_layout_map, attach_source_layout
@@ -200,6 +204,12 @@ if uploaded is not None:
         st.session_state.pop("canonical_musicxml_source", None)
         st.session_state.pop("presentation_pdf_bytes", None)
         st.session_state.pop("presentation_pdf_name", None)
+    st.session_state.pop("presentation_vector_audit_report", None)
+    st.session_state.pop("_vector_profile", None)
+    st.session_state.pop("_vector_profile_sha256", None)
+        st.session_state.pop("presentation_vector_audit_report", None)
+        st.session_state.pop("_vector_profile", None)
+        st.session_state.pop("_vector_profile_sha256", None)
         st.session_state.pop("source_layout_mapping", None)
         st.session_state.pop("source_layout_map_report", None)
         st.session_state.pop("legacy_omr_mask_pages", None)
@@ -227,6 +237,19 @@ else:
     st.session_state.pop("selected_source_sha256", None)
 
 analysis = st.session_state.get("source_analysis")
+vector_profile = None
+if (
+    analysis is not None
+    and uploaded is not None
+    and uploaded.name.lower().endswith(".pdf")
+):
+    if st.session_state.get("_vector_profile_sha256") != uploaded_sha256:
+        try:
+            st.session_state["_vector_profile"] = inspect_vector_music_content(uploaded_bytes)
+        except VectorPreservationError:
+            st.session_state["_vector_profile"] = None
+        st.session_state["_vector_profile_sha256"] = uploaded_sha256
+    vector_profile = st.session_state.get("_vector_profile")
 if analysis is not None:
     report = analysis.to_dict()
     col1, col2, col3 = st.columns(3)
@@ -1144,12 +1167,15 @@ if analysis is not None:
 
     st.subheader("Bước 3 · Tải PDF trình chiếu 16:9")
     st.caption("Xuất trực tiếp từ ảnh nguồn; không cần OCR, OMR hoặc MusicXML.")
+    presentation_modes = [
+        "Giữ nguyên trang nguồn · 1 slide/trang",
+        "Tách theo hệ thống khuông · 1 hệ thống/slide",
+    ]
+    if vector_profile and vector_profile.get("has_recognized_music_font"):
+        presentation_modes.append("Giữ notation vector · 1 slide/trang")
     presentation_mode = st.radio(
         "Cách bố trí slide",
-        [
-            "Giữ nguyên trang nguồn · 1 slide/trang",
-            "Tách theo hệ thống khuông · 1 hệ thống/slide",
-        ],
+        presentation_modes,
         horizontal=False,
         key="presentation_export_mode",
     )
@@ -1164,8 +1190,24 @@ if analysis is not None:
             "Giữ nguyên toàn bộ hình ảnh từng trang và căn vào khung 16:9. "
             "Đây là bản trình chiếu bảo toàn ảnh, không phải bản tái khắc vector."
         )
+    if presentation_mode.startswith("Giữ notation vector"):
+        st.info(
+            "Giữ nguyên nội dung PDF dạng vector trên từng slide 16:9. "
+            "Chế độ này không tái dàn lại lời/hợp âm và không tạo MusicXML."
+        )
     try:
-        if presentation_mode.startswith("Tách theo"):
+        if presentation_mode.startswith("Giữ notation vector"):
+            presentation_pdf = export_vector_preserving_pdf(
+                uploaded_bytes, source_name=uploaded.name
+            )
+            vector_report = audit_vector_preservation(uploaded_bytes, presentation_pdf)
+            st.session_state["presentation_vector_audit_report"] = vector_report.to_dict()
+            if vector_report.status == "FAIL":
+                raise VectorPreservationError(
+                    "Vector Preservation Gate báo FAIL: " + "; ".join(vector_report.notes)
+                )
+            suffix = "_ScoreFlow_16x9_Vector.pdf"
+        elif presentation_mode.startswith("Tách theo"):
             presentation_pdf = export_staff_systems_presentation_pdf(analysis)
             suffix = "_ScoreFlow_16x9_Systems.pdf"
         else:
@@ -1174,13 +1216,26 @@ if analysis is not None:
         output_page_count = count_pdf_pages(presentation_pdf)
         st.session_state["presentation_pdf_bytes"] = presentation_pdf
         st.session_state["presentation_pdf_name"] = uploaded.name.rsplit(".", 1)[0] + suffix
-    except PresentationExportError as exc:
+    except (PresentationExportError, VectorPreservationError) as exc:
         st.error(f"Không thể xuất PDF: {exc}")
     else:
         output_name = uploaded.name.rsplit(".", 1)[0] + suffix
-        st.success(
-            f"Đã tạo PDF trình chiếu: {output_page_count} slide · tỷ lệ 16:9."
-        )
+        vector_report = st.session_state.get("presentation_vector_audit_report")
+        if presentation_mode.startswith("Giữ notation vector") and vector_report:
+            if vector_report.get("status") == "PASS":
+                st.success(
+                    f"Vector Preservation Gate: PASS · "
+                    f"{vector_report.get('recognized_music_glyph_count', 0)} glyph nhạc được đối chiếu."
+                )
+            else:
+                st.warning(
+                    "PDF đã xuất nhưng kiểm định notation ở trạng thái REVIEW: "
+                    + "; ".join(vector_report.get("notes", []))
+                )
+        else:
+            st.success(
+                f"Đã tạo PDF trình chiếu: {output_page_count} slide · tỷ lệ 16:9."
+            )
         st.caption("Xem trước slide đầu của file PDF kết quả:")
         try:
             preview_png = render_pdf_preview(presentation_pdf)
@@ -1662,6 +1717,14 @@ if process_source_map:
         "mime": "application/json",
         "role": "source_layout_evidence",
     })
+vector_report_for_package = st.session_state.get("presentation_vector_audit_report")
+if vector_report_for_package:
+    package_artifacts.append({
+        "file_name": "vector_preservation_qa.json",
+        "data": json.dumps(vector_report_for_package, ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "vector_preservation_qa",
+    })
 presentation_bytes = st.session_state.get("presentation_pdf_bytes")
 if presentation_bytes:
     package_artifacts.append({
@@ -1723,6 +1786,8 @@ if analysis is not None:
 if package_artifacts:
     package_gates = {}
     package_blockers = []
+    if vector_report_for_package:
+        package_gates["vector_preservation"] = vector_report_for_package.get("status") == "PASS"
     if rendered is not None:
         package_gates["semantic_qa"] = rendered.report.get("status") == "PASS"
         package_gates["human_review_attestation"] = bool(
