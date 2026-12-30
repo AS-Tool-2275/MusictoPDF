@@ -7,7 +7,7 @@ import re
 import unittest
 
 import pymupdf
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from scoreflow.presentation import (
     PresentationExportError,
@@ -98,7 +98,7 @@ class PresentationPdfTests(unittest.TestCase):
 
     def test_staff_system_export_splits_systems_and_keeps_16x9_pages(self):
         page_image = Image.new("RGB", (800, 1000), "white")
-        draw = __import__("PIL.ImageDraw", fromlist=["ImageDraw"]).Draw(page_image)
+        draw = ImageDraw.Draw(page_image)
         groups = []
         for index, top in enumerate((120, 240, 500, 780), start=1):
             positions = tuple(top + offset * 15 for offset in range(5))
@@ -112,7 +112,6 @@ class PresentationPdfTests(unittest.TestCase):
                 spacing_px=15.0,
                 confidence=.99,
             ))
-        png = png_page(size=(800, 1000))
         image_bytes = BytesIO()
         page_image.save(image_bytes, format="PNG")
         analysis = SourceAnalysis(
