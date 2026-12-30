@@ -182,6 +182,35 @@ class HomrMusicXmlAdapterTests(unittest.TestCase):
         with patch("scoreflow.recognition.homr_engine.shutil.which", return_value=None):
             self.assertIsNone(engine.resolve_executable())
 
+    def test_uv_builds_pinned_isolated_cpu_homr_command(self):
+        engine = HomrMusicRecognitionEngine(HomrConfig(
+            executable="uv",
+            uv_python="3.12",
+            uv_package_spec="homr[cpu]==1.0.0",
+        ))
+        command = engine.build_command("/usr/local/bin/uv", Path("/tmp/page-1.png"))
+        self.assertEqual(command, [
+            "/usr/local/bin/uv",
+            "tool", "run",
+            "--python", "3.12",
+            "--from", "homr[cpu]==1.0.0",
+            "--isolated",
+            "homr",
+            "/tmp/page-1.png",
+        ])
+        self.assertTrue(engine.uses_uv)
+        self.assertFalse(engine.uses_uvx)
+
+    def test_uvx_builds_pinned_isolated_cpu_homr_command(self):
+        engine = HomrMusicRecognitionEngine(HomrConfig(executable="uvx"))
+        command = engine.build_command("/usr/local/bin/uvx", Path("/tmp/page-1.png"))
+        self.assertEqual(command[:7], [
+            "/usr/local/bin/uvx", "--python", "3.12",
+            "--from", "homr[cpu]==1.0.0", "--isolated", "homr",
+        ])
+        self.assertEqual(command[-1], "/tmp/page-1.png")
+        self.assertTrue(engine.uses_uvx)
+
     def test_engine_invokes_isolated_cli_and_parses_its_output(self):
         page = make_page()
         xml = """<score-partwise><part id="P1"><measure number="1">
