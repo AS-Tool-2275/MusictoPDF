@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from scoreflow.domain.models import Duration, Measure, NoteEvent, Pitch, ScoreDocument
+from scoreflow.domain.models import Clef, ClefSign, Duration, Measure, NoteEvent, Pitch, ScoreDocument
 from scoreflow.layout.controller import build_layout_plan
 
 
@@ -11,7 +11,7 @@ class LayoutControllerTests(unittest.TestCase):
         score = ScoreDocument(
             title="test",
             measures=(Measure("m1", "1", (NoteEvent("e1", Duration(1), Pitch("C", 4)),)),),
-            clefs={},
+            clefs={1: Clef(ClefSign.G, 2)},
         )
         result = build_layout_plan(score)
         self.assertEqual(result.status, "REVIEW")
