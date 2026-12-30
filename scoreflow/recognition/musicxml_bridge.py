@@ -8,14 +8,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Mapping, Sequence
 
 from scoreflow.domain.models import (
     BeamGroup,
     ChordSymbol,
     Clef,
-    Duration,
     KeySignature,
     LyricSpan,
     LyricSyllable,
@@ -142,7 +140,6 @@ def build_score_from_reviewed_music(
         measure_first_seen[measure_number] = min(measure_first_seen.get(measure_number, order), order)
 
     ordered_measure_numbers = sorted(by_measure, key=lambda value: measure_first_seen[value])
-    all_event_ids = set(ids)
     lyrics_by_event: dict[str, list[LyricSyllable]] = defaultdict(list)
     lyric_spans: list[LyricSpan] = []
     for index, anchor in enumerate(lyric_anchors, start=1):
@@ -184,11 +181,12 @@ def build_score_from_reviewed_music(
     for measure_index, measure_number in enumerate(ordered_measure_numbers):
         candidates = sorted(
             by_measure[measure_number],
-            key=lambda item: (item.page_index if hasattr(item, "page_index") else item.evidence.page_index,
-                              item.onset, item.staff_index, item.voice, item.source_order),
+            key=lambda item: (
+                item.evidence.page_index, item.onset,
+                item.staff_index, item.voice, item.source_order,
+            ),
         )
         events: list[NoteEvent] = []
-        candidate_by_id = {item.event_id: item for item in candidates}
         for candidate in candidates:
             if candidate.duration is None:
                 raise MusicXMLBridgeError(f"{candidate.event_id}: thiếu trường độ chính xác.")
@@ -217,23 +215,39 @@ def build_score_from_reviewed_music(
                 )
             )
 
+        event_position = {event.event_id: index for index, event in enumerate(events)}
         beam_members: dict[tuple[str, int], list[tuple[int, str, str]]] = defaultdict(list)
         for candidate in candidates:
             for group_id, level, state in candidate.beams:
-                beam_members[(group_id, level)].append((candidate.source_order, candidate.event_id, state))
+                beam_members[(group_id, level)].append(
+                    (event_position[candidate.event_id], candidate.event_id, state)
+                )
         beams = []
         for (group_id, level), members in sorted(beam_members.items()):
             members.sort()
+            states = tuple(state for _, _, state in members)
+            if states[0] not in {"begin", "forward hook", "backward hook"}:
+                raise MusicXMLBridgeError(
+                    f"Beam {group_id} must begin with a begin marker or a single-note hook."
+                )
+            if states[0] in {"forward hook", "backward hook"} and len(states) != 1:
+                raise MusicXMLBridgeError(f"Beam hook {group_id} must attach to exactly one event.")
+            if states[0] == "begin" and (
+                len(states) < 2 or states[-1] != "end"
+                or any(state != "continue" for state in states[1:-1])
+            ):
+                raise MusicXMLBridgeError(
+                    f"Beam {group_id} has incomplete or inconsistent begin/continue/end markers."
+                )
             beams.append(
                 BeamGroup(
                     group_id,
                     tuple(event_id for _, event_id, _ in members),
                     level,
-                    tuple(state for _, _, state in members),
+                    states,
                 )
             )
 
-        measure_events = {item.event_id for item in events}
         measures.append(
             Measure(
                 measure_id=f"omr-measure-{measure_index + 1}",
