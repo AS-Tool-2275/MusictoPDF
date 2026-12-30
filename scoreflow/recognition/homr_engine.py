@@ -111,6 +111,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
         "MusicXML features not represented by the ScoreFlow observation contract are not inferred.",
     ]
     source_order = 0
+    beam_group_counter = 0
 
     # MusicXML divisions is part-scoped and remains in force until changed.
     # The musical cursor itself is represented in quarter-note units, so a
@@ -120,6 +121,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
         measure_cursor = Fraction(0)
         last_onset_by_lane: dict[tuple[str, str], Fraction] = {}
         pending_position: tuple[int, int] | None = None
+        open_beams: dict[tuple[str, str, int], str] = {}
 
         for item in measure:
             if item.tag is ET.Comment:
@@ -258,6 +260,48 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
             ties = [node.get("type") for node in item if _tag(node) == "tie"]
             notated_type = _child_text(item, "type")
             dots = sum(1 for node in item if _tag(node) == "dot")
+            beam_observations = []
+            for beam_node in (node for node in item if _tag(node) == "beam"):
+                try:
+                    level = int(beam_node.get("number", "1"))
+                except ValueError as exc:
+                    raise HomrExecutionError("Invalid MusicXML beam number") from exc
+                state = (beam_node.text or "").strip()
+                beam_lane = (staff, voice, level)
+                group_id = open_beams.get(beam_lane)
+                if state == "begin":
+                    if group_id is not None:
+                        warnings.append(
+                            f"Nested/unclosed beam at measure {measure.get('number', '?')}; "
+                            "the affected beam remains review-only."
+                        )
+                        group_id = None
+                    beam_group_counter += 1
+                    group_id = (
+                        f"m{measure.get('number', '?')}-s{staff}-v{voice}-"
+                        f"l{level}-b{beam_group_counter}"
+                    )
+                    open_beams[beam_lane] = group_id
+                elif state in {"continue", "end"}:
+                    if group_id is None:
+                        warnings.append(
+                            f"Beam {state} without begin in measure {measure.get('number', '?')}."
+                        )
+                        continue
+                    if state == "end":
+                        del open_beams[beam_lane]
+                elif state in {"forward hook", "backward hook"}:
+                    beam_group_counter += 1
+                    group_id = (
+                        f"m{measure.get('number', '?')}-s{staff}-v{voice}-"
+                        f"l{level}-b{beam_group_counter}"
+                    )
+                else:
+                    warnings.append(
+                        f"Unsupported beam state {state!r} in measure {measure.get('number', '?')}."
+                    )
+                    continue
+                beam_observations.append((group_id, level, state))
             observations.append(MusicSymbolObservation(
                 page_index=page.page_index,
                 bbox=bbox,
@@ -275,10 +319,18 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 tie_start="start" in ties,
                 tie_stop="stop" in ties,
                 beam_group_id=None,
+                beams=tuple(beam_observations),
+                chord_tone=is_chord,
                 measure_number=measure.get("number"),
             ))
             source_order += 1
             pending_position = None
+
+        for (staff, voice, level), group_id in open_beams.items():
+            warnings.append(
+                f"Beam {group_id} in measure {measure.get('number', '?')} has no end marker; "
+                "vector export will require manual correction."
+            )
 
     return MusicPageObservations(
         page_index=page.page_index,
