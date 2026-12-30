@@ -58,6 +58,7 @@ from scoreflow.presentation import (
     export_staff_systems_presentation_pdf,
     count_pdf_pages,
 )
+from scoreflow.output_package import build_output_package
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -1012,6 +1013,8 @@ if analysis is not None:
             presentation_pdf = export_source_preserving_pdf(analysis)
             suffix = "_ScoreFlow_16x9.pdf"
         output_page_count = count_pdf_pages(presentation_pdf)
+        st.session_state["presentation_pdf_bytes"] = presentation_pdf
+        st.session_state["presentation_pdf_name"] = uploaded.name.rsplit(".", 1)[0] + suffix
     except PresentationExportError as exc:
         st.error(f"Không thể xuất PDF: {exc}")
     else:
@@ -1231,6 +1234,87 @@ if canonical_score is not None:
             file_name=base_name + "_engraving_report.json",
             mime="application/json",
         )
+
+st.divider()
+st.subheader("Gói đầu ra · Tải các kết quả trong một lần")
+st.caption(
+    "Gói ZIP gom các tệp đã tạo trong phiên hiện tại. Có thể là gói một phần; "
+    "manifest ghi rõ tệp có mặt và trạng thái QA. Tải gói không xóa dữ liệu phiên "
+    "và không thay thế bước kiểm duyệt nội dung âm nhạc."
+)
+package_artifacts = []
+package_stem = "ScoreFlow"
+presentation_bytes = st.session_state.get("presentation_pdf_bytes")
+if presentation_bytes:
+    package_artifacts.append({
+        "file_name": st.session_state.get("presentation_pdf_name", "ScoreFlow_Presentation.pdf"),
+        "data": presentation_bytes,
+        "mime": "application/pdf",
+        "role": "presentation_pdf",
+    })
+if canonical_musicxml_bytes:
+    package_artifacts.append({
+        "file_name": canonical_musicxml_name,
+        "data": canonical_musicxml_bytes,
+        "mime": "application/vnd.recordare.musicxml+xml",
+        "role": "reviewed_musicxml",
+    })
+if rendered is not None:
+    package_artifacts.append({
+        "file_name": "ScoreFlow_Vector_16x9.pdf",
+        "data": rendered.pdf_bytes,
+        "mime": "application/pdf",
+        "role": "vector_pdf",
+    })
+    package_artifacts.append({
+        "file_name": "engraving_report.json",
+        "data": json.dumps(rendered.report, ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "engraving_qa_report",
+    })
+if analysis is not None:
+    package_artifacts.append({
+        "file_name": "source_analysis.json",
+        "data": json.dumps(analysis.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "source_analysis",
+    })
+if package_artifacts:
+    package_gates = {}
+    package_blockers = []
+    if rendered is not None:
+        package_gates["semantic_qa"] = rendered.report.get("status") == "PASS"
+        package_gates["human_review_attestation"] = bool(
+            rendered.report.get("human_review_attestation", {}).get("confirmed")
+            and rendered.report.get("human_review_attestation", {}).get("reviewer_id")
+        )
+        if not rendered.report.get("release_ready"):
+            package_blockers.append("Vector PDF is not release-ready.")
+    else:
+        package_blockers.append("No vector PDF QA result is available in this session.")
+    try:
+        package_bytes, package_manifest = build_output_package(
+            package_artifacts,
+            package_stem=package_stem,
+            quality_gates=package_gates,
+            blockers=package_blockers,
+        )
+        st.info(
+            f"Gói hiện có {len(package_artifacts)} tệp · trạng thái {package_manifest['status']}. "
+            "Không có tệp nào bị xóa sau khi tải."
+        )
+        st.download_button(
+            "Tải gói ScoreFlow ZIP",
+            data=package_bytes,
+            file_name="ScoreFlow_Output_Package.zip",
+            mime="application/zip",
+            type="primary",
+            key="download_scoreflow_output_package",
+        )
+    except (TypeError, ValueError, OSError, RuntimeError) as exc:
+        st.error(f"Không thể tạo gói đầu ra: {exc}")
+else:
+    st.info("Chưa có đầu ra để đóng gói. Hãy phân tích nguồn hoặc nạp MusicXML trước.")
 
 with st.sidebar:
     st.header("ScoreFlow")
