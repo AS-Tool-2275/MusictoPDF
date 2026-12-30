@@ -66,6 +66,19 @@ class SourceLayoutMapTests(unittest.TestCase):
         self.assertEqual(attached.systems[0].measure_ids, ("m1",))
         self.assertEqual(attached.measures[0].source_system_id, attached.systems[0].system_id)
 
+    def test_mapping_refuses_to_skip_a_detected_source_system(self):
+        extra_system_source = SimpleNamespace(
+            source_sha256=HASH,
+            pages=(SimpleNamespace(
+                page_index=0, source_page_number=1, pixel_height=1000,
+                image_sha256=PAGE_HASH,
+                staff_groups=(_staff(1, 100), _staff(2, 300), _staff(3, 600)),
+            ),),
+        )
+        mapping = build_source_layout_map(extra_system_source, self.artifact, self.score)
+        self.assertEqual(mapping.status, "REVIEW")
+        self.assertTrue(any("do not cover every detected" in item for item in mapping.blockers))
+
     def test_mapping_refuses_page_hash_mismatch(self):
         source = SimpleNamespace(**{**self.source.__dict__, "pages": (
             SimpleNamespace(**{**self.source.pages[0].__dict__, "image_sha256": "c" * 64}),
