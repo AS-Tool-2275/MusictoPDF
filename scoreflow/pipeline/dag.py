@@ -177,7 +177,7 @@ def run_pipeline(
             )
             try:
                 value = handlers[name](context)
-                raw_status = value.get("status", "PASS") if isinstance(value, Mapping) else "PASS"
+                raw_status = value.get("status", "REVIEW") if isinstance(value, Mapping) else "REVIEW"
                 status = StageStatus(str(raw_status).upper())
                 if status in {StageStatus.PENDING, StageStatus.RUNNING, StageStatus.BLOCKED, StageStatus.SKIPPED}:
                     raise ValueError(f"Handler returned invalid terminal status {status.value}.")
