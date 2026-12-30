@@ -27,8 +27,8 @@ from scoreflow.layout.score_layout import (
     ScoreLayoutConfig,
     ScoreLayoutError,
     ScoreLayoutPlan,
-    layout_score,
 )
+from scoreflow.layout.controller import build_layout_plan
 from scoreflow.engraving.font_manager import (
     FontAssetError,
     load_default_font_bytes,
@@ -796,7 +796,7 @@ def render_score_pdf(
         )
     _check_supported_score(score)
     try:
-        plan = layout_score(score, config=cfg.layout)
+        plan = build_layout_plan(score, config=cfg.layout).plan
         bravura_bytes = load_default_font_bytes()
         lyric_font = __import__("PIL.ImageFont", fromlist=["ImageFont"]).truetype(
             cfg.lyric_font_path, cfg.lyric_font_size_px
