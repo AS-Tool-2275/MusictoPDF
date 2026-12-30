@@ -31,7 +31,9 @@ def inspect_rendered_pdf(
     blockers: list[str] = []
     warnings: list[str] = []
     page_reports: list[dict[str, Any]] = []
-    expected = [value for value in (_normalize(item) for item in expected_lyrics) if value]
+    expected_lyric_values = tuple(expected_lyrics)
+    expected_chord_values = tuple(expected_chords)
+    expected = [value for value in (_normalize(item) for item in expected_lyric_values) if value]
     try:
         with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
             if document.page_count < 1:
@@ -115,8 +117,8 @@ def inspect_rendered_pdf(
                         list(expected_systems_per_page)
                         if expected_systems_per_page is not None else None
                     ),
-                    lyric_tokens=list(expected_lyrics),
-                    chord_tokens=list(expected_chords),
+                    lyric_tokens=list(expected_lyric_values),
+                    chord_tokens=list(expected_chord_values),
                     dpi=144,
                 )
         except (ImportError, ModuleNotFoundError) as exc:
@@ -163,7 +165,7 @@ def inspect_rendered_pdf(
             list(expected_systems_per_page)
             if expected_systems_per_page is not None else None
         ),
-        "expected_chords_count": len(tuple(expected_chords)),
+        "expected_chords_count": len(expected_chord_values),
         "warnings": combined_warnings,
         "scope": [
             "actual PDF page structure and aspect ratio",
