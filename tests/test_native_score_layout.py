@@ -118,6 +118,16 @@ class ScoreLayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ScoreLayoutError, "Content-aware measure widths exceed"):
             layout_score(score)
 
+    def test_2027_vertical_packing_allows_five_single_verse_systems_per_page(self):
+        score = sample_score(20, lyrics=True)
+        plan = layout_score(score)
+        systems_per_page = {}
+        for system in plan.systems:
+            systems_per_page[system.page_index] = systems_per_page.get(system.page_index, 0) + 1
+
+        self.assertEqual(plan.page_count, 2)
+        self.assertEqual(systems_per_page, {0: 5, 1: 5})
+
 
 if __name__ == "__main__":
     unittest.main()
