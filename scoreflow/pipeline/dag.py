@@ -117,6 +117,24 @@ def validate_dag(tasks: tuple[StageSpec, ...] = TASKS) -> tuple[tuple[str, ...],
     return tuple(levels)
 
 
+def session_process_log(statuses: Mapping[str, str] | None = None) -> tuple[dict[str, str], ...]:
+    """Return the 18-stage process log using only caller-supplied observed states."""
+    observed = dict(statuses or {})
+    rows = []
+    allowed = {item.value for item in StageStatus} | {"PENDING", "NOT_CONNECTED"}
+    for task in TASKS:
+        status = str(observed.get(task.name, "NOT_CONNECTED")).upper()
+        if status not in allowed:
+            raise ValueError(f"Unknown process-log status {status!r} for {task.name}.")
+        rows.append({
+            "stage": task.name,
+            "status": status,
+            "depends_on": ", ".join(task.dependencies) or "—",
+            "description": task.description,
+        })
+    return tuple(rows)
+
+
 def run_pipeline(
     handlers: Mapping[str, Callable[[StageContext], Any]],
     *,
