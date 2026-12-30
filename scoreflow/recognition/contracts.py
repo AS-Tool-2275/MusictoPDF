@@ -141,6 +141,8 @@ class NoteCandidate:
     tie_start: bool = False
     tie_stop: bool = False
     beam_group_id: str | None = None
+    beams: tuple[tuple[str, int, str], ...] = ()
+    chord_tone: bool = False
     measure_number: str | None = None
     reviewed_by: str | None = None
     review_note: str | None = None
@@ -161,8 +163,11 @@ class NoteCandidate:
             raise ValueError("Unsupported notated note type")
         if self.dots < 0 or self.dots > 4:
             raise ValueError("dots must be between 0 and 4")
-        if self.is_rest and (self.accidental is not None or self.tie_start or self.tie_stop):
-            raise ValueError("A rest cannot carry accidental or tie data")
+        if self.is_rest and (self.accidental is not None or self.tie_start or self.tie_stop or self.chord_tone or self.beams):
+            raise ValueError("A rest cannot carry accidental, tie, chord-tone or beam data")
+        for beam in self.beams:
+            if len(beam) != 3 or not beam[0] or beam[1] < 1 or beam[2] not in {"begin", "continue", "end", "forward hook", "backward hook"}:
+                raise ValueError("Invalid beam observation")
         if self.reviewed_by is not None and not self.reviewed_by.strip():
             raise ValueError("reviewed_by must not be empty")
         if self.review_note is not None and not self.review_note.strip():
@@ -276,6 +281,8 @@ class MusicRecognitionArtifact:
                     "tie_start": item.tie_start,
                     "tie_stop": item.tie_stop,
                     "beam_group_id": item.beam_group_id,
+                    "beams": [{"group_id": group_id, "level": level, "state": state} for group_id, level, state in item.beams],
+                    "chord_tone": item.chord_tone,
                     "measure_number": item.measure_number,
                     "reviewed_by": item.reviewed_by,
                     "review_note": item.review_note,
