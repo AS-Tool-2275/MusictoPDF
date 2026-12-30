@@ -181,6 +181,8 @@ if uploaded is not None:
         st.session_state.pop("canonical_musicxml_review_attested", None)
         st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state.pop("canonical_musicxml_source", None)
+        st.session_state.pop("presentation_pdf_bytes", None)
+        st.session_state.pop("presentation_pdf_name", None)
         st.session_state["selected_source_sha256"] = uploaded_sha256
 
     st.caption(f"Tệp đã chọn: {uploaded.name}")
