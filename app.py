@@ -47,7 +47,8 @@ st.set_page_config(
 )
 
 st.title("ScoreFlow")
-st.caption("Python-native score analysis · text OCR · music OMR review")
+st.caption("Phân tích bản nhạc · kiểm duyệt nhận dạng · xuất PDF 16:9")
+st.caption("Quy trình được chia thành các bước rõ ràng. Bạn có thể tải PDF trình chiếu ngay sau khi phân tích nguồn; MusicXML chỉ bắt buộc cho PDF vector.")
 
 
 @st.cache_resource(show_spinner=False)
@@ -56,13 +57,24 @@ def get_text_agent(device: str) -> PaddleTextRecognitionAgent:
     return PaddleTextRecognitionAgent(config=config)
 
 
-st.info(
-    "ScoreFlow giữ nguyên tệp nguồn và phân tích trên bản raster dẫn xuất. "
-    "Hiện có Text Recognition Agent và Music Recognition Agent review-first. "
-    "Music OMR nhận dữ liệu JSON từ engine bên ngoài theo contract có kiểm tra hash; "
-    "ứng viên không tự xác nhận. PDF hiện tại vẫn bảo toàn hình ảnh nguồn 16:9, "
-    "chưa phải bản nhạc vector được tái khắc."
+st.markdown(
+    """
+    **Từ PDF đến file thành quả — bắt đầu bằng cách tải bản nhạc nguồn.**
+
+    1. **Phân tích nguồn:** kiểm tra trang, ảnh và vị trí khuông nhạc.
+    2. **Nhận diện & kiểm duyệt:** OCR cho lời ca; OMR cho nốt nhạc (cần engine OMR tương thích).
+    3. **Tải PDF trình chiếu 16:9:** có thể xuất trực tiếp từ PDF nguồn, không cần MusicXML.
+    4. **Tái khắc PDF vector:** tải MusicXML đã kiểm duyệt, chạy Semantic QA và xác nhận người kiểm duyệt.
+
+    **Lưu ý:** PDF trình chiếu giữ hình ảnh gốc; PDF vector là bản dàn trang lại từ MusicXML. Hiện app chưa tự chuyển PDF thành MusicXML hoàn chỉnh.
+    """
 )
+with st.expander("Tôi nên chọn đầu ra nào?", expanded=False):
+    st.markdown(
+        "- **PDF trình chiếu 16:9:** dùng khi cần đưa bản nhạc gốc lên TV/màn hình; nội dung không được nhận dạng hay dàn trang lại.\n"
+        "- **PDF vector 16:9:** dùng khi đã có MusicXML hợp lệ và muốn ScoreFlow dàn trang lại thành bản nhạc vector.\n"
+        "- **OCR/OMR JSON:** là dữ liệu trung gian phục vụ kiểm tra, không phải bản nhạc hoàn chỉnh."
+    )
 
 uploaded = st.file_uploader(
     "Tải bản nhạc nguồn lên",
@@ -117,7 +129,8 @@ if analysis is not None:
                 "Ứng viên khuông": [item.to_dict() for item in page.staff_groups],
             })
 
-    st.subheader("Nhận diện văn bản tiếng Việt — Text Recognition Agent")
+    st.subheader("Bước 2 · Nhận diện văn bản và lời ca")
+    st.caption("OCR đọc tiêu đề, tên tác giả, lời ca và các vùng chữ. Kết quả cần được người dùng kiểm tra trước khi xác nhận.")
     st.caption(
         "OCR lấy văn bản và polygon tọa độ; bộ phân loại chỉ đề xuất vai trò. "
         "Mọi kết quả vẫn ở trạng thái REVIEW để người dùng xác nhận."
@@ -249,7 +262,8 @@ if analysis is not None:
             mime="application/json",
         )
 
-    st.subheader("Nhận diện nốt nhạc — Music Recognition Agent")
+    st.subheader("Bước 3 · Nhận diện nốt nhạc (tùy chọn, cần OMR engine)")
+    st.caption("Nếu chưa có OMR engine hoặc JSON tương thích, bạn vẫn có thể xuất PDF trình chiếu ở bước kế tiếp.")
     st.caption(
         "Nạp JSON do OMR engine xuất theo ScoreFlow Music OMR JSON v1. "
         "Python Agent kiểm tra source/page hash, chuẩn hóa ứng viên và giữ mọi kết quả ở REVIEW."
@@ -472,11 +486,12 @@ if analysis is not None:
             mime="application/json",
         )
 
-    st.subheader("Xuất file kết quả")
+    st.subheader("Bước 4 · Tải PDF trình chiếu 16:9")
+    st.caption("Đầu ra này được tạo trực tiếp từ trang nguồn; không cần OCR, OMR hoặc MusicXML.")
     st.info(
-        "Bản xuất hiện tại giữ nguyên từng trang nguồn và căn vừa vào khung 16:9. "
-        "Đây là PDF trình chiếu bảo toàn hình ảnh, chưa phải bản nhạc được nhận diện "
-        "và dàn trang lại từng nốt/lời."
+        "Kết quả này giữ nguyên hình ảnh từng trang và căn vào khung 16:9. "
+        "Bạn có thể tải file ngay cả khi chưa chạy OCR/OMR. "
+        "Đây không phải bản tái khắc vector."
     )
     try:
         presentation_pdf = export_source_preserving_pdf(analysis)
@@ -496,7 +511,7 @@ if analysis is not None:
         st.error(f"Không thể xuất PDF: {exc}")
 
 st.divider()
-st.subheader("Tái khắc bản nhạc — Python-native vector 16:9")
+st.subheader("Bước 5 · Tái khắc PDF vector 16:9 — cần MusicXML đã kiểm duyệt")
 st.caption(
     "Nạp MusicXML 4.0 đã được kiểm duyệt để dàn trang và tái khắc thành PDF vector. "
     "Đầu ra giữ nguyên các event, pitch, duration, lyric và quan hệ notation trong canonical score. "
@@ -662,12 +677,14 @@ with st.sidebar:
     st.write("Text Recognition Agent: đã có pipeline review-first")
     st.write("Music Recognition Agent: JSON bridge + human review")
     st.write("Text OCR/lyrics: candidate only, cần xác nhận")
-    st.write("Text-first engraving: chưa phát hành")
-    st.write("PDF 16:9 bảo toàn trang nguồn: đã triển khai")
-    st.write("Music engraving PDF: chưa phát hành")
+    st.write("PDF trình chiếu 16:9: khả dụng sau phân tích nguồn")
+    st.write("PDF vector: renderer khả dụng, yêu cầu MusicXML đã kiểm duyệt")
+    st.write("PDF → MusicXML tự động: chưa khả dụng")
+    st.write("OCR: runtime tùy chọn")
+    st.write("OMR: cần JSON engine ngoài hoặc HOMR CLI độc lập")
 
 st.divider()
-st.header("Flag Lab — kiểm tra hình dáng móc")
+st.header("Công cụ kỹ thuật · Flag Lab")
 st.caption("Flag Lab tự nạp Bravura và metadata SMuFL đi kèm ScoreFlow; người dùng không cần tải font.")
 try:
     flag_metadata = validate_font_assets()
