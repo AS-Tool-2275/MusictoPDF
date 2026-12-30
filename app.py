@@ -1388,91 +1388,6 @@ benchmark_report = st.session_state.get("renderer_benchmark_report")
 if benchmark_report:
     st.json(benchmark_report)
 
-st.divider()
-st.subheader("Gói đầu ra · Tải các kết quả trong một lần")
-st.caption(
-    "Gói ZIP gom các tệp đã tạo trong phiên hiện tại. Có thể là gói một phần; "
-    "manifest ghi rõ tệp có mặt và trạng thái QA. Tải gói không xóa dữ liệu phiên "
-    "và không thay thế bước kiểm duyệt nội dung âm nhạc."
-)
-package_artifacts = []
-package_stem = "ScoreFlow"
-presentation_bytes = st.session_state.get("presentation_pdf_bytes")
-if presentation_bytes:
-    package_artifacts.append({
-        "file_name": st.session_state.get("presentation_pdf_name", "ScoreFlow_Presentation.pdf"),
-        "data": presentation_bytes,
-        "mime": "application/pdf",
-        "role": "presentation_pdf",
-    })
-if canonical_musicxml_bytes:
-    package_artifacts.append({
-        "file_name": canonical_musicxml_name,
-        "data": canonical_musicxml_bytes,
-        "mime": "application/vnd.recordare.musicxml+xml",
-        "role": "reviewed_musicxml",
-    })
-if rendered is not None:
-    package_artifacts.append({
-        "file_name": "ScoreFlow_Vector_16x9.pdf",
-        "data": rendered.pdf_bytes,
-        "mime": "application/pdf",
-        "role": "vector_pdf",
-    })
-    package_artifacts.append({
-        "file_name": "engraving_report.json",
-        "data": json.dumps(rendered.report, ensure_ascii=False, indent=2).encode("utf-8"),
-        "mime": "application/json",
-        "role": "engraving_qa_report",
-    })
-if analysis is not None:
-    package_artifacts.append({
-        "file_name": "source_analysis.json",
-        "data": json.dumps(analysis.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"),
-        "mime": "application/json",
-        "role": "source_analysis",
-    })
-if package_artifacts:
-    package_gates = {}
-    package_blockers = []
-    if rendered is not None:
-        package_gates["semantic_qa"] = rendered.report.get("status") == "PASS"
-        package_gates["human_review_attestation"] = bool(
-            rendered.report.get("human_review_attestation", {}).get("confirmed")
-            and rendered.report.get("human_review_attestation", {}).get("reviewer_id")
-        )
-        package_gates["pdf_visual_qa"] = rendered.report.get("pdf_visual_qa", {}).get("status") == "PASS"
-        source_map_status = rendered.report.get("source_layout_map", {}).get("status")
-        package_gates["source_layout_map"] = source_map_status in {"PASS", "NOT_REQUIRED"}
-        package_gates["layout_authority"] = rendered.report.get("layout_status") == "PASS"
-        if not rendered.report.get("release_ready"):
-            package_blockers.append("Vector PDF is not release-ready.")
-    else:
-        package_blockers.append("No vector PDF QA result is available in this session.")
-    try:
-        package_bytes, package_manifest = build_output_package(
-            package_artifacts,
-            package_stem=package_stem,
-            quality_gates=package_gates,
-            blockers=package_blockers,
-        )
-        st.info(
-            f"Gói hiện có {len(package_artifacts)} tệp · trạng thái {package_manifest['status']}. "
-            "Không có tệp nào bị xóa sau khi tải."
-        )
-        st.download_button(
-            "Tải gói ScoreFlow ZIP",
-            data=package_bytes,
-            file_name="ScoreFlow_Output_Package.zip",
-            mime="application/zip",
-            type="primary",
-            key="download_scoreflow_output_package",
-        )
-    except (TypeError, ValueError, OSError, RuntimeError) as exc:
-        st.error(f"Không thể tạo gói đầu ra: {exc}")
-else:
-    st.info("Chưa có đầu ra để đóng gói. Hãy phân tích nguồn hoặc nạp MusicXML trước.")
-
 process_text = st.session_state.get("text_recognition_artifact")
 process_music = st.session_state.get("music_recognition_artifact")
 process_score = st.session_state.get("canonical_score")
@@ -1546,6 +1461,131 @@ process_statuses = {
     "independent_validator": "NOT_CONNECTED",
     "knowledge_curator": "NOT_CONNECTED",
 }
+st.divider()
+st.subheader("Gói đầu ra · Tải các kết quả trong một lần")
+st.caption(
+    "Gói ZIP gom các tệp đã tạo trong phiên hiện tại. Có thể là gói một phần; "
+    "manifest ghi rõ tệp có mặt và trạng thái QA. Tải gói không xóa dữ liệu phiên "
+    "và không thay thế bước kiểm duyệt nội dung âm nhạc."
+)
+package_artifacts = []
+package_stem = "ScoreFlow"
+package_artifacts.append({
+    "file_name": "process_log.json",
+    "data": json.dumps(
+        list(session_process_log(process_statuses)),
+        ensure_ascii=False,
+        indent=2,
+    ).encode("utf-8"),
+    "mime": "application/json",
+    "role": "process_log",
+})
+text_for_package = st.session_state.get("text_recognition_artifact")
+if text_for_package is not None:
+    package_artifacts.append({
+        "file_name": "text_recognition.json",
+        "data": json.dumps(text_for_package.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "text_recognition_evidence",
+    })
+music_for_package = st.session_state.get("music_recognition_artifact")
+if music_for_package is not None:
+    package_artifacts.append({
+        "file_name": "music_recognition.json",
+        "data": json.dumps(music_for_package.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "music_recognition_evidence",
+    })
+if process_source_map:
+    package_artifacts.append({
+        "file_name": "source_layout_map.json",
+        "data": json.dumps(process_source_map, ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "source_layout_evidence",
+    })
+presentation_bytes = st.session_state.get("presentation_pdf_bytes")
+if presentation_bytes:
+    package_artifacts.append({
+        "file_name": st.session_state.get("presentation_pdf_name", "ScoreFlow_Presentation.pdf"),
+        "data": presentation_bytes,
+        "mime": "application/pdf",
+        "role": "presentation_pdf",
+    })
+if canonical_musicxml_bytes:
+    package_artifacts.append({
+        "file_name": canonical_musicxml_name,
+        "data": canonical_musicxml_bytes,
+        "mime": "application/vnd.recordare.musicxml+xml",
+        "role": "reviewed_musicxml",
+    })
+if benchmark_report:
+    package_artifacts.append({
+        "file_name": "renderer_benchmark.json",
+        "data": json.dumps(benchmark_report, ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "renderer_benchmark",
+    })
+if rendered is not None:
+    package_artifacts.append({
+        "file_name": "ScoreFlow_Vector_16x9.pdf",
+        "data": rendered.pdf_bytes,
+        "mime": "application/pdf",
+        "role": "vector_pdf",
+    })
+    package_artifacts.append({
+        "file_name": "engraving_report.json",
+        "data": json.dumps(rendered.report, ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "engraving_qa_report",
+    })
+if analysis is not None:
+    package_artifacts.append({
+        "file_name": "source_analysis.json",
+        "data": json.dumps(analysis.to_dict(), ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "source_analysis",
+    })
+if package_artifacts:
+    package_gates = {}
+    package_blockers = []
+    if rendered is not None:
+        package_gates["semantic_qa"] = rendered.report.get("status") == "PASS"
+        package_gates["human_review_attestation"] = bool(
+            rendered.report.get("human_review_attestation", {}).get("confirmed")
+            and rendered.report.get("human_review_attestation", {}).get("reviewer_id")
+        )
+        package_gates["pdf_visual_qa"] = rendered.report.get("pdf_visual_qa", {}).get("status") == "PASS"
+        source_map_status = rendered.report.get("source_layout_map", {}).get("status")
+        package_gates["source_layout_map"] = source_map_status in {"PASS", "NOT_REQUIRED"}
+        package_gates["layout_authority"] = rendered.report.get("layout_status") == "PASS"
+        if not rendered.report.get("release_ready"):
+            package_blockers.append("Vector PDF is not release-ready.")
+    else:
+        package_blockers.append("No vector PDF QA result is available in this session.")
+    try:
+        package_bytes, package_manifest = build_output_package(
+            package_artifacts,
+            package_stem=package_stem,
+            quality_gates=package_gates,
+            blockers=package_blockers,
+        )
+        st.info(
+            f"Gói hiện có {len(package_artifacts)} tệp · trạng thái {package_manifest['status']}. "
+            "Không có tệp nào bị xóa sau khi tải."
+        )
+        st.download_button(
+            "Tải gói ScoreFlow ZIP",
+            data=package_bytes,
+            file_name="ScoreFlow_Output_Package.zip",
+            mime="application/zip",
+            type="primary",
+            key="download_scoreflow_output_package",
+        )
+    except (TypeError, ValueError, OSError, RuntimeError) as exc:
+        st.error(f"Không thể tạo gói đầu ra: {exc}")
+else:
+    st.info("Chưa có đầu ra để đóng gói. Hãy phân tích nguồn hoặc nạp MusicXML trước.")
+
 with st.expander("Process Log · Multi-Agent DAG (18 công đoạn)", expanded=False):
     st.caption(
         "Trạng thái dựa trên artifact thật trong phiên. NOT_CONNECTED nghĩa là worker "
