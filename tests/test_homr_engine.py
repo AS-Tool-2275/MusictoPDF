@@ -237,6 +237,37 @@ class HomrMusicXmlAdapterTests(unittest.TestCase):
         self.assertTrue(kwargs["capture_output"])
         self.assertNotIn("shell", kwargs)
 
+    def test_engine_invokes_uv_for_isolated_cpu_homr_and_parses_output(self):
+        page = make_page()
+        xml = """<score-partwise><part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions></attributes>
+          <!-- imgpos: 120, 80 -->
+          <note><pitch><step>A</step><octave>4</octave></pitch>
+            <duration>1</duration><voice>1</voice></note>
+        </measure></part></score-partwise>"""
+        with patch("scoreflow.recognition.homr_engine.shutil.which", return_value="/usr/local/bin/uv"):
+            with patch("scoreflow.recognition.homr_engine.subprocess.run") as run:
+                def fake_run(args, *, cwd, **kwargs):
+                    Path(cwd, "page-1.musicxml").write_text(xml, encoding="utf-8")
+                    return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+                run.side_effect = fake_run
+                engine = HomrMusicRecognitionEngine(HomrConfig(executable="uv"))
+                result = engine.recognize_page(page)
+
+        self.assertEqual(len(result.symbols), 1)
+        self.assertEqual(result.symbols[0].pitch.step, "A")
+        command = run.call_args.args[0]
+        self.assertEqual(command[:7], [
+            "/usr/local/bin/uv", "tool", "run", "--python", "3.12",
+            "--from", "homr[cpu]==1.0.0",
+        ])
+        self.assertIn("--isolated", command)
+        self.assertEqual(command[-2], "homr")
+        self.assertTrue(command[-1].endswith("page-1.png"))
+        self.assertEqual(run.call_args.kwargs["timeout"], 900)
+        self.assertTrue(run.call_args.kwargs["capture_output"])
+        self.assertNotIn("shell", run.call_args.kwargs)
+
     def test_engine_reports_missing_executable(self):
         page = make_page()
         with patch("scoreflow.recognition.homr_engine.shutil.which", return_value=None):
