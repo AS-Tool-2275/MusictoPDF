@@ -21,6 +21,8 @@ class MusicReviewDecision:
     pitch: Pitch | None = None
     duration: Duration | None = None
     is_rest: bool | None = None
+    measure_number: str | None = None
+    chord_tone: bool | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", RecognitionStatus(self.status))
@@ -73,6 +75,9 @@ def apply_music_reviews(
         )
         if is_rest and pitch is not None:
             raise ValueError("a reviewed rest cannot carry a pitch")
+        chord_tone = candidate.chord_tone if decision.chord_tone is None else decision.chord_tone
+        if is_rest and chord_tone:
+            raise ValueError("a reviewed rest cannot be a chord tone")
         reviewed.append(replace(
             candidate,
             pitch=pitch,
@@ -81,6 +86,8 @@ def apply_music_reviews(
             status=decision.status,
             reviewed_by=decision.reviewer_id.strip(),
             review_note=decision.note,
+            measure_number=(candidate.measure_number if decision.measure_number is None else (decision.measure_number.strip() or None)),
+            chord_tone=chord_tone,
             engine_pitch=candidate.engine_pitch or candidate.pitch,
             engine_duration=candidate.engine_duration or candidate.duration,
         ))
