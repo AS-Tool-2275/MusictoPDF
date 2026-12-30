@@ -878,7 +878,7 @@ if analysis is not None:
                         )
                         default_lyric_rows.append({
                             "syllable": token,
-                            "verse": span.verse_number or 1,
+                            "verse": span.verse_number,
                             "event_ids": event_ids_value,
                             "syllabic": span.syllabic or "single",
                             "anchor_status": proposal_status,
@@ -1070,9 +1070,15 @@ if analysis is not None:
                     if not text_value or not event_values:
                         raise ValueError("Mỗi âm tiết lời ca cần có nội dung và event ID.")
                     event_ids = tuple(value.strip() for value in event_values.split(",") if value.strip())
+                    verse_value = row.get("verse")
+                    if verse_value is None or not str(verse_value).strip():
+                        raise ValueError(
+                            f"Âm tiết {text_value!r} chưa có số phiên khúc xác nhận; "
+                            "không tự mặc định thành phiên khúc 1."
+                        )
                     lyric_anchors.append(LyricAnchor(
                         text=text_value,
-                        verse_number=int(row.get("verse", 1)),
+                        verse_number=int(verse_value),
                         event_ids=event_ids,
                         syllabic=str(row.get("syllabic", "single")),
                     ))
