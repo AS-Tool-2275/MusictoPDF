@@ -103,7 +103,7 @@ class PresentationPdfTests(unittest.TestCase):
         for index, top in enumerate((120, 240, 500, 780), start=1):
             positions = tuple(top + offset * 15 for offset in range(5))
             for y in positions:
-                draw.line((80, y), (720, y), fill="black", width=2)
+                draw.line((80, y, 720, y), fill="black", width=2)
             groups.append(StaffGroupCandidate(
                 staff_index=index,
                 line_y_positions=positions,
