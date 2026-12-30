@@ -1,8 +1,8 @@
-"""Dependency-checked 18-stage ScoreFlow orchestration framework.
+"""Dependency-checked 19-stage ScoreFlow orchestration framework.
 
-A stage is never silently treated as PASS when no worker is registered. Missing
-workers are SKIPPED; dependents are BLOCKED. REVIEW can flow downstream for
-inspection but can never be promoted to PASS by the orchestrator.
+Text/lyric, chord, metadata and music recognition are independent source-derived
+streams. They meet only at reconciliation. A missing worker is never silently
+treated as PASS; REVIEW may flow to preview stages but cannot become PASS.
 """
 from __future__ import annotations
 
@@ -70,24 +70,35 @@ class PipelineResult:
         }
 
 
+# Source-derived evidence remains separate until reconciliation. In particular,
+# lyrics_ocr and chord_ocr do not depend on OMR and must still run when OMR fails.
 TASKS = (
-    StageSpec("source_metadata", (), "Read title/composer metadata without editing score content."),
-    StageSpec("source_preprocess", (), "Rasterize and inventory source pages/staff evidence."),
+    StageSpec("source_metadata", (), "Extract title/composer candidates with source provenance."),
+    StageSpec("source_preprocess", (), "Rasterize immutable source pages and detect staff geometry."),
     StageSpec("knowledge_research", (), "Retrieve relevant notation and renderer references."),
     StageSpec("omr", ("source_preprocess",), "Recognize note/rest candidates; retain REVIEW until checked."),
-    StageSpec("lyrics_ocr", ("omr", "source_preprocess"), "Recognize lyric candidates from untouched source pages."),
-    StageSpec("omr_rest_reconciliation", ("lyrics_ocr", "omr"), "Reconcile rest candidates only with explicit source evidence."),
-    StageSpec("section_lyric_normalization", ("omr_rest_reconciliation", "lyrics_ocr"), "Normalize verse/section metadata without changing lyrics."),
-    StageSpec("source_metadata_apply", ("section_lyric_normalization", "source_metadata"), "Apply verified source metadata."),
-    StageSpec("chord_ocr", ("source_metadata_apply", "omr", "source_preprocess"), "Recognize chord labels as reviewable candidates."),
-    StageSpec("typography_resolution", ("chord_ocr",), "Resolve display forms without changing chord identity."),
-    StageSpec("layout", ("typography_resolution", "omr"), "Apply one authoritative layout plan."),
-    StageSpec("musicxml_qa", ("layout", "omr"), "Validate canonical MusicXML semantics."),
+    StageSpec("lyrics_ocr", ("source_preprocess",), "Recognize lyric candidates independently from note recognition."),
+    StageSpec("chord_ocr", ("source_preprocess",), "Recognize chord candidates independently from note recognition."),
+    StageSpec("omr_rest_reconciliation", ("omr", "source_preprocess"), "Diagnose rest candidates with source evidence; never mutate events automatically."),
+    StageSpec("section_lyric_normalization", ("lyrics_ocr",), "Normalize lyric rows/sections without changing recognized text."),
+    StageSpec("source_metadata_apply", ("source_metadata",), "Apply only source metadata explicitly confirmed by review."),
+    StageSpec("typography_resolution", ("chord_ocr",), "Resolve chord display forms without changing chord identity."),
+    StageSpec(
+        "reconciliation",
+        ("omr_rest_reconciliation", "section_lyric_normalization", "source_metadata_apply", "typography_resolution"),
+        "Join independent evidence and create explicit lyric/chord-to-event proposals; unresolved mappings remain REVIEW.",
+    ),
+    StageSpec("musicxml_qa", ("reconciliation",), "Validate the reconciled canonical MusicXML semantics."),
     StageSpec("musicxml_theory_qa", ("musicxml_qa",), "Run read-only notation/theory checks."),
-    StageSpec("musicxml_integrity_qa", ("layout", "musicxml_qa"), "Compare semantic signatures before/after layout."),
-    StageSpec("render_pdf", ("musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa"), "Render the exact QA-approved MusicXML."),
-    StageSpec("pdf_visual_qa", ("render_pdf", "musicxml_qa", "layout", "source_preprocess"), "Inspect the actual PDF output."),
-    StageSpec("independent_validator", ("omr", "omr_rest_reconciliation", "typography_resolution", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "render_pdf", "pdf_visual_qa"), "Reconcile independent evidence and assign final status."),
+    StageSpec("layout", ("musicxml_qa", "musicxml_theory_qa"), "Build one authoritative 16:9 layout without changing musical events."),
+    StageSpec("musicxml_integrity_qa", ("reconciliation", "layout"), "Compare canonical semantics before and after layout."),
+    StageSpec("render_pdf", ("layout", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa"), "Render the exact QA-approved canonical score."),
+    StageSpec("pdf_visual_qa", ("render_pdf", "musicxml_qa", "layout", "source_preprocess"), "Inspect actual PDF geometry, text and notation clearance."),
+    StageSpec(
+        "independent_validator",
+        ("omr", "reconciliation", "musicxml_qa", "musicxml_theory_qa", "musicxml_integrity_qa", "render_pdf", "pdf_visual_qa"),
+        "Reconcile independent evidence and assign the final release state.",
+    ),
     StageSpec("knowledge_curator", ("knowledge_research", "independent_validator", "musicxml_integrity_qa"), "Retain only validated knowledge and run evidence."),
 )
 
@@ -118,10 +129,10 @@ def validate_dag(tasks: tuple[StageSpec, ...] = TASKS) -> tuple[tuple[str, ...],
 
 
 def session_process_log(statuses: Mapping[str, str] | None = None) -> tuple[dict[str, str], ...]:
-    """Return the 18-stage process log using only caller-supplied observed states."""
+    """Return the 19-stage process log using only caller-supplied observed states."""
     observed = dict(statuses or {})
-    rows = []
     allowed = {item.value for item in StageStatus} | {"PENDING", "NOT_CONNECTED"}
+    rows = []
     for task in TASKS:
         status = str(observed.get(task.name, "NOT_CONNECTED")).upper()
         if status not in allowed:
