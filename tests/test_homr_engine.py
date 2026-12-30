@@ -122,6 +122,33 @@ class HomrMusicXmlAdapterTests(unittest.TestCase):
         self.assertEqual([item.duration.quarter_units for item in result.symbols], [1, 1, 1])
         self.assertEqual([item.onset for item in result.symbols], [0, 0, 1])
 
+    def test_flags_tuplets_slurs_lyrics_and_repeats_as_unsupported_semantics(self):
+        page = make_page()
+        xml = """<score-partwise><part id="P1"><measure number="1">
+          <attributes><divisions>1</divisions></attributes>
+          <!-- imgpos: 120, 80 -->
+          <note>
+            <pitch><step>C</step><octave>4</octave></pitch>
+            <duration>1</duration><voice>1</voice><staff>1</staff><type>eighth</type>
+            <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>
+            <lyric number="1"><text>Lạy</text></lyric>
+            <notations><slur type="start" number="1"/></notations>
+          </note>
+          <barline location="right"><bar-style>light-light</bar-style><repeat direction="backward"/></barline>
+        </measure></part></score-partwise>"""
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "unsupported.musicxml"
+            path.write_text(xml, encoding="utf-8")
+            result = _parse_musicxml(path, page, radius=5)
+
+        blockers = [warning for warning in result.warnings
+                    if warning.startswith("UNSUPPORTED_SEMANTIC:")]
+        self.assertGreaterEqual(len(blockers), 4)
+        self.assertTrue(any("<slur>" in warning for warning in blockers))
+        self.assertTrue(any("<lyric>" in warning for warning in blockers))
+        self.assertTrue(any("<time-modification>" in warning for warning in blockers))
+        self.assertTrue(any("Repeats" in warning for warning in blockers))
+
     def test_rejects_multiple_parts_instead_of_dropping_part_identity(self):
         page = make_page()
         xml = """<score-partwise>
