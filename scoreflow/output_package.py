@@ -16,7 +16,7 @@ from typing import Any, Iterable
 
 
 def _safe_name(value: Any) -> str:
-    name = PurePosixPath(str(value or "artifact.bin").replace("\\\\", "/")).name
+    name = PurePosixPath(str(value or "artifact.bin").replace("\\", "/")).name
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
     return name or "artifact.bin"
 
