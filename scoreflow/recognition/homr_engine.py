@@ -162,6 +162,14 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                     attribute_tag = _tag(attribute)
                     if attribute_tag == "divisions":
                         continue
+                    if attribute_tag == "staves":
+                        try:
+                            declared_staves = int((attribute.text or "").strip())
+                        except ValueError as exc:
+                            raise HomrExecutionError("Invalid MusicXML staves count") from exc
+                        if declared_staves < 1:
+                            raise HomrExecutionError("MusicXML staves count must be positive")
+                        continue
                     if attribute_tag in {"key", "time", "clef"}:
                         number = attribute.get("number", "1") if attribute_tag == "clef" else ""
                         attribute_key = (attribute_tag, number)
@@ -314,6 +322,10 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 pending_position = None
                 continue
             if not rest and pitch is None and duration is None:
+                unsupported_semantics.add(
+                    "OMR_INCOMPLETE: A note without pitch and duration was skipped in "
+                    f"measure {measure.get('number', '?')}."
+                )
                 pending_position = None
                 continue
 
