@@ -820,6 +820,7 @@ if analysis is not None:
         default_chord_rows = []
         anchor_proposal_artifact = None
         proposal_by_span = {}
+        st.session_state.pop("anchor_proposal_artifact", None)
         if confirmed_text_artifact is not None and music_artifact is not None:
             confirmed_anchor_spans = tuple(
                 span for span in confirmed_text_artifact.spans
@@ -898,11 +899,17 @@ if analysis is not None:
         if not default_lyric_rows:
             default_lyric_rows = [{
                 "syllable": "", "verse": 1, "event_ids": "",
-                "syllabic": "single", "source_span": "",
+                "syllabic": "single", "anchor_status": "UNRESOLVED",
+                "anchor_confidence": 0.0,
+                "anchor_reason": "Chưa có đề xuất anchor; cần kiểm tra thủ công.",
+                "source_span": "",
             }]
         if not default_chord_rows:
             default_chord_rows = [{
-                "chord": "", "event_id": "", "source_span": "",
+                "chord": "", "event_id": "", "anchor_status": "UNRESOLVED",
+                "anchor_confidence": 0.0,
+                "anchor_reason": "Chưa có đề xuất anchor; cần kiểm tra thủ công.",
+                "source_span": "",
             }]
 
         with st.expander("1. Gắn lời ca vào nốt nhạc", expanded=True):
