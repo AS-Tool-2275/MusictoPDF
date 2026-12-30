@@ -24,6 +24,7 @@ from scoreflow.recognition import (
     TextReviewDecision,
     apply_text_reviews,
     render_text_overlay,
+    render_music_overlay,
     JSONMusicRecognitionEngine,
     HomrConfig,
     HomrExecutionError,
@@ -524,6 +525,7 @@ if analysis is not None:
                 "confidence": item.confidence,
                 "page": item.evidence.page_index + 1,
                 "staff": item.staff_index,
+                "voice": item.voice,
                 "measure": item.measure_number or "",
                 "onset": f"{item.onset.numerator}/{item.onset.denominator}",
                 "notated_type": item.notated_type or "",
@@ -562,9 +564,10 @@ if analysis is not None:
                 ),
                 "confidence": st.column_config.NumberColumn("OMR confidence", disabled=True, format="%.3f"),
                 "page": st.column_config.NumberColumn("Trang", disabled=True),
-                "staff": st.column_config.NumberColumn("Khuông", disabled=True),
-                "measure": st.column_config.TextColumn("Ô nhịp · cần xác nhận"),
-                "onset": st.column_config.TextColumn("Onset", disabled=True),
+                "staff": st.column_config.NumberColumn("Khuông", min_value=1, step=1, required=True),
+                "voice": st.column_config.TextColumn("Voice", required=True),
+                "measure": st.column_config.TextColumn("Ô nhịp · cần xác nhận", required=True),
+                "onset": st.column_config.TextColumn("Onset · quarter units", required=True),
                 "notated_type": st.column_config.SelectboxColumn(
                     "Loại nốt", options=["", "maxima", "long", "breve", "whole", "half",
                                           "quarter", "eighth", "16th", "32nd", "64th",
@@ -582,7 +585,7 @@ if analysis is not None:
                 "bbox": st.column_config.TextColumn("Bằng chứng bbox", disabled=True),
                 "review_note": st.column_config.TextColumn("Ghi chú"),
             },
-            disabled=["event_id", "confidence", "page", "staff", "onset", "beams", "bbox"],
+            disabled=["event_id", "confidence", "page", "beams", "bbox"],
         )
         if st.button("Lưu kiểm duyệt OMR", key="save_music_review"):
             try:
@@ -597,6 +600,17 @@ if analysis is not None:
                     is_rest = bool(row.get("is_rest", False))
                     chord_tone = bool(row.get("chord_tone", False))
                     measure_number = str(row.get("measure", "")).strip() or None
+                    staff_index = int(row.get("staff", original.staff_index))
+                    voice = str(row.get("voice", original.voice)).strip()
+                    onset_text = str(row.get("onset", "")).strip()
+                    try:
+                        onset_value = Fraction(onset_text)
+                    except (ValueError, ZeroDivisionError) as exc:
+                        raise ValueError(f"{event_id}: onset phải là phân số không âm hợp lệ.") from exc
+                    if onset_value < 0:
+                        raise ValueError(f"{event_id}: onset không được âm.")
+                    if not voice:
+                        raise ValueError(f"{event_id}: voice không được để trống.")
                     note = str(row.get("review_note", "")).strip() or None
                     pitch = None
                     duration = None
@@ -655,6 +669,9 @@ if analysis is not None:
                         or dots != original.dots
                         or tie_start != original.tie_start
                         or tie_stop != original.tie_stop
+                        or onset_value != original.onset
+                        or staff_index != original.staff_index
+                        or voice != original.voice
                     )
                     if changed:
                         decisions.append(MusicReviewDecision(
@@ -673,6 +690,9 @@ if analysis is not None:
                             dots=dots,
                             tie_start=tie_start,
                             tie_stop=tie_stop,
+                            onset=onset_value,
+                            staff_index=staff_index,
+                            voice=voice,
                         ))
                 if not decisions:
                     st.warning("Chưa có ứng viên OMR nào thay đổi.")
