@@ -14,8 +14,11 @@ from scoreflow.presentation import (
     export_source_preserving_pdf,
     render_pdf_preview,
     render_image_preview_html,
+    export_staff_systems_presentation_pdf,
+    count_pdf_pages,
 )
 from scoreflow.source import analyze_source
+from scoreflow.source.models import PageAnalysis, SourceAnalysis, SourceFormat, StaffGroupCandidate
 
 
 def png_page(size=(500, 700), color="white"):
@@ -92,6 +95,59 @@ class PresentationPdfTests(unittest.TestCase):
     def test_inline_image_preview_rejects_invalid_image_bytes(self):
         with self.assertRaises(PresentationExportError):
             render_image_preview_html(b"not an image", "Invalid")
+
+    def test_staff_system_export_splits_systems_and_keeps_16x9_pages(self):
+        page_image = Image.new("RGB", (800, 1000), "white")
+        draw = __import__("PIL.ImageDraw", fromlist=["ImageDraw"]).Draw(page_image)
+        groups = []
+        for index, top in enumerate((120, 240, 500, 780), start=1):
+            positions = tuple(top + offset * 15 for offset in range(5))
+            for y in positions:
+                draw.line((80, y), (720, y), fill="black", width=2)
+            groups.append(StaffGroupCandidate(
+                staff_index=index,
+                line_y_positions=positions,
+                x_start=80,
+                x_end=720,
+                spacing_px=15.0,
+                confidence=.99,
+            ))
+        png = png_page(size=(800, 1000))
+        image_bytes = BytesIO()
+        page_image.save(image_bytes, format="PNG")
+        analysis = SourceAnalysis(
+            source_name="multi-system.png",
+            source_format=SourceFormat.PNG,
+            source_sha256="a" * 64,
+            source_size_bytes=len(image_bytes.getvalue()),
+            status="PASS",
+            staff_detection_status="PASS",
+            pages=(PageAnalysis(
+                page_index=0,
+                source_page_number=1,
+                pixel_width=800,
+                pixel_height=1000,
+                dpi=None,
+                page_width_points=None,
+                page_height_points=None,
+                rotation_degrees=0,
+                image_sha256="b" * 64,
+                staff_groups=tuple(groups),
+                png_bytes=image_bytes.getvalue(),
+            ),),
+        )
+        payload = export_staff_systems_presentation_pdf(analysis)
+        self.assertEqual(count_pdf_pages(payload), 3)
+        document = pymupdf.open(stream=payload, filetype="pdf")
+        for page in document:
+            self.assertAlmostEqual(page.rect.width / page.rect.height, 16 / 9, places=3)
+            self.assertGreater(len(page.get_images()), 0)
+        document.close()
+
+    def test_staff_system_export_falls_back_for_pages_without_detected_staff(self):
+        analysis = analyze_source(png_page(size=(500, 700)), "blank.png")
+        payload = export_staff_systems_presentation_pdf(analysis)
+        self.assertEqual(count_pdf_pages(payload), 1)
 
 
 if __name__ == "__main__":
