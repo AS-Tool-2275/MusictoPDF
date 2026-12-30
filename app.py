@@ -151,6 +151,14 @@ if uploaded is not None:
         st.session_state.pop("source_analysis", None)
         st.session_state.pop("text_recognition_artifact", None)
         st.session_state.pop("music_recognition_artifact", None)
+        st.session_state.pop("canonical_score", None)
+        st.session_state.pop("canonical_score_render", None)
+        st.session_state.pop("canonical_musicxml_bytes", None)
+        st.session_state.pop("canonical_musicxml_sha256", None)
+        st.session_state.pop("canonical_musicxml_name", None)
+        st.session_state.pop("canonical_musicxml_bridge_attestations", None)
+        st.session_state.pop("canonical_musicxml_review_attested", None)
+        st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state["selected_source_sha256"] = uploaded_sha256
 
     st.caption(f"Tệp đã chọn: {uploaded.name}")
