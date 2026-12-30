@@ -810,23 +810,46 @@ if analysis is not None:
                 st.error(f"Chưa thể tạo MusicXML an toàn: {exc}")
 
     st.subheader("Bước 3 · Tải PDF trình chiếu 16:9")
-    st.caption("Đầu ra này được tạo trực tiếp từ trang nguồn; không cần OCR, OMR hoặc MusicXML.")
-    st.info(
-        "Kết quả này giữ nguyên hình ảnh từng trang và căn vào khung 16:9. "
-        "Bạn có thể tải file ngay cả khi chưa chạy OCR/OMR. "
-        "Đây không phải bản tái khắc vector."
+    st.caption("Xuất trực tiếp từ ảnh nguồn; không cần OCR, OMR hoặc MusicXML.")
+    presentation_mode = st.radio(
+        "Cách bố trí slide",
+        [
+            "Giữ nguyên trang nguồn · 1 slide/trang",
+            "Tách theo hệ thống khuông · 1 hệ thống/slide",
+        ],
+        horizontal=False,
+        key="presentation_export_mode",
     )
+    if presentation_mode.startswith("Tách theo"):
+        st.info(
+            "ScoreFlow dùng vị trí hình học của các nhóm khuông để tách trang. "
+            "Không di chuyển, thêm, xóa hay nhận dạng lại nốt nhạc. "
+            "Nếu bản nhiều bè bị tách sai cụm, hãy quay lại chế độ giữ nguyên trang."
+        )
+    else:
+        st.info(
+            "Giữ nguyên toàn bộ hình ảnh từng trang và căn vào khung 16:9. "
+            "Đây là bản trình chiếu bảo toàn ảnh, không phải bản tái khắc vector."
+        )
     try:
-        presentation_pdf = export_source_preserving_pdf(analysis)
+        if presentation_mode.startswith("Tách theo"):
+            presentation_pdf = export_staff_systems_presentation_pdf(analysis)
+            suffix = "_ScoreFlow_16x9_Systems.pdf"
+        else:
+            presentation_pdf = export_source_preserving_pdf(analysis)
+            suffix = "_ScoreFlow_16x9.pdf"
+        output_page_count = count_pdf_pages(presentation_pdf)
     except PresentationExportError as exc:
         st.error(f"Không thể xuất PDF: {exc}")
     else:
-        output_name = uploaded.name.rsplit(".", 1)[0] + "_ScoreFlow_16x9.pdf"
-        st.success(f"Đã tạo PDF trình chiếu: {len(analysis.pages)} trang · tỷ lệ 16:9.")
-        st.caption("Xem trước trang đầu của file PDF kết quả:")
+        output_name = uploaded.name.rsplit(".", 1)[0] + suffix
+        st.success(
+            f"Đã tạo PDF trình chiếu: {output_page_count} slide · tỷ lệ 16:9."
+        )
+        st.caption("Xem trước slide đầu của file PDF kết quả:")
         try:
             preview_png = render_pdf_preview(presentation_pdf)
-            show_image_preview(preview_png, "PDF đầu ra · trang 1 · 16:9")
+            show_image_preview(preview_png, "PDF đầu ra · slide 1 · 16:9")
         except PresentationExportError as exc:
             st.warning(f"PDF đã được tạo nhưng không thể dựng ảnh xem trước: {exc}")
         # Preview failure must never hide a valid, downloadable PDF.
