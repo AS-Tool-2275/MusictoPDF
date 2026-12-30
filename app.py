@@ -1416,8 +1416,12 @@ process_statuses = {
     ),
     "lyrics_ocr": (
         "PENDING" if process_text is None else
-        "PASS" if process_text.spans and all(
-            span.status is not RecognitionStatus.REVIEW for span in process_text.spans
+        "PASS" if (
+            [span for span in process_text.spans if span.role is TextRole.LYRIC]
+            and all(
+                span.status is not RecognitionStatus.REVIEW
+                for span in process_text.spans if span.role is TextRole.LYRIC
+            )
         ) else "REVIEW"
     ),
     "omr_rest_reconciliation": "NOT_CONNECTED",
