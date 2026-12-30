@@ -796,7 +796,8 @@ def render_score_pdf(
         )
     _check_supported_score(score)
     try:
-        plan = build_layout_plan(score, config=cfg.layout).plan
+        layout_control = build_layout_plan(score, config=cfg.layout)
+        plan = layout_control.plan
         bravura_bytes = load_default_font_bytes()
         lyric_font = __import__("PIL.ImageFont", fromlist=["ImageFont"]).truetype(
             cfg.lyric_font_path, cfg.lyric_font_size_px
@@ -894,6 +895,9 @@ def render_score_pdf(
         "source_semantic_sha256_before": source_hash_before,
         "source_semantic_sha256_after": source_hash_after,
         "semantic_hash_preserved": source_hash_before == source_hash_after,
+        "layout_status": layout_control.status,
+        "layout_authority": layout_control.authority,
+        "layout_warnings": list(layout_control.warnings),
         "warnings": list(plan.warnings),
     }
     return EngravingArtifact(pdf_bytes=pdf_bytes, preview_png=preview, report=report)
