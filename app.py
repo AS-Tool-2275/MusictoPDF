@@ -119,6 +119,23 @@ def show_image_preview(image_bytes: bytes, caption: str) -> bool:
         return False
 
 
+def invalidate_omr_generated_score() -> None:
+    """Drop a bridge-generated score when its reviewed recognition inputs change."""
+    if st.session_state.get("canonical_musicxml_bridge_attestations") is None:
+        return
+    for key in (
+        "canonical_score",
+        "canonical_score_render",
+        "canonical_musicxml_bytes",
+        "canonical_musicxml_sha256",
+        "canonical_musicxml_name",
+        "canonical_musicxml_bridge_attestations",
+        "canonical_musicxml_review_attested",
+        "canonical_musicxml_reviewer",
+    ):
+        st.session_state.pop(key, None)
+
+
 st.markdown(
     """
     **Từ PDF đến file thành quả — bắt đầu bằng cách tải bản nhạc nguồn.**
@@ -312,6 +329,7 @@ if analysis is not None:
                         text_artifact, decisions, reviewer_id=reviewer_id
                     )
                     st.session_state["text_recognition_artifact"] = reviewed
+                    invalidate_omr_generated_score()
                     st.success(f"Đã lưu {len(decisions)} quyết định kiểm duyệt.")
                     st.rerun()
             except (ValueError, KeyError) as exc:
@@ -353,6 +371,7 @@ if analysis is not None:
             )
             music_agent = MusicRecognitionAgent(engine)
             st.session_state["music_recognition_artifact"] = music_agent.recognize(analysis)
+            invalidate_omr_generated_score()
         except MusicEnginePayloadError as exc:
             st.error(f"OMR JSON không hợp lệ: {exc}")
         except (ValueError, TypeError, OSError) as exc:
@@ -384,6 +403,7 @@ if analysis is not None:
             with st.spinner("HOMR đang nhận diện từng trang; có thể mất vài phút..."):
                 homr_artifact = MusicRecognitionAgent(homr_engine).recognize(analysis)
             st.session_state["music_recognition_artifact"] = homr_artifact
+            invalidate_omr_generated_score()
             st.success(
                 f"HOMR hoàn tất: {len(homr_artifact.candidates)} ứng viên nốt/rest. "
                 "Tất cả vẫn ở REVIEW."
@@ -623,6 +643,7 @@ if analysis is not None:
                 else:
                     reviewed = apply_music_reviews(music_artifact, decisions)
                     st.session_state["music_recognition_artifact"] = reviewed
+                    invalidate_omr_generated_score()
                     st.success(f"Đã lưu {len(decisions)} quyết định OMR.")
                     st.rerun()
             except (ValueError, KeyError) as exc:
