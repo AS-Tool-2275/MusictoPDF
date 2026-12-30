@@ -131,7 +131,7 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
             "canonical_musicxml_source",
         ):
             self.assertNotIn(key, at.session_state)
-        self.assertTrue(at.session_state["_scoreflow_cleanup_notice"])
+        self.assertTrue(any("Đã bắt đầu tải file kết quả" in item.value for item in at.success))
 
     def test_musicxml_upload_review_gate_and_vector_pdf_download_flow(self):
         app_path = Path(__file__).resolve().parents[1] / "app.py"
