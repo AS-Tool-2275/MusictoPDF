@@ -69,6 +69,32 @@ st.set_page_config(
 st.title("ScoreFlow")
 st.caption("Phân tích bản nhạc · kiểm duyệt nhận dạng · xuất PDF 16:9")
 st.caption("Quy trình được chia thành các bước rõ ràng. Bạn có thể tải PDF trình chiếu ngay sau khi phân tích nguồn; MusicXML chỉ bắt buộc cho PDF vector.")
+if st.session_state.pop("_scoreflow_cleanup_notice", False):
+    st.success("Đã bắt đầu tải file kết quả và tự động xóa cache xử lý của phiên. Bạn có thể tải bản nhạc nguồn mới để bắt đầu lượt tiếp theo.")
+
+
+SESSION_ARTIFACT_KEYS = (
+    "source_analysis",
+    "text_recognition_artifact",
+    "music_recognition_artifact",
+    "selected_source_sha256",
+    "canonical_score",
+    "canonical_score_render",
+    "canonical_musicxml_bytes",
+    "canonical_musicxml_sha256",
+    "canonical_musicxml_name",
+    "canonical_musicxml_bridge_attestations",
+    "canonical_musicxml_review_attested",
+    "canonical_musicxml_reviewer",
+    "canonical_musicxml_source",
+)
+
+
+def clear_session_artifacts_after_download() -> None:
+    """Clear per-user processing artifacts after a final PDF download is requested."""
+    for key in SESSION_ARTIFACT_KEYS:
+        st.session_state.pop(key, None)
+    st.session_state["_scoreflow_cleanup_notice"] = True
 
 
 @st.cache_resource(show_spinner=False)
@@ -1032,6 +1058,8 @@ if analysis is not None:
             file_name=output_name,
             mime="application/pdf",
             type="primary",
+            key="download_presentation_pdf",
+            on_click=clear_session_artifacts_after_download,
         )
 
 st.divider()
@@ -1224,6 +1252,8 @@ if canonical_score is not None:
             file_name=base_name + "_ScoreFlow_Vector_16x9.pdf",
             mime="application/pdf",
             type="primary" if report["release_ready"] else "secondary",
+            key="download_vector_pdf",
+            on_click=clear_session_artifacts_after_download,
         )
         st.download_button(
             "Tải báo cáo Engraving JSON",
