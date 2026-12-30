@@ -85,6 +85,18 @@ def build_score_from_reviewed_music(
         raise MusicXMLBridgeError("Cần xác nhận đã đối chiếu và gắn lời ca, hoặc nguồn không có lời.")
     if not chords_reviewed:
         raise MusicXMLBridgeError("Cần xác nhận đã đối chiếu và gắn hợp âm, hoặc nguồn không có hợp âm.")
+    blocking_warnings = [
+        warning for warning in artifact.warnings
+        if warning.startswith("UNSUPPORTED_SEMANTIC:")
+        or warning.startswith("OMR_INCOMPLETE:")
+    ]
+    if blocking_warnings:
+        raise MusicXMLBridgeError(
+            "OMR chứa ký hiệu không được hỗ trợ hoặc event bị bỏ qua; "
+            "không tạo MusicXML để tránh mất nội dung: "
+            + " | ".join(blocking_warnings[:8])
+        )
+
     if not artifact.candidates:
         raise MusicXMLBridgeError("OMR chưa tạo ứng viên nốt/rest nào.")
 
