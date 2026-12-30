@@ -187,6 +187,14 @@ def build_source_layout_map(source: Any, artifact: MusicRecognitionArtifact,
         observed_systems = list(dict.fromkeys(sequence))
         if observed_systems != ordered_systems:
             blockers.append("Canonical measure order conflicts with source page/system order.")
+        all_source_systems = [
+            item.system_id
+            for item in sorted(source_systems, key=lambda item: (item.page_index, item.source_order))
+        ]
+        if observed_systems != all_source_systems:
+            blockers.append(
+                "Confirmed measures do not cover every detected source staff system in order."
+            )
 
     confidence = sum(event_confidences) / len(event_confidences) if event_confidences else 0.0
     if confidence < 0.70:
