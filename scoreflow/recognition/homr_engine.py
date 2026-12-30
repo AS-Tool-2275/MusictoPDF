@@ -118,12 +118,16 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
     ]
     source_order = 0
     beam_group_counter = 0
+    unsupported_semantics: set[str] = set()
+    score_attribute_baseline: dict[tuple[str, str], str] = {}
 
     # MusicXML divisions is part-scoped and remains in force until changed.
     # The musical cursor itself is represented in quarter-note units, so a
     # divisions change does not retroactively alter the current cursor.
     current_divisions = 1
-    for measure in (node for node in parts[0] if _tag(node) == "measure"):
+    for measure_index, measure in enumerate(
+        node for node in parts[0] if _tag(node) == "measure"
+    ):
         measure_cursor = Fraction(0)
         last_onset_by_lane: dict[tuple[str, str], Fraction] = {}
         pending_position: tuple[int, int] | None = None
@@ -154,6 +158,32 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                     if new_divisions <= 0:
                         raise HomrExecutionError("MusicXML divisions must be positive")
                     current_divisions = new_divisions
+                for attribute in item:
+                    attribute_tag = _tag(attribute)
+                    if attribute_tag == "divisions":
+                        continue
+                    if attribute_tag in {"key", "time", "clef"}:
+                        number = attribute.get("number", "1") if attribute_tag == "clef" else ""
+                        attribute_key = (attribute_tag, number)
+                        serialized = ET.tostring(attribute, encoding="unicode")
+                        previous = score_attribute_baseline.get(attribute_key)
+                        if previous is None:
+                            score_attribute_baseline[attribute_key] = serialized
+                            if measure_index > 0:
+                                unsupported_semantics.add(
+                                    "UNSUPPORTED_SEMANTIC: A key/time/clef attribute first appears "
+                                    f"after measure 1 ({attribute_tag} {number})."
+                                )
+                        elif previous != serialized:
+                            unsupported_semantics.add(
+                                "UNSUPPORTED_SEMANTIC: Mid-score key/time/clef changes are not "
+                                f"represented by the OMR bridge ({attribute_tag} {number})."
+                            )
+                    else:
+                        unsupported_semantics.add(
+                            "UNSUPPORTED_SEMANTIC: MusicXML attributes child "
+                            f"<{attribute_tag}> is not represented by the OMR bridge."
+                        )
                 continue
 
             if kind in {"backup", "forward"}:
@@ -186,7 +216,35 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 continue
 
             if kind != "note":
+                unsupported_semantics.add(
+                    "UNSUPPORTED_SEMANTIC: MusicXML measure element "
+                    f"<{kind}> is not represented by the OMR bridge in measure "
+                    f"{measure.get('number', '?')}."
+                )
                 continue
+
+            supported_note_children = {
+                "chord", "rest", "pitch", "duration", "voice", "staff", "tie",
+                "type", "dot", "accidental", "beam",
+            }
+            notation_ties: list[str | None] = []
+            for note_child in item:
+                child_tag = _tag(note_child)
+                if child_tag == "notations":
+                    for notation in note_child:
+                        notation_tag = _tag(notation)
+                        if notation_tag == "tied":
+                            notation_ties.append(notation.get("type"))
+                        else:
+                            unsupported_semantics.add(
+                                "UNSUPPORTED_SEMANTIC: MusicXML notation "
+                                f"<{notation_tag}> is not represented by the OMR bridge."
+                            )
+                elif child_tag not in supported_note_children:
+                    unsupported_semantics.add(
+                        "UNSUPPORTED_SEMANTIC: MusicXML note child "
+                        f"<{child_tag}> is not represented by the OMR bridge."
+                    )
 
             staff = _child_text(item, "staff", "1") or "1"
             voice = _child_text(item, "voice", "1") or "1"
@@ -264,6 +322,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                     f"measure {measure.get('number', '?')}; candidate remains REVIEW."
                 )
             ties = [node.get("type") for node in item if _tag(node) == "tie"]
+            ties.extend(notation_ties)
             notated_type = _child_text(item, "type")
             dots = sum(1 for node in item if _tag(node) == "dot")
             beam_observations = []
@@ -338,6 +397,7 @@ def _parse_musicxml(xml_path: Path, page: PageAnalysis, radius: int) -> MusicPag
                 "vector export will require manual correction."
             )
 
+    warnings.extend(sorted(unsupported_semantics))
     return MusicPageObservations(
         page_index=page.page_index,
         page_image_sha256=page.image_sha256,
