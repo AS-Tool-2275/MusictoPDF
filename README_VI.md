@@ -1,8 +1,8 @@
 # ScoreFlow — Python-native music score pipeline
 
-ScoreFlow is a Python-native Streamlit application for source analysis, review-first text/music recognition, canonical music data, text-first layout and vector PDF engraving.
+ScoreFlow is a Python-native Streamlit application for analyzing score images/PDFs, reviewing text and music recognition candidates, creating MusicXML from reviewed OMR events, and exporting widescreen presentation or vector PDFs.
 
-The active architecture is Python-native. No Verovio or other external score renderer is used.
+The active architecture is Python-native. Verovio, MuseScore, LilyPond and Audiveris are not part of the active renderer/runtime.
 
 ## Current milestones
 
@@ -10,9 +10,9 @@ The active architecture is Python-native. No Verovio or other external score ren
 |---|---|
 | Source Analyzer | Implemented and tested |
 | Phase 2 — Canonical Music Domain Model | Merged to main |
-| Phase 3 — Vietnamese Text Recognition Agent | Merged to main; live OCR accuracy still requires corpus validation |
-| Phase 4 — Music Recognition Agent | Merged to main; HOMR is optional isolated CLI, not bundled |
-| Phase 5 — Text-first layout and vector PDF | Under implementation on PR #39; CI and live Streamlit acceptance are release gates |
+| Phase 3 — Vietnamese Text Recognition Agent | Merged; live OCR accuracy still requires corpus validation |
+| Phase 4 — Music Recognition Agent | Merged; OMR JSON and optional HOMR CLI/isolated CPU runner; all output remains review-first |
+| Phase 5 — Presentation and vector PDF workflows | Source-preserving/system-crop 16:9 export and reviewed-MusicXML vector engraving are implemented; Cloud visual acceptance remains open |
 
 ## Streamlit workflows
 
@@ -25,61 +25,78 @@ ScoreFlow:
 - rasterizes PDF pages without modifying the original file;
 - keeps source and per-page SHA-256 hashes;
 - detects candidate five-line staves conservatively;
-- displays the original page raster and its evidence.
+- displays source rasters and geometric evidence.
 
-The source-preserving PDF action fits each original page intact to a 16:9 slide. It is a projection copy of the source page, not a reconstructed or editable score.
+Staff detection is geometric evidence only. It does not recognize notes, pitches or rhythms.
 
 ### 2. Recognize and review text/music
 
 Text OCR is an optional PaddleOCR runtime (requirements-recognition.txt). Text and role predictions remain REVIEW until a person confirms them.
 
-Music recognition uses the Python Music Recognition Agent. It can import ScoreFlow Music OMR JSON v1 or call an externally installed HOMR CLI through SCOREFLOW_HOMR_EXECUTABLE. HOMR and model weights are not installed in the core Streamlit environment.
+Music recognition accepts ScoreFlow Music OMR JSON v1 or calls HOMR:
+- if a HOMR executable is configured or installed, ScoreFlow calls it directly;
+- otherwise, if uv is installed, ScoreFlow can run pinned HOMR CPU (homr[cpu]==1.0.0) in an isolated tool environment;
+- HOMR is not installed into the ScoreFlow core runtime. The uv launcher is pinned in requirements.txt and downloads HOMR/model dependencies only after the user starts OMR.
 
-All model-generated music candidates remain REVIEW. The workflow keeps exact rational pitch, duration and onset values, source/page evidence and the original engine hypothesis. Unsupported or ambiguous notation is not auto-repaired.
+All model-generated music candidates remain REVIEW. The workflow retains rational pitch, duration and onset values, page/source evidence and engine hypotheses. The user can correct pitch, duration, measure number, note type, dots, accidentals, ties and chord-tone state. Unsupported or ambiguous notation is not silently repaired.
 
-For an isolated HOMR installation and local PDF benchmark, see docs/HOMR_ISOLATED_BACKEND_VI.md and scripts/benchmark_homr_pdf.py.
+For the HOMR CPU setup, runtime requirements, benchmark command, data handling and license boundaries, see docs/HOMR_ISOLATED_BACKEND_VI.md.
 
-### 3. Engrave a reviewed MusicXML score
+### 3. Export a 16:9 presentation PDF
 
-The Phase 5 Streamlit workflow accepts a reviewed MusicXML 4.0 file and converts the supported canonical subset to a Python-native vector PDF in 16:9.
+After source analysis, choose:
+- **Keep original source page:** one widescreen slide per source page, with all source content preserved.
+- **Split by detected staff system:** one slide per conservatively detected system, using geometry only. Pages without staff candidates fall back to the full-page mode.
 
-Current strict interchange profile:
-- score-partwise MusicXML 4.0;
-- one part;
-- supported note/rest, clef, key/time, accidental, dots, beams, tuplets, ties, slurs, chords, repeats/endings and anchored lyrics represented by the canonical model.
+The split mode crops source images; it does not re-engrave, detect notes or rearrange musical content. Always inspect the PDF preview. If system grouping is wrong for a multi-staff layout, use the original-page mode.
 
-Content outside this profile is rejected instead of silently discarded.
+### 4. Create MusicXML and export a vector PDF
 
-The layout stage:
-- measures lyric glyph widths from the actual configured font;
-- centres syllables on their explicit note anchors;
-- preserves verse number, lyric content, source order and melisma anchors;
-- fails closed on word collision or overflow; it does not shrink text or move a syllable to another note;
-- preserves exact pitch, duration and onset and never adds notes/rests to fill a measure.
+There are two supported entry paths.
 
-The renderer creates vector PDF pages with selectable text. Semantic validation PASS can produce a release-ready output within the validator's implemented rules. REVIEW produces a watermarked preview only. FAIL blocks PDF creation.
+**A. From reviewed OMR candidates**
+- Confirm or reject each event; no event left in REVIEW can pass the bridge.
+- Provide exact duration and pitch for each confirmed note, measure number, and clef for every used staff.
+- Explicitly confirm score-wide meter and key signature (or confirm they are absent).
+- Anchor each lyric syllable/melisma and chord symbol to confirmed event IDs. OCR suggestions are not automatically assigned to notes.
+- ScoreFlow builds a canonical one-part score, exports MusicXML 4.0, and imports it again to verify that it is readable.
+- The MusicXML can then be downloaded or sent directly to the vector engraver.
+
+**B. From externally reviewed MusicXML**
+- Upload a supported MusicXML 4.0 score-partwise file.
+- ScoreFlow imports it into the canonical score, runs Semantic QA and displays the review report.
+
+Both paths use the same vector workflow:
+- checks the supported semantic profile;
+- requires a named human review attestation;
+- renders a Python-native vector PDF in 16:9;
+- keeps selectable text and vector notation;
+- offers the PDF and engraving QA report for download.
+A QA REVIEW result produces a watermarked preview; FAIL blocks PDF output.
 
 ## Important acceptance boundaries
 
 - OMR is probabilistic. Green CI proves code/tests, not that a model read every pitch or rhythm correctly.
+- HOMR output is review-only. Its imgpos comments are approximate attention points, not pixel-exact notehead boxes; the adapter does not provide calibrated confidence.
 - The repository does not include a human-labelled Vietnamese choir-score corpus that supports a corpus-level accuracy claim.
-- The direct engraving workflow currently requires reviewed MusicXML. Source PDF upload does not magically become MusicXML without a working OMR result and human review.
-- Multi-part scores, unsupported MusicXML semantics, some cross-staff notation, microtonal accidentals and other features outside the renderer profile are fail-closed.
+- The reviewed OMR bridge currently emits one MusicXML part. It uses explicitly confirmed score-wide meter/key defaults; mid-score changes, multiple independent parts and unsupported semantics must use the reviewed MusicXML import path or be resolved before conversion.
+- Lyric syllables and chord symbols are not automatically mapped to notes. The user must explicitly anchor them to event IDs.
+- Candidate output without confirmed exact pitch, duration, measure assignment or staff clef is rejected. No notes/rests are invented to fill gaps.
 - A rendered PDF must be visually checked against the source score before performance, printing or distribution.
-- Streamlit Community Cloud deployment is not claimed by repository CI. A live staging/browser/resource smoke test is required before production release.
+- Streamlit Community Cloud deployment, HOMR downloads/model startup and end-user mobile previews still require live acceptance. CI does not claim Cloud runtime capacity or real-world OMR accuracy.
 
 ## Core architecture
 
 - scoreflow/source: immutable source ingestion, rasterization and staff candidates.
-- scoreflow/recognition: text/music agents, source-bound artifacts, human review and evaluation.
+- scoreflow/recognition: text/music agents, source-bound artifacts, human review, optional HOMR and reviewed-OMR MusicXML bridge.
 - scoreflow/domain: canonical immutable score model, MusicXML v4 codec and semantic validator.
 - scoreflow/layout: text-first and event-anchored score layout.
 - scoreflow/engraving: Bravura SMuFL assets and Python-native vector renderer.
-- scoreflow/presentation: source-preserving widescreen PDF export.
+- scoreflow/presentation: source-preserving and staff-system widescreen PDF export.
 
 ## Run locally
 
-Python 3.11 is the tested runtime.
+Python 3.11 is the tested ScoreFlow runtime.
 
 ~~~bash
 python -m pip install -r requirements.txt
@@ -93,4 +110,4 @@ Optional Vietnamese OCR:
 python -m pip install -r requirements-recognition.txt
 ~~~
 
-For local HOMR use, install it in a separate Python environment and set SCOREFLOW_HOMR_EXECUTABLE; do not install it into the ScoreFlow core environment.
+For HOMR CPU in a local environment, the default app can use uv from requirements.txt. To use an existing executable, set SCOREFLOW_HOMR_EXECUTABLE before starting Streamlit.
