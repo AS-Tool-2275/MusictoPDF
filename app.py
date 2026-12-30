@@ -31,20 +31,30 @@ from scoreflow.recognition import (
     MusicRecognitionAgent,
     MusicReviewDecision,
     apply_music_reviews,
+    LyricAnchor,
+    ChordAnchor,
+    MusicXMLBridgeError,
+    build_score_from_reviewed_music,
 )
 from scoreflow.engraving.font_manager import FontAssetError, validate_font_assets
 from scoreflow.engraving.flags import FlagRenderer
 from scoreflow.engraving.python_renderer import EngravingError, render_score_pdf
+from scoreflow.domain.models import (
+    Clef, ClefSign, Duration, KeySignature, LyricSpan, LyricSyllable, Pitch, TimeSignature,
+)
 from scoreflow.domain.musicxml import (
     MusicXMLCodecError,
     UnsupportedMusicXMLFeature,
     import_musicxml,
+    export_musicxml,
 )
 from scoreflow.domain.validation import validate_score
 from scoreflow.presentation import (
     PresentationExportError,
     export_source_preserving_pdf,
     render_pdf_preview,
+    export_staff_systems_presentation_pdf,
+    count_pdf_pages,
 )
 
 st.set_page_config(
@@ -441,11 +451,22 @@ if analysis is not None:
                 "pitch": pitch_value,
                 "duration": duration_value,
                 "is_rest": item.is_rest,
+                "chord_tone": item.chord_tone,
                 "decision": item.status.value,
                 "confidence": item.confidence,
                 "page": item.evidence.page_index + 1,
                 "staff": item.staff_index,
                 "measure": item.measure_number or "",
+                "onset": f"{item.onset.numerator}/{item.onset.denominator}",
+                "notated_type": item.notated_type or "",
+                "dots": item.dots,
+                "tie_start": item.tie_start,
+                "tie_stop": item.tie_stop,
+                "beams": json.dumps(
+                    [{"group_id": group_id, "level": level, "state": state}
+                     for group_id, level, state in item.beams],
+                    ensure_ascii=False,
+                ),
                 "bbox": (
                     f"x={item.evidence.bbox.x:.4f}, y={item.evidence.bbox.y:.4f}, "
                     f"w={item.evidence.bbox.width:.4f}, h={item.evidence.bbox.height:.4f}"
@@ -466,17 +487,25 @@ if analysis is not None:
                 "pitch": st.column_config.TextColumn("Pitch"),
                 "duration": st.column_config.TextColumn("Duration"),
                 "is_rest": st.column_config.CheckboxColumn("Rest"),
+                "chord_tone": st.column_config.CheckboxColumn("Nốt hợp âm"),
                 "decision": st.column_config.SelectboxColumn(
                     "Quyết định", options=["REVIEW", "CONFIRMED", "REJECTED"], required=True
                 ),
                 "confidence": st.column_config.NumberColumn("OMR confidence", disabled=True, format="%.3f"),
                 "page": st.column_config.NumberColumn("Trang", disabled=True),
                 "staff": st.column_config.NumberColumn("Khuông", disabled=True),
-                "measure": st.column_config.TextColumn("Measure", disabled=True),
+                "measure": st.column_config.TextColumn("Ô nhịp · cần xác nhận"),
+                "onset": st.column_config.TextColumn("Onset", disabled=True),
+                "notated_type": st.column_config.TextColumn("Loại nốt", disabled=True),
+                "dots": st.column_config.NumberColumn("Chấm", disabled=True),
+                "tie_start": st.column_config.CheckboxColumn("Tie start", disabled=True),
+                "tie_stop": st.column_config.CheckboxColumn("Tie stop", disabled=True),
+                "beams": st.column_config.TextColumn("Beam evidence", disabled=True),
                 "bbox": st.column_config.TextColumn("Bằng chứng bbox", disabled=True),
                 "review_note": st.column_config.TextColumn("Ghi chú"),
             },
-            disabled=["event_id", "confidence", "page", "staff", "measure", "bbox"],
+            disabled=["event_id", "confidence", "page", "staff", "onset", "notated_type", "dots",
+                      "tie_start", "tie_stop", "beams", "bbox"],
         )
         if st.button("Lưu kiểm duyệt OMR", key="save_music_review"):
             try:
@@ -489,6 +518,8 @@ if analysis is not None:
                     pitch_text = str(row.get("pitch", "")).strip()
                     duration_text = str(row.get("duration", "")).strip()
                     is_rest = bool(row.get("is_rest", False))
+                    chord_tone = bool(row.get("chord_tone", False))
+                    measure_number = str(row.get("measure", "")).strip() or None
                     note = str(row.get("review_note", "")).strip() or None
                     pitch = None
                     duration = None
@@ -524,6 +555,8 @@ if analysis is not None:
                         or pitch != original.pitch
                         or duration != original.duration
                         or note != original.review_note
+                        or measure_number != original.measure_number
+                        or chord_tone != original.chord_tone
                     )
                     if changed:
                         decisions.append(MusicReviewDecision(
@@ -534,6 +567,8 @@ if analysis is not None:
                             pitch=pitch,
                             duration=duration,
                             is_rest=is_rest,
+                            measure_number=measure_number,
+                            chord_tone=chord_tone,
                         ))
                 if not decisions:
                     st.warning("Chưa có ứng viên OMR nào thay đổi.")
