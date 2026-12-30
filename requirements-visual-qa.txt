@@ -1,0 +1,4 @@
+# Optional advanced PDF raster and notation-aware text-geometry checks.
+# Install alongside requirements.txt to enable the advanced release QA gate.
+opencv-python-headless>=4.10,<5
+lxml>=5,<7
