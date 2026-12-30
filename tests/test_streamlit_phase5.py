@@ -68,6 +68,10 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         score = at.session_state["canonical_score"]
         self.assertEqual(score.title, "Phase 5 Streamlit smoke test")
 
+        # The render action must remain locked until the human review gate is complete.
+        render_button = at.button(key="render_canonical_score")
+        self.assertTrue(render_button.disabled)
+
         # Release-ready export requires a named human review attestation.
         at.text_input(key="canonical_musicxml_reviewer").set_value("reviewer-test")
         at.checkbox(key="canonical_musicxml_review_attested").set_value(True)
@@ -81,6 +85,15 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         self.assertEqual(artifact.report["page_ratio"], "16:9")
         self.assertEqual(artifact.report["human_review_attestation"]["reviewer_id"], "reviewer-test")
         self.assertTrue(artifact.report["human_review_attestation"]["confirmed"])
+        # Both the vector PDF and its QA report must be available to the user.
+        download_buttons = at.get("download_button")
+        self.assertGreaterEqual(len(download_buttons), 2)
+        self.assertTrue(
+            any("Tải PDF bản nhạc vector 16:9" in button.label for button in download_buttons)
+        )
+        self.assertTrue(
+            any("Tải báo cáo Engraving JSON" in button.label for button in download_buttons)
+        )
 
 
 if __name__ == "__main__":
