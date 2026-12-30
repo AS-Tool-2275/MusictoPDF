@@ -737,6 +737,11 @@ if analysis is not None:
                 },
             )
 
+        st.info(
+            "Profile tạo ra một part MusicXML, hỗ trợ nhiều khuông trong cùng part. "
+            "Nhịp và hóa biểu được áp dụng như mặc định toàn bản. Nếu bản nhạc đổi nhịp/hóa biểu giữa chừng "
+            "hoặc có nhiều part độc lập, hãy dùng luồng nạp MusicXML đã kiểm duyệt ở Bước 4."
+        )
         st.markdown("**3. Xác nhận cấu trúc bản nhạc**")
         score_title = st.text_input(
             "Tên bản nhạc",
