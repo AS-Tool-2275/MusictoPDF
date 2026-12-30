@@ -197,6 +197,8 @@ else:
     st.session_state.pop("source_analysis", None)
     st.session_state.pop("text_recognition_artifact", None)
     st.session_state.pop("music_recognition_artifact", None)
+    st.session_state.pop("presentation_pdf_bytes", None)
+    st.session_state.pop("presentation_pdf_name", None)
     st.session_state.pop("selected_source_sha256", None)
 
 analysis = st.session_state.get("source_analysis")
