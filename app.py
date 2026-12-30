@@ -456,8 +456,9 @@ if analysis is not None:
             )
         st.markdown("**Kiểm duyệt và hiệu chỉnh OMR**")
         st.caption(
-            "Pitch nhập dạng C4, F#4 hoặc Bb3; duration là số quarter-note units dạng phân số "
-            "(ví dụ 1/2, 1, 3/2). Chỉ CONFIRMED khi đã đối chiếu ảnh nguồn và nhập đủ pitch/duration."
+            "Pitch nhập dạng C4, F#4, Bb3, C##4 hoặc Bbb3; duration là số quarter-note units dạng phân số "
+            "(ví dụ 1/2, 1, 3/2). Chỉ CONFIRMED khi đã đối chiếu ảnh nguồn và nhập đủ pitch/duration. "
+            "Pitch vi cung hoặc giá trị ngoài profile sẽ bị giữ nguyên dạng cảnh báo và không được tự đổi sang nốt tự nhiên."
         )
         music_reviewer = st.text_input(
             "Mã người kiểm duyệt OMR",
@@ -472,7 +473,9 @@ if analysis is not None:
                     "##" if item.pitch.alter == 2 else
                     "bb" if item.pitch.alter == -2 else
                     "#" if item.pitch.alter == 1 else
-                    "b" if item.pitch.alter == -1 else ""
+                    "b" if item.pitch.alter == -1 else
+                    "" if item.pitch.alter == 0 else
+                    f"[alter={item.pitch.alter}]"
                 )
                 pitch_value = f"{item.pitch.step}{accidental}{item.pitch.octave}"
             duration_value = (
@@ -532,7 +535,8 @@ if analysis is not None:
                 "onset": st.column_config.TextColumn("Onset", disabled=True),
                 "notated_type": st.column_config.SelectboxColumn(
                     "Loại nốt", options=["", "maxima", "long", "breve", "whole", "half",
-                                          "quarter", "eighth", "16th", "32nd", "64th"],
+                                          "quarter", "eighth", "16th", "32nd", "64th",
+                                          "128th", "256th", "512th", "1024th"],
                     required=False,
                 ),
                 "dots": st.column_config.NumberColumn("Chấm", min_value=0, max_value=4, step=1),
