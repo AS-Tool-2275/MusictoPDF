@@ -35,11 +35,12 @@ def candidate(
     tie_stop: bool = False,
     beams=(),
     staff: int = 1,
+    page_index: int = 0,
 ):
     evidence = SourceEvidence(
         source_sha256=SOURCE_HASH,
         page_image_sha256=PAGE_HASH,
-        page_index=0,
+        page_index=page_index,
         bbox=NormalizedBoundingBox(.1, .2, .05, .05),
         region_label="music-symbol",
     )
@@ -141,6 +142,18 @@ class ReviewedMusicXmlBridgeTests(unittest.TestCase):
         missing = __import__("dataclasses").replace(base, measure_number=None)
         with self.assertRaisesRegex(MusicXMLBridgeError, "số ô nhịp"):
             build(MusicRecognitionArtifact(SOURCE_HASH, "omr", (missing,)))
+
+    def test_reused_measure_numbers_across_pages_are_rejected(self):
+        artifact = MusicRecognitionArtifact(
+            SOURCE_HASH,
+            "omr",
+            (
+                candidate("e1", 0, "1", Fraction(0), Pitch("C", 4), page_index=0),
+                candidate("e2", 0, "1", Fraction(0), Pitch("D", 4), page_index=1),
+            ),
+        )
+        with self.assertRaisesRegex(MusicXMLBridgeError, "Số ô nhịp bị lặp"):
+            build(artifact)
 
     def test_missing_clef_or_unreviewed_metadata_blocks_conversion(self):
         artifact = MusicRecognitionArtifact(
