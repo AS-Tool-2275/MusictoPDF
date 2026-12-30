@@ -349,9 +349,9 @@ def propose_anchor_reconciliation(
             ))
             continue
         if span.role is TextRole.LYRIC:
-            if span.line_index is None or span.verse_number is None:
+            if span.line_index is None:
                 pending.append(_proposal(
-                    span, reason="Lyric line or verse identity is unresolved; no note anchor proposed."
+                    span, reason="Lyric line identity is unresolved; no note anchor proposed."
                 ))
                 continue
             if len(span.text.split()) != 1:
@@ -381,7 +381,11 @@ def propose_anchor_reconciliation(
                     span,
                     event_ids=(group.event_id,),
                     confidence=confidence,
-                    reason="Monotonic geometric match on the same page/staff/verse line; human confirmation required.",
+                    reason=(
+                        "Monotonic geometric match on the same page/staff/source line; "
+                        + ("verse number is unconfirmed and remains blank. " if span.verse_number is None else "")
+                        + "Human confirmation required."
+                    ),
                     distance=distance,
                 ))
 
