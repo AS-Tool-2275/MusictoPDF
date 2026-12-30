@@ -114,7 +114,7 @@ class ReviewedMusicXmlBridgeTests(unittest.TestCase):
             (
                 candidate("e1", 0, "1", Fraction(0), Pitch("C", 4), beams=beam),
                 candidate("e2", 1, "1", Fraction(1), Pitch("D", 4), beams=beam_end),
-                candidate("e3", 2, "1", Fraction(2), Pitch("E", 4), chord_tone=True),
+                candidate("e3", 2, "1", Fraction(1), Pitch("E", 4), chord_tone=True),
             ),
         )
         score = build(
