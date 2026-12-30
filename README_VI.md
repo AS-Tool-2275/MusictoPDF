@@ -104,10 +104,16 @@ python -m unittest discover -s tests -p "test_*.py" -v
 streamlit run app.py
 ~~~
 
-Optional Vietnamese OCR:
+Optional Vietnamese OCR (CPU, Python 3.11):
+
+PaddleOCR is optional and is not installed in the core Streamlit runtime. Install the official PaddlePaddle CPU wheel first, then install the pinned OCR requirements:
 
 ~~~bash
+python -m pip install paddlepaddle==3.2.0 -i https://www.paddlepaddle.org.cn/packages/stable/cpu/
 python -m pip install -r requirements-recognition.txt
+python -c "import paddle; print(paddle.__version__)"
 ~~~
+
+The verification command should print `3.2.0`. The optional requirements file also pins PaddlePaddle 3.2.0 and PaddleOCR 3.8.0; the first command ensures the CPU wheel is selected from Paddle's official index.
 
 For HOMR CPU in a local environment, the default app can use uv from requirements.txt. To use an existing executable, set SCOREFLOW_HOMR_EXECUTABLE before starting Streamlit.
