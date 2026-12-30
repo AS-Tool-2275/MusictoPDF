@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import unicodedata
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Iterable
 
 import pymupdf
@@ -18,8 +20,12 @@ def inspect_rendered_pdf(
     expected_page_ratio: float = 16 / 9,
     ratio_tolerance: float = 0.01,
     edge_tolerance_pt: float = 1.5,
+    expected_system_count: int | None = None,
+    expected_systems_per_page: Iterable[int] | None = None,
+    expected_chords: Iterable[str] = (),
+    require_advanced: bool = True,
 ) -> dict[str, Any]:
-    """Check PDF structure, page geometry, visible ink, text bounds and lyric presence."""
+    """Run lightweight PDF checks plus optional archive-grade raster/text geometry QA."""
     if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
         return {"status": "FAIL", "release_ready": False, "blockers": ["Input is not a PDF byte stream."]}
     blockers: list[str] = []
@@ -92,21 +98,82 @@ def inspect_rendered_pdf(
             "blockers": [f"PDF could not be independently inspected: {type(exc).__name__}: {exc}"],
         }
 
-    status = "FAIL" if blockers else "REVIEW" if warnings else "PASS"
+    base_status = "FAIL" if blockers else "REVIEW" if warnings else "PASS"
+    advanced_report: dict[str, Any]
+    if not require_advanced:
+        advanced_report = {"status": "NOT_REQUIRED", "release_ready": False}
+    else:
+        try:
+            from scoreflow.engraving.advanced_pdf_visual_qa import inspect_pdf_layout
+            with TemporaryDirectory(prefix="scoreflow_pdf_qa_") as temp_dir:
+                pdf_path = Path(temp_dir) / "rendered_output.pdf"
+                pdf_path.write_bytes(pdf_bytes)
+                advanced_report = inspect_pdf_layout(
+                    pdf_path,
+                    expected_system_count=expected_system_count,
+                    expected_systems_per_page=(
+                        list(expected_systems_per_page)
+                        if expected_systems_per_page is not None else None
+                    ),
+                    lyric_tokens=list(expected_lyrics),
+                    chord_tokens=list(expected_chords),
+                    dpi=144,
+                )
+        except (ImportError, ModuleNotFoundError) as exc:
+            advanced_report = {
+                "status": "UNAVAILABLE",
+                "release_ready": False,
+                "error": f"Optional advanced QA dependencies are not installed: {exc}",
+                "install_hint": "Install requirements-visual-qa.txt.",
+            }
+        except Exception as exc:
+            advanced_report = {
+                "status": "ERROR",
+                "release_ready": False,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+
+    advanced_status = str(advanced_report.get("status", "REVIEW")).upper()
+    if base_status == "FAIL" or advanced_status == "FAIL":
+        status = "FAIL"
+    elif base_status != "PASS" or advanced_status != "PASS":
+        status = "REVIEW"
+    else:
+        status = "PASS"
+    combined_warnings = list(warnings)
+    if advanced_status != "PASS":
+        combined_warnings.append(
+            "Advanced raster/text-geometry PDF QA did not PASS; release remains REVIEW."
+        )
     return {
         "status": status,
         "release_ready": status == "PASS",
-        "page_count": len(page_reports),
-        "pages": page_reports,
-        "expected_lyrics_count": len(expected),
-        "missing_lyrics": warnings,
-        "blockers": blockers,
-        "warnings": warnings,
+        "base_pdf_checks": {
+            "status": base_status,
+            "page_count": len(page_reports),
+            "pages": page_reports,
+            "expected_lyrics_count": len(expected),
+            "missing_lyrics": warnings,
+            "blockers": blockers,
+        },
+        "advanced_visual_qa": advanced_report,
+        "advanced_visual_qa_required": require_advanced,
+        "expected_system_count": expected_system_count,
+        "expected_systems_per_page": (
+            list(expected_systems_per_page)
+            if expected_systems_per_page is not None else None
+        ),
+        "expected_chords_count": len(tuple(expected_chords)),
+        "warnings": combined_warnings,
         "scope": [
             "actual PDF page structure and aspect ratio",
             "downsampled raster non-blank check",
             "extractable text span page-edge bounds",
-            "expected lyric text extraction where a PDF text layer exists",
+            "actual raster staff-system count and per-page layout",
+            "lyric word gaps, staff clearance, lyric/chord separation and page-edge margins",
         ],
-        "limitation": "This lightweight gate does not replace a full notation-aware collision and staff-clearance visual QA.",
+        "limitation": (
+            "Advanced QA is a geometric signal, not a substitute for human review of "
+            "musical symbols, pitches, durations, ties, accidentals or engraving quality."
+        ),
     }
