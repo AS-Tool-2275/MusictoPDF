@@ -21,6 +21,7 @@ from scoreflow.recognition import (
     PaddleTextRecognitionAgent,
     TextRecognitionAgentConfig,
     RecognitionStatus,
+    TextRecognitionArtifact,
     TextRole,
     TextReviewDecision,
     apply_text_reviews,
@@ -58,6 +59,10 @@ from scoreflow.presentation import (
     render_pdf_preview,
     export_staff_systems_presentation_pdf,
     count_pdf_pages,
+    export_vector_preserving_pdf,
+    inspect_vector_music_content,
+    audit_vector_preservation,
+    VectorPreservationError,
 )
 from scoreflow.output_package import build_output_package
 from scoreflow.source_layout_map import build_source_layout_map, attach_source_layout
@@ -72,6 +77,7 @@ from scoreflow.engraving.benchmark import (
     render_musicxml_source_preview,
 )
 from scoreflow.pipeline.dag import session_process_log
+from scoreflow.recognition.reconciliation import propose_anchor_reconciliation
 
 st.set_page_config(
     page_title="ScoreFlow",
@@ -198,6 +204,9 @@ if uploaded is not None:
         st.session_state.pop("canonical_musicxml_source", None)
         st.session_state.pop("presentation_pdf_bytes", None)
         st.session_state.pop("presentation_pdf_name", None)
+        st.session_state.pop("presentation_vector_audit_report", None)
+        st.session_state.pop("_vector_profile", None)
+        st.session_state.pop("_vector_profile_sha256", None)
         st.session_state.pop("source_layout_mapping", None)
         st.session_state.pop("source_layout_map_report", None)
         st.session_state.pop("legacy_omr_mask_pages", None)
@@ -218,6 +227,9 @@ else:
     st.session_state.pop("music_recognition_artifact", None)
     st.session_state.pop("presentation_pdf_bytes", None)
     st.session_state.pop("presentation_pdf_name", None)
+    st.session_state.pop("presentation_vector_audit_report", None)
+    st.session_state.pop("_vector_profile", None)
+    st.session_state.pop("_vector_profile_sha256", None)
     st.session_state.pop("source_layout_mapping", None)
     st.session_state.pop("source_layout_map_report", None)
     st.session_state.pop("legacy_omr_mask_pages", None)
@@ -225,6 +237,19 @@ else:
     st.session_state.pop("selected_source_sha256", None)
 
 analysis = st.session_state.get("source_analysis")
+vector_profile = None
+if (
+    analysis is not None
+    and uploaded is not None
+    and uploaded.name.lower().endswith(".pdf")
+):
+    if st.session_state.get("_vector_profile_sha256") != uploaded_sha256:
+        try:
+            st.session_state["_vector_profile"] = inspect_vector_music_content(uploaded_bytes)
+        except VectorPreservationError:
+            st.session_state["_vector_profile"] = None
+        st.session_state["_vector_profile_sha256"] = uploaded_sha256
+    vector_profile = st.session_state.get("_vector_profile")
 if analysis is not None:
     report = analysis.to_dict()
     col1, col2, col3 = st.columns(3)
@@ -810,46 +835,111 @@ if analysis is not None:
         st.caption(
             "Luồng này chuyển các event CONFIRMED sang canonical score. "
             "Mỗi event phải có ô nhịp, cao độ/trường độ chính xác và khóa nhạc của từng khuông. "
-            "Lời ca/hợp âm được gắn thủ công theo event ID; hệ thống không tự đoán vị trí."
+            "ScoreFlow đề xuất anchor lời/hợp âm dựa trên bằng chứng hình học cùng trang/khuông; "
+            "mọi đề xuất vẫn ở REVIEW và phải được đối chiếu trước khi tạo MusicXML."
         )
         confirmed_text_artifact = st.session_state.get("text_recognition_artifact")
         default_lyric_rows = []
         default_chord_rows = []
+        anchor_proposal_artifact = None
+        proposal_by_span = {}
+        st.session_state.pop("anchor_proposal_artifact", None)
+        if confirmed_text_artifact is not None and music_artifact is not None:
+            confirmed_anchor_spans = tuple(
+                span for span in confirmed_text_artifact.spans
+                if span.status is RecognitionStatus.CONFIRMED
+                and span.role in {TextRole.LYRIC, TextRole.CHORD}
+            )
+            if confirmed_anchor_spans:
+                try:
+                    confirmed_anchor_text = TextRecognitionArtifact(
+                        source_sha256=confirmed_text_artifact.source_sha256,
+                        producer_id=confirmed_text_artifact.producer_id,
+                        spans=confirmed_anchor_spans,
+                    )
+                    anchor_proposal_artifact = propose_anchor_reconciliation(
+                        confirmed_anchor_text, music_artifact
+                    )
+                    proposal_by_span = {
+                        item.span_id: item
+                        for item in anchor_proposal_artifact.proposals
+                    }
+                    st.session_state["anchor_proposal_artifact"] = anchor_proposal_artifact
+                except ValueError as exc:
+                    st.warning(f"Không thể đề xuất anchor từ bằng chứng nguồn: {exc}")
+                    st.session_state.pop("anchor_proposal_artifact", None)
         if confirmed_text_artifact is not None:
             for span in confirmed_text_artifact.spans:
                 if span.status is not RecognitionStatus.CONFIRMED:
                     continue
+                proposal = proposal_by_span.get(span.span_id)
+                suggested_event_id = (
+                    proposal.proposed_event_id
+                    if proposal is not None and proposal.proposed_event_id is not None
+                    else ""
+                )
+                proposal_status = (
+                    "REVIEW" if proposal is not None and proposal.event_ids
+                    else "UNRESOLVED"
+                )
+                proposal_confidence = (
+                    round(proposal.confidence, 3) if proposal is not None else 0.0
+                )
+                proposal_reason = (
+                    proposal.reason if proposal is not None
+                    else "Chưa có đề xuất anchor; cần kiểm tra thủ công."
+                )
                 if span.role is TextRole.LYRIC:
-                    for token in span.text.split():
+                    tokens = span.text.split()
+                    for token_index, token in enumerate(tokens):
+                        # One source OCR box containing multiple syllables is not
+                        # assigned to multiple notes by positional guesswork.
+                        event_ids_value = (
+                            suggested_event_id
+                            if len(tokens) == 1 and proposal_status == "REVIEW"
+                            else ""
+                        )
                         default_lyric_rows.append({
                             "syllable": token,
-                            "verse": span.verse_number or 1,
-                            "event_ids": "",
+                            "verse": span.verse_number,
+                            "event_ids": event_ids_value,
                             "syllabic": span.syllabic or "single",
+                            "anchor_status": proposal_status,
+                            "anchor_confidence": proposal_confidence,
+                            "anchor_reason": proposal_reason,
                             "source_span": span.span_id,
                         })
                 elif span.role is TextRole.CHORD:
                     default_chord_rows.append({
                         "chord": span.text,
-                        "event_id": "",
+                        "event_id": suggested_event_id if proposal_status == "REVIEW" else "",
+                        "anchor_status": proposal_status,
+                        "anchor_confidence": proposal_confidence,
+                        "anchor_reason": proposal_reason,
                         "source_span": span.span_id,
                     })
 
         if not default_lyric_rows:
             default_lyric_rows = [{
                 "syllable": "", "verse": 1, "event_ids": "",
-                "syllabic": "single", "source_span": "",
+                "syllabic": "single", "anchor_status": "UNRESOLVED",
+                "anchor_confidence": 0.0,
+                "anchor_reason": "Chưa có đề xuất anchor; cần kiểm tra thủ công.",
+                "source_span": "",
             }]
         if not default_chord_rows:
             default_chord_rows = [{
-                "chord": "", "event_id": "", "source_span": "",
+                "chord": "", "event_id": "", "anchor_status": "UNRESOLVED",
+                "anchor_confidence": 0.0,
+                "anchor_reason": "Chưa có đề xuất anchor; cần kiểm tra thủ công.",
+                "source_span": "",
             }]
 
         with st.expander("1. Gắn lời ca vào nốt nhạc", expanded=True):
             st.caption(
-                "OCR đã CONFIRMED được tách thành các âm tiết gợi ý theo khoảng trắng. "
-                "Bạn phải kiểm tra từng dòng và nhập event ID; nhiều ID phân cách bằng dấu phẩy "
-                "được dùng khi một âm tiết ngân qua nhiều nốt."
+                "Các anchor được đề xuất theo thứ tự trái→phải và hiển thị confidence/lý do. "
+                "REVIEW không phải xác nhận. Box OCR chứa nhiều âm tiết, melisma, hoặc trường hợp "
+                "không rõ verse/system phải được gắn event ID thủ công; nhiều ID phân cách bằng dấu phẩy."
             )
             lyric_editor = st.data_editor(
                 default_lyric_rows,
@@ -864,12 +954,18 @@ if analysis is not None:
                     "syllabic": st.column_config.SelectboxColumn(
                         "Kiểu âm tiết", options=["single", "begin", "middle", "end"], required=True
                     ),
+                    "anchor_status": st.column_config.TextColumn("Anchor status", disabled=True),
+                    "anchor_confidence": st.column_config.NumberColumn("Anchor confidence", disabled=True, format="%.3f"),
+                    "anchor_reason": st.column_config.TextColumn("Lý do đề xuất", disabled=True),
                     "source_span": st.column_config.TextColumn("OCR span", disabled=True),
                 },
             )
 
         with st.expander("2. Gắn hợp âm vào nốt nhạc", expanded=False):
-            st.caption("Mỗi hợp âm cần một event ID làm điểm neo. Hợp âm chưa được gắn sẽ không được xuất.")
+            st.caption(
+                "Hợp âm được đề xuất anchor gần nhất trên cùng trang/khuông. "
+                "Đề xuất vẫn ở REVIEW; trường hợp có nhiều notehead đồng vị trí cần chọn thủ công."
+            )
             chord_editor = st.data_editor(
                 default_chord_rows,
                 key=f"omr_chord_anchor_editor_{music_key}",
@@ -879,6 +975,9 @@ if analysis is not None:
                 column_config={
                     "chord": st.column_config.TextColumn("Ký hiệu hợp âm", required=True),
                     "event_id": st.column_config.TextColumn("Event ID neo"),
+                    "anchor_status": st.column_config.TextColumn("Anchor status", disabled=True),
+                    "anchor_confidence": st.column_config.NumberColumn("Anchor confidence", disabled=True, format="%.3f"),
+                    "anchor_reason": st.column_config.TextColumn("Lý do đề xuất", disabled=True),
                     "source_span": st.column_config.TextColumn("OCR span", disabled=True),
                 },
             )
@@ -994,9 +1093,15 @@ if analysis is not None:
                     if not text_value or not event_values:
                         raise ValueError("Mỗi âm tiết lời ca cần có nội dung và event ID.")
                     event_ids = tuple(value.strip() for value in event_values.split(",") if value.strip())
+                    verse_value = row.get("verse")
+                    if verse_value is None or not str(verse_value).strip():
+                        raise ValueError(
+                            f"Âm tiết {text_value!r} chưa có số phiên khúc xác nhận; "
+                            "không tự mặc định thành phiên khúc 1."
+                        )
                     lyric_anchors.append(LyricAnchor(
                         text=text_value,
-                        verse_number=int(row.get("verse", 1)),
+                        verse_number=int(verse_value),
                         event_ids=event_ids,
                         syllabic=str(row.get("syllabic", "single")),
                     ))
@@ -1062,12 +1167,15 @@ if analysis is not None:
 
     st.subheader("Bước 3 · Tải PDF trình chiếu 16:9")
     st.caption("Xuất trực tiếp từ ảnh nguồn; không cần OCR, OMR hoặc MusicXML.")
+    presentation_modes = [
+        "Giữ nguyên trang nguồn · 1 slide/trang",
+        "Tách theo hệ thống khuông · 1 hệ thống/slide",
+    ]
+    if vector_profile and vector_profile.get("has_recognized_music_font"):
+        presentation_modes.append("Giữ notation vector · 1 slide/trang")
     presentation_mode = st.radio(
         "Cách bố trí slide",
-        [
-            "Giữ nguyên trang nguồn · 1 slide/trang",
-            "Tách theo hệ thống khuông · 1 hệ thống/slide",
-        ],
+        presentation_modes,
         horizontal=False,
         key="presentation_export_mode",
     )
@@ -1077,13 +1185,31 @@ if analysis is not None:
             "Không di chuyển, thêm, xóa hay nhận dạng lại nốt nhạc. "
             "Nếu bản nhiều bè bị tách sai cụm, hãy quay lại chế độ giữ nguyên trang."
         )
+    elif presentation_mode.startswith("Giữ notation vector"):
+        st.info(
+            "Giữ nguyên nội dung PDF dạng vector trên từng slide 16:9. "
+            "Chế độ này không tái dàn lại lời/hợp âm và không tạo MusicXML."
+        )
     else:
         st.info(
             "Giữ nguyên toàn bộ hình ảnh từng trang và căn vào khung 16:9. "
             "Đây là bản trình chiếu bảo toàn ảnh, không phải bản tái khắc vector."
         )
+    if not presentation_mode.startswith("Giữ notation vector"):
+        st.session_state.pop("presentation_vector_audit_report", None)
     try:
-        if presentation_mode.startswith("Tách theo"):
+        if presentation_mode.startswith("Giữ notation vector"):
+            presentation_pdf = export_vector_preserving_pdf(
+                uploaded_bytes, source_name=uploaded.name
+            )
+            vector_report = audit_vector_preservation(uploaded_bytes, presentation_pdf)
+            st.session_state["presentation_vector_audit_report"] = vector_report.to_dict()
+            if vector_report.status == "FAIL":
+                raise VectorPreservationError(
+                    "Vector Preservation Gate báo FAIL: " + "; ".join(vector_report.notes)
+                )
+            suffix = "_ScoreFlow_16x9_Vector.pdf"
+        elif presentation_mode.startswith("Tách theo"):
             presentation_pdf = export_staff_systems_presentation_pdf(analysis)
             suffix = "_ScoreFlow_16x9_Systems.pdf"
         else:
@@ -1092,13 +1218,26 @@ if analysis is not None:
         output_page_count = count_pdf_pages(presentation_pdf)
         st.session_state["presentation_pdf_bytes"] = presentation_pdf
         st.session_state["presentation_pdf_name"] = uploaded.name.rsplit(".", 1)[0] + suffix
-    except PresentationExportError as exc:
+    except (PresentationExportError, VectorPreservationError) as exc:
         st.error(f"Không thể xuất PDF: {exc}")
     else:
         output_name = uploaded.name.rsplit(".", 1)[0] + suffix
-        st.success(
-            f"Đã tạo PDF trình chiếu: {output_page_count} slide · tỷ lệ 16:9."
-        )
+        vector_report = st.session_state.get("presentation_vector_audit_report")
+        if presentation_mode.startswith("Giữ notation vector") and vector_report:
+            if vector_report.get("status") == "PASS":
+                st.success(
+                    f"Vector Preservation Gate: PASS · "
+                    f"{vector_report.get('recognized_music_glyph_count', 0)} glyph nhạc được đối chiếu."
+                )
+            else:
+                st.warning(
+                    "PDF đã xuất nhưng kiểm định notation ở trạng thái REVIEW: "
+                    + "; ".join(vector_report.get("notes", []))
+                )
+        else:
+            st.success(
+                f"Đã tạo PDF trình chiếu: {output_page_count} slide · tỷ lệ 16:9."
+            )
         st.caption("Xem trước slide đầu của file PDF kết quả:")
         try:
             preview_png = render_pdf_preview(presentation_pdf)
@@ -1495,6 +1634,10 @@ process_statuses = {
         else "NOT_CONNECTED"
     ),
     "typography_resolution": "NOT_CONNECTED",
+    "reconciliation": (
+        "REVIEW" if st.session_state.get("anchor_proposal_artifact") is not None
+        else "NOT_CONNECTED"
+    ),
     "layout": (
         "REVIEW" if process_score is None and st.session_state.get("unsupported_musicxml_bytes") else
         "PENDING" if process_score is None else
@@ -1559,12 +1702,30 @@ if music_for_package is not None:
         "mime": "application/json",
         "role": "music_recognition_evidence",
     })
+anchor_proposals_for_package = st.session_state.get("anchor_proposal_artifact")
+if anchor_proposals_for_package is not None:
+    package_artifacts.append({
+        "file_name": "anchor_proposals.json",
+        "data": json.dumps(
+            anchor_proposals_for_package.to_dict(), ensure_ascii=False, indent=2
+        ).encode("utf-8"),
+        "mime": "application/json",
+        "role": "review_only_anchor_proposals",
+    })
 if process_source_map:
     package_artifacts.append({
         "file_name": "source_layout_map.json",
         "data": json.dumps(process_source_map, ensure_ascii=False, indent=2).encode("utf-8"),
         "mime": "application/json",
         "role": "source_layout_evidence",
+    })
+vector_report_for_package = st.session_state.get("presentation_vector_audit_report")
+if vector_report_for_package:
+    package_artifacts.append({
+        "file_name": "vector_preservation_qa.json",
+        "data": json.dumps(vector_report_for_package, ensure_ascii=False, indent=2).encode("utf-8"),
+        "mime": "application/json",
+        "role": "vector_preservation_qa",
     })
 presentation_bytes = st.session_state.get("presentation_pdf_bytes")
 if presentation_bytes:
@@ -1627,6 +1788,8 @@ if analysis is not None:
 if package_artifacts:
     package_gates = {}
     package_blockers = []
+    if vector_report_for_package:
+        package_gates["vector_preservation"] = vector_report_for_package.get("status") == "PASS"
     if rendered is not None:
         package_gates["semantic_qa"] = rendered.report.get("status") == "PASS"
         package_gates["human_review_attestation"] = bool(
@@ -1665,8 +1828,9 @@ if package_artifacts:
 else:
     st.info("Chưa có đầu ra để đóng gói. Hãy phân tích nguồn hoặc nạp MusicXML trước.")
 
-with st.expander("Process Log · Multi-Agent DAG (18 công đoạn)", expanded=False):
+with st.expander("Process Log · Multi-Agent DAG (19 công đoạn)", expanded=False):
     st.caption(
+        "Text/Lyric, Chord và OMR chạy độc lập; reconciliation hiện chưa được nối thành worker tự động. "
         "Trạng thái dựa trên artifact thật trong phiên. NOT_CONNECTED nghĩa là worker "
         "chuyên biệt chưa được nối; không được coi là PASS."
     )

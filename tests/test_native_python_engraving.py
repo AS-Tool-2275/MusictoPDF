@@ -53,9 +53,9 @@ class PythonVectorEngravingTests(unittest.TestCase):
         self.assertTrue(artifact.pdf_bytes.startswith(b"%PDF-"))
         self.assertTrue(artifact.report["release_ready"])
         self.assertTrue(artifact.report["semantic_hash_preserved"])
-        self.assertEqual(artifact.report["page_count"], 2)
+        self.assertEqual(artifact.report["page_count"], 1)
         document = pymupdf.open(stream=artifact.pdf_bytes, filetype="pdf")
-        self.assertEqual(document.page_count, 2)
+        self.assertEqual(document.page_count, 1)
         for page in document:
             self.assertAlmostEqual(page.rect.width / page.rect.height, 16 / 9, places=3)
             self.assertGreater(len(page.get_drawings()), 0)

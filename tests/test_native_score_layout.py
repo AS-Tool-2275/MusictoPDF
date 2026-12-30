@@ -1,11 +1,12 @@
 """Tests for event-preserving 16:9 canonical score layout."""
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 import unittest
 
 from scoreflow.domain.models import (
-    Clef, ClefSign, Duration, KeySignature, LyricSyllable, Measure, NoteEvent,
+    ChordSymbol, Clef, ClefSign, Duration, KeySignature, LyricSyllable, Measure, NoteEvent,
     Pitch, ScoreDocument, TimeSignature, VerseTextLine, StaffSystem,
 )
 from scoreflow.layout.score_layout import ScoreLayoutConfig, ScoreLayoutError, layout_score
@@ -79,6 +80,53 @@ class ScoreLayoutTests(unittest.TestCase):
     def test_unsupported_page_aspect_ratio_is_rejected(self):
         with self.assertRaises(ValueError):
             ScoreLayoutConfig(page_width_px=1000, page_height_px=1000)
+
+    def test_content_aware_measure_widths_give_more_space_to_long_lyrics(self):
+        score = sample_score(4)
+        measures = list(score.measures)
+        first_measure = measures[0]
+        first_events = list(first_measure.events)
+        first_events[0] = replace(
+            first_events[0],
+            lyrics=(LyricSyllable("HồngânChúaBanMuônƠn", 1),),
+        )
+        measures[0] = replace(first_measure, events=tuple(first_events))
+        score = replace(score, measures=tuple(measures))
+
+        plan = layout_score(score)
+        widths = {item.measure_id: item.width for item in plan.measures}
+        self.assertGreater(widths["m1"], widths["m2"])
+        self.assertEqual(
+            tuple(item.measure_id for item in plan.measures),
+            ("m1", "m2", "m3", "m4"),
+        )
+
+    def test_content_width_excess_blocks_instead_of_shrinking_or_moving_chords(self):
+        score = sample_score(4, lyrics=False)
+        measures = list(score.measures)
+        first_measure = measures[0]
+        first_events = first_measure.events
+        measures[0] = replace(
+            first_measure,
+            chords=(
+                ChordSymbol("c1", "X" * 120, anchor_event_id=first_events[0].event_id),
+                ChordSymbol("c2", "Am", anchor_event_id=first_events[1].event_id),
+            ),
+        )
+        score = replace(score, measures=tuple(measures))
+
+        with self.assertRaisesRegex(ScoreLayoutError, "Content-aware measure widths exceed"):
+            layout_score(score)
+
+    def test_2027_vertical_packing_allows_five_single_verse_systems_per_page(self):
+        score = sample_score(20, lyrics=True)
+        plan = layout_score(score)
+        systems_per_page = {}
+        for system in plan.systems:
+            systems_per_page[system.page_index] = systems_per_page.get(system.page_index, 0) + 1
+
+        self.assertEqual(plan.page_count, 2)
+        self.assertEqual(systems_per_page, {0: 5, 1: 5})
 
 
 if __name__ == "__main__":

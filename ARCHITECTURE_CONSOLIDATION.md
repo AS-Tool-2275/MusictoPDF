@@ -2,7 +2,7 @@
 
 Updated: 2026-12-30
 
-This document describes the current main branch. It deliberately distinguishes
+This document describes the active ScoreFlow code at this branch's HEAD. It deliberately distinguishes
 implemented modules, wired application paths, validation evidence, and remaining
 work. A stage marked NOT_CONNECTED is not a successful stage.
 
@@ -46,8 +46,10 @@ work. A stage marked NOT_CONNECTED is not a successful stage.
     benchmark and reports. A ZIP may be partial; the manifest lists hashes and
     blockers. Session artifacts remain available for sequential downloads.
 12. **Process Log / DAG** — scoreflow.pipeline.dag defines and validates the
-    18-stage dependency graph. app.py derives statuses from observed artifacts.
-    Missing workers are not marked PASS.
+    19-stage dependency graph. Text/lyric OCR, chord OCR and OMR are independent siblings;
+    a dedicated reconciliation stage joins their evidence before canonical MusicXML QA.
+    app.py derives statuses from observed artifacts.
+    Missing workers are not marked PASS. Text/lyric and chord recognition now depend only on immutable source preprocessing; they do not wait for OMR. An explicit reconciliation stage joins the independent artifacts after their own normalization/review.
 
 ## Release gate
 
@@ -72,12 +74,12 @@ and watermark retained. Packaging a file does not upgrade its QA state.
 - Actual-PDF checks plus migrated advanced raster/text-geometry QA.
 - Same-input Python-native / Verovio benchmark and watermarked raw-source preview fallback.
 - Review-first Tesseract text adapter and preview-only OMR mask proposal.
-- 18-stage DAG validation and an evidence-backed Process Log.
+- 19-stage DAG validation and an evidence-backed Process Log.
 - Requirements for Verovio and advanced visual QA.
 
 ## Deliberately incomplete / not yet connected as specialist workers
 
-- The 18-stage DAG is a dependency framework and Process Log, not 18 fully
+- The 19-stage DAG is a dependency framework and Process Log, not 18 fully
   implemented agents. Knowledge research/curation, rest reconciliation, section
   lyric normalization, typography resolution, theory QA and the independent
   cross-representation validator remain NOT_CONNECTED in the UI.
