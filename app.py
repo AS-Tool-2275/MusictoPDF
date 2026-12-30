@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import base64
+from html import escape as html_escape
+from io import BytesIO
 import os
 from fractions import Fraction
 import json
 import re
 
 import streamlit as st
+from PIL import Image
 
 from scoreflow.source import SourceAnalysisError, analyze_source
 from scoreflow.recognition import (
@@ -41,7 +45,6 @@ from scoreflow.presentation import (
     PresentationExportError,
     export_source_preserving_pdf,
     render_pdf_preview,
-    render_image_preview_html,
 )
 
 st.set_page_config(
@@ -60,6 +63,40 @@ st.caption("Quy trình được chia thành các bước rõ ràng. Bạn có th
 def get_text_agent(device: str) -> PaddleTextRecognitionAgent:
     config = TextRecognitionAgentConfig(ocr=PaddleTextOCRConfig(device=device))
     return PaddleTextRecognitionAgent(config=config)
+
+
+def render_image_preview_html(image_bytes: bytes, caption: str, *, max_dimension: int = 1600) -> str:
+    """Build a bounded, self-contained JPEG preview without importing a new package export."""
+    if not isinstance(image_bytes, bytes) or not image_bytes:
+        raise PresentationExportError("Không có dữ liệu ảnh để xem trước.")
+    if not isinstance(caption, str):
+        raise PresentationExportError("Chú thích ảnh xem trước không hợp lệ.")
+    if not 320 <= max_dimension <= 4096:
+        raise PresentationExportError("Kích thước ảnh xem trước không hợp lệ.")
+    try:
+        with Image.open(BytesIO(image_bytes)) as source:
+            source.load()
+            preview = source.convert("RGB")
+        preview.thumbnail(
+            (max_dimension, max_dimension),
+            Image.Resampling.LANCZOS,
+        )
+        buffer = BytesIO()
+        preview.save(buffer, format="JPEG", quality=88, optimize=True, progressive=True)
+    except (OSError, ValueError) as exc:
+        raise PresentationExportError("Không thể giải mã ảnh xem trước.") from exc
+
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    safe_caption = html_escape(caption, quote=True)
+    return (
+        '<figure style="margin:0;width:100%;display:flex;flex-direction:column;'
+        'align-items:center;gap:.5rem;">'
+        f'<img src="data:image/jpeg;base64,{encoded}" alt="{safe_caption}" '
+        'style="display:block;max-width:100%;max-height:72vh;width:auto;'
+        'height:auto;object-fit:contain;margin:0 auto;">'
+        f'<figcaption style="text-align:center;color:#808495;font-size:.9rem;">'
+        f'{safe_caption}</figcaption></figure>'
+    )
 
 
 def show_image_preview(image_bytes: bytes, caption: str) -> bool:
