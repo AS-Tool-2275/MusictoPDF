@@ -37,13 +37,13 @@ class ScoreLayoutConfig:
     margin_top_px: float = 70.0
     margin_bottom_px: float = 58.0
     staff_space_px: float = 12.0
-    staff_gap_px: float = 76.0
+    staff_gap_px: float = 22.0
     measure_gap_px: float = 22.0
     measures_per_system: int = 2
-    system_gap_px: float = 54.0
+    system_gap_px: float = 18.0
     note_edge_inset_px: float = 46.0
     first_measure_inset_px: float = 270.0
-    lyric_row_gap_px: float = 42.0
+    lyric_row_gap_px: float = 36.0
     lyric_first_baseline_gap_px: float = 38.0
     lyric: TextFirstLayoutConfig = TextFirstLayoutConfig()
 
@@ -436,17 +436,20 @@ def layout_score(
         )
         event_sequence: list[tuple[str, object, object]] = []
         lyric_rows = list(_lyric_items(score, set(measure_ids)))
-        max_verses = len({(item["staff"], item["verse"]) for item in lyric_rows})
-        max_staff = max(staff_numbers)
+        verse_counts = {
+            staff: len({item["verse"] for item in lyric_rows if item["staff"] == staff})
+            for staff in staff_numbers
+        }
         staff_height = cfg.staff_space_px * 8
-        staff_block = staff_height + cfg.staff_gap_px + max_verses * cfg.lyric_row_gap_px
-        system_height = (
-            cfg.margin_top_px
-            + (max_staff - min(staff_numbers) + 1) * staff_block
-            + cfg.margin_bottom_px
+        # System height is derived from the staves and lyric lanes that actually
+        # exist in this system. The 2027 reference deliberately uses variable
+        # density (including five systems on a page); a large fixed minimum
+        # would make that reference impossible to reproduce.
+        system_height = 20.0 + sum(
+            staff_height + cfg.staff_gap_px
+            + verse_counts[staff] * cfg.lyric_row_gap_px
+            for staff in staff_numbers
         )
-        # Remove the page-level margins from the system's own vertical footprint.
-        system_height = max(270.0, system_height - cfg.margin_top_px - cfg.margin_bottom_px + 68.0)
         groups_data.append({
             "system_id": system_id,
             "measure_ids": tuple(measure_ids),
@@ -537,13 +540,19 @@ def layout_score(
         page_idx = system["page_index"]
         local_top = system["page_y"]
         measure_ids = system["measure_ids"]
-        staff_tops = {
-            staff: local_top + 38 + (staff - min(staff_numbers)) * (
-                cfg.staff_space_px * 8 + cfg.staff_gap_px +
-                len({item["verse"] for item in system["lyric_rows"] if item["staff"] == staff}) * cfg.lyric_row_gap_px
+        staff_tops = {}
+        staff_cursor = local_top + 20.0
+        for staff in staff_numbers:
+            staff_tops[staff] = staff_cursor
+            staff_verse_count = len({
+                item["verse"] for item in system["lyric_rows"]
+                if item["staff"] == staff
+            })
+            staff_cursor += (
+                cfg.staff_space_px * 8
+                + cfg.staff_gap_px
+                + staff_verse_count * cfg.lyric_row_gap_px
             )
-            for staff in staff_numbers
-        }
         available_width = cfg.page_width_px - cfg.margin_left_px - cfg.margin_right_px
         measure_widths = _content_aware_measure_widths(score, measure_ids, cfg)
         current_x = cfg.margin_left_px
