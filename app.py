@@ -1158,6 +1158,8 @@ if score_xml_upload is not None:
         st.session_state.pop("canonical_musicxml_review_attested", None)
         st.session_state.pop("canonical_musicxml_reviewer", None)
         st.session_state.pop("canonical_musicxml_bridge_attestations", None)
+        st.session_state.pop("source_layout_mapping", None)
+        st.session_state.pop("source_layout_map_report", None)
         st.session_state["canonical_musicxml_sha256"] = score_xml_hash
         st.session_state["canonical_musicxml_bytes"] = score_xml_bytes
         st.session_state["canonical_musicxml_name"] = score_xml_upload.name
@@ -1265,9 +1267,17 @@ if canonical_score is not None:
                     for event in measure.events
                     for lyric in event.lyrics
                 ) + tuple(span.text for span in canonical_score.lyric_spans)
+                expected_chords = tuple(
+                    chord.text
+                    for measure in canonical_score.measures
+                    for chord in measure.chords
+                )
                 visual_qa = inspect_rendered_pdf(
                     rendered_artifact.pdf_bytes,
                     expected_lyrics=expected_lyrics,
+                    expected_chords=expected_chords,
+                    expected_system_count=rendered_artifact.report.get("system_count"),
+                    expected_systems_per_page=rendered_artifact.report.get("systems_per_page"),
                 )
                 rendered_artifact.report["pdf_visual_qa"] = visual_qa
                 source_layout_report = st.session_state.get("source_layout_map_report")
