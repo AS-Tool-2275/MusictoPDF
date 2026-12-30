@@ -88,6 +88,51 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         self.assertIn("canonical_score_render", at.session_state)
         self.assertTrue(at.session_state["canonical_score_render"].report["release_ready"])
 
+    def test_final_pdf_download_clears_session_processing_artifacts(self):
+        app_path = Path(__file__).resolve().parents[1] / "app.py"
+        at = AppTest.from_file(str(app_path), default_timeout=60).run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+
+        score = import_musicxml(MUSICXML)
+        at.session_state["source_analysis"] = object()
+        at.session_state["text_recognition_artifact"] = object()
+        at.session_state["music_recognition_artifact"] = object()
+        at.session_state["selected_source_sha256"] = "source-hash"
+        at.session_state["canonical_score"] = score
+        at.session_state["canonical_musicxml_bytes"] = MUSICXML
+        at.session_state["canonical_musicxml_sha256"] = sha256(MUSICXML).hexdigest()
+        at.session_state["canonical_musicxml_name"] = "result.musicxml"
+        at.session_state["canonical_musicxml_source"] = "omr_bridge"
+        at.session_state["canonical_musicxml_review_attested"] = True
+        at.session_state["canonical_musicxml_reviewer"] = "reviewer-test"
+        at.session_state["canonical_musicxml_bridge_attestations"] = {
+            "lyrics_reviewed": True,
+            "chords_reviewed": True,
+        }
+        at.run()
+        at.text_input(key="canonical_musicxml_reviewer").set_value("reviewer-test")
+        at.checkbox(key="canonical_musicxml_review_attested").set_value(True)
+        at.run()
+        at.button(key="render_canonical_score").click().run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+        download = at.get("download_button")
+        vector_button = next(
+            button for button in download
+            if getattr(button, "key", None) == "download_vector_pdf"
+        )
+        vector_button.click().run()
+        self.assertFalse(at.exception, msg=str(at.exception))
+        for key in (
+            "source_analysis", "text_recognition_artifact", "music_recognition_artifact",
+            "selected_source_sha256", "canonical_score", "canonical_score_render",
+            "canonical_musicxml_bytes", "canonical_musicxml_sha256",
+            "canonical_musicxml_name", "canonical_musicxml_bridge_attestations",
+            "canonical_musicxml_review_attested", "canonical_musicxml_reviewer",
+            "canonical_musicxml_source",
+        ):
+            self.assertNotIn(key, at.session_state)
+        self.assertTrue(at.session_state["_scoreflow_cleanup_notice"])
+
     def test_musicxml_upload_review_gate_and_vector_pdf_download_flow(self):
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         at = AppTest.from_file(str(app_path), default_timeout=60).run()
