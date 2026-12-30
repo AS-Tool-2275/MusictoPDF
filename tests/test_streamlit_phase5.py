@@ -94,7 +94,7 @@ class StreamlitPhase5WorkflowTests(unittest.TestCase):
         self.assertFalse(at.exception, msg=str(at.exception))
 
         score = import_musicxml(MUSICXML)
-        at.session_state["source_analysis"] = object()
+        at.session_state["source_analysis"] = None
         at.session_state["text_recognition_artifact"] = object()
         at.session_state["music_recognition_artifact"] = object()
         at.session_state["selected_source_sha256"] = "source-hash"
