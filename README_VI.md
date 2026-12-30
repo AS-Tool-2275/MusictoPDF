@@ -81,7 +81,7 @@ A QA REVIEW result produces a watermarked preview; FAIL blocks PDF output.
 - The repository does not include a human-labelled Vietnamese choir-score corpus that supports a corpus-level accuracy claim.
 - The reviewed OMR bridge currently emits one MusicXML part. It uses explicitly confirmed score-wide meter/key defaults; mid-score changes, multiple independent parts and unsupported semantics must use the reviewed MusicXML import path or be resolved before conversion.
 - Lyric syllables and chord symbols are not automatically mapped to notes. The user must explicitly anchor them to event IDs.
-- Candidate output without confirmed exact pitch, duration, measure assignment or staff clef is rejected. No notes/rests are invented to fill gaps.
+- Candidate output without confirmed exact pitch, duration, onset, measure assignment, staff, voice or clef is rejected. OMR_INCOMPLETE and UNSUPPORTED_SEMANTIC warnings block the MusicXML bridge; unsupported slurs, tuplets, repeat/ending and mid-score changes are not silently dropped. No notes/rests are invented to fill gaps.
 - A rendered PDF must be visually checked against the source score before performance, printing or distribution.
 - Streamlit Community Cloud deployment, HOMR downloads/model startup and end-user mobile previews still require live acceptance. CI does not claim Cloud runtime capacity or real-world OMR accuracy.
 
