@@ -384,10 +384,8 @@ def _content_aware_measure_widths(
         )
     extra = max(0.0, usable_width - required_width)
     total_minimum = max(required_width, 1.0)
-    return tuple(
-        minima[measure_id] + extra * (minima[measure_id] / total_minimum)
-        for measure_id in measure_ids
-    )
+    extra_per_measure = extra / len(measure_ids)
+    return tuple(minima[measure_id] + extra_per_measure for measure_id in measure_ids)
 
 
 def layout_score(
