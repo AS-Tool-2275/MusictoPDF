@@ -63,6 +63,57 @@ def _render_verovio_pdf(musicxml_bytes: bytes) -> bytes:
         raise RuntimeError(f"Verovio render/conversion failed: {type(exc).__name__}: {exc}") from exc
 
 
+def render_musicxml_source_preview(musicxml_bytes: bytes) -> tuple[bytes, dict[str, Any]]:
+    """Render the original MusicXML through Verovio as a watermarked REVIEW preview.
+
+    This path intentionally bypasses canonical import only to preserve a readable
+    source preview for MusicXML features that the current typed model cannot yet
+    represent. It is never release-ready and never produces a canonical ScoreDocument.
+    """
+    if not isinstance(musicxml_bytes, bytes) or not musicxml_bytes:
+        raise ValueError("MusicXML preview requires non-empty bytes.")
+    source_hash = sha256(musicxml_bytes).hexdigest()
+    pdf_bytes = _render_verovio_pdf(musicxml_bytes)
+    document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        page_sizes = []
+        for page in document:
+            rect = page.rect
+            page_sizes.append([round(rect.width, 2), round(rect.height, 2)])
+            page.insert_text(
+                pymupdf.Point(18, rect.height - 18),
+                "REVIEW PREVIEW — SOURCE MUSICXML NOT FULLY MODELED",
+                fontsize=8,
+                fontname="helv",
+                color=(0.65, 0.05, 0.05),
+                overlay=True,
+            )
+        marked_pdf = document.tobytes(garbage=4, deflate=True)
+    finally:
+        document.close()
+    report = {
+        "status": "REVIEW",
+        "release_ready": False,
+        "preview_only": True,
+        "renderer": "Verovio direct MusicXML source preview",
+        "layout_mode": "encoded",
+        "source_musicxml_sha256": source_hash,
+        "page_count": len(page_sizes),
+        "page_sizes_pt": page_sizes,
+        "page_ratios": [
+            round(width / height, 5) if height else 0
+            for width, height in page_sizes
+        ],
+        "semantic_validation": "NOT_RUN",
+        "reason": (
+            "Direct source preview is provided because the current canonical model "
+            "does not yet support every source MusicXML presentation/playback construct."
+        ),
+        "watermark": "REVIEW PREVIEW — SOURCE MUSICXML NOT FULLY MODELED",
+    }
+    return marked_pdf, report
+
+
 def benchmark_renderers(
     score: ScoreDocument,
     musicxml_bytes: bytes,
