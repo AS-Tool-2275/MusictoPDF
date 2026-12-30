@@ -18,13 +18,18 @@ def make_pdf(*, blank: bool = False, ratio: float = 16 / 9) -> bytes:
 
 
 class PDFVisualQATests(unittest.TestCase):
-    def test_nonblank_16x9_pdf_with_expected_lyrics_passes(self):
+    def test_nonblank_16x9_pdf_passes_base_checks_but_release_requires_advanced_qa(self):
         report = inspect_rendered_pdf(make_pdf(), expected_lyrics=["Lạy", "Chúa"])
-        self.assertEqual(report["status"], "PASS")
-        self.assertEqual(report["page_count"], 1)
+        self.assertEqual(report["base_pdf_checks"]["status"], "PASS")
+        self.assertIn(report["advanced_visual_qa"]["status"], {"PASS", "UNAVAILABLE", "ERROR", "REVIEW"})
+        if report["advanced_visual_qa"]["status"] != "PASS":
+            self.assertEqual(report["status"], "REVIEW")
+            self.assertFalse(report["release_ready"])
+        self.assertEqual(report["base_pdf_checks"]["page_count"], 1)
 
     def test_missing_lyric_text_is_review_not_pass(self):
         report = inspect_rendered_pdf(make_pdf(), expected_lyrics=["không có trong PDF"])
+        self.assertEqual(report["base_pdf_checks"]["status"], "REVIEW")
         self.assertEqual(report["status"], "REVIEW")
         self.assertFalse(report["release_ready"])
 
