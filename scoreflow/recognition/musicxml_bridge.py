@@ -133,11 +133,23 @@ def build_score_from_reviewed_music(
 
     by_measure: dict[str, list] = defaultdict(list)
     measure_first_seen: dict[str, tuple[int, int]] = {}
+    measure_pages: dict[str, set[int]] = defaultdict(set)
     for candidate in confirmed:
         measure_number = str(candidate.measure_number).strip()
+        measure_pages[measure_number].add(candidate.evidence.page_index)
         by_measure[measure_number].append(candidate)
         order = (candidate.evidence.page_index, candidate.source_order)
         measure_first_seen[measure_number] = min(measure_first_seen.get(measure_number, order), order)
+
+    reused_measure_numbers = [
+        number for number, pages in measure_pages.items() if len(pages) > 1
+    ]
+    if reused_measure_numbers:
+        raise MusicXMLBridgeError(
+            "Số ô nhịp bị lặp qua nhiều trang: "
+            + ", ".join(sorted(reused_measure_numbers))
+            + ". Hãy gán số ô nhịp duy nhất cho từng ô trước khi tạo MusicXML."
+        )
 
     ordered_measure_numbers = sorted(by_measure, key=lambda value: measure_first_seen[value])
     lyrics_by_event: dict[str, list[LyricSyllable]] = defaultdict(list)
