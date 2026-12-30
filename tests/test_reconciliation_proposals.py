@@ -194,6 +194,34 @@ class ReconciliationProposalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different source documents"):
             propose_anchor_reconciliation(text, music)
 
+    def test_out_of_range_note_is_skipped_before_later_valid_lyric_anchor(self):
+        text = TextRecognitionArtifact(
+            SOURCE, "text-test", (text_span("t1", "Hồng", 0.48),)
+        )
+        music = MusicRecognitionArtifact(
+            SOURCE, "music-test",
+            (
+                note_candidate("far", 0.05, 0, onset=Fraction(0)),
+                note_candidate("near", 0.49, 1, onset=Fraction(1), measure_number="2"),
+            ),
+        )
+
+        proposal = propose_anchor_reconciliation(text, music).proposals[0]
+        self.assertEqual(proposal.event_ids, ("near",))
+        self.assertEqual(proposal.status, RecognitionStatus.REVIEW)
+
+    def test_rejected_note_candidates_are_never_anchor_targets(self):
+        text = TextRecognitionArtifact(
+            SOURCE, "text-test", (text_span("t1", "Hồng", 0.20),)
+        )
+        rejected = note_candidate("rejected", 0.21, 0, onset=Fraction(0))
+        from dataclasses import replace
+        rejected = replace(rejected, status=RecognitionStatus.REJECTED)
+        music = MusicRecognitionArtifact(SOURCE, "music-test", (rejected,))
+
+        proposal = propose_anchor_reconciliation(text, music).proposals[0]
+        self.assertEqual(proposal.event_ids, ())
+
 
 if __name__ == "__main__":
     unittest.main()
