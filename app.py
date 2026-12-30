@@ -1116,6 +1116,7 @@ if canonical_musicxml_bytes:
         key="download_canonical_musicxml",
     )
 
+rendered = None
 canonical_score = st.session_state.get("canonical_score")
 if canonical_score is not None:
     canonical_events = [
